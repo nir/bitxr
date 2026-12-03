@@ -24,3 +24,8 @@ output_scale=1.0
 
 ; Sharpening after the bicubic upscale, 0 (off) to 1 (strongest).
 sharpness=0.4
+
+; Every N seconds, write one summary line to the log: per-eye resolution
+; (what DCS submitted -> what goes to VD), frame rate, and GPU time of the
+; upscale and sharpen passes (avg/min/max ms). 0 = off, nothing is measured.
+stats_interval_sec=0

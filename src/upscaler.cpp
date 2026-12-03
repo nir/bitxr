@@ -61,13 +61,72 @@ bool Upscaler::init(ID3D11Device* device) {
         return false;
     }
 
+    D3D11_QUERY_DESC qd = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+    D3D11_QUERY_DESC qt = {D3D11_QUERY_TIMESTAMP, 0};
+    for (auto& slot : m_slots) {
+        if (SUCCEEDED(hr)) hr = m_device->CreateQuery(&qd, &slot.disjoint);
+        for (auto& q : slot.stamps)
+            if (SUCCEEDED(hr)) hr = m_device->CreateQuery(&qt, &q);
+    }
+    if (FAILED(hr)) {
+        logf("upscaler: timestamp queries unavailable (0x%08x); stats disabled", hr);
+        for (auto& slot : m_slots) slot = TimerSlot{};
+    }
+
     logf("upscaler: ready (feature level 0x%x)", level);
     return true;
+}
+
+void Upscaler::stamp(StampKind kind) {
+    if (!m_timingThisFrame) return;
+    TimerSlot& slot = m_slots[m_slot];
+    if (slot.used >= kMaxStamps) return;
+    m_context->End(slot.stamps[slot.used].Get());
+    slot.kinds[slot.used] = kind;
+    slot.used++;
+}
+
+bool Upscaler::collect(TimerSlot& slot) {
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+    if (m_context->GetData(slot.disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+        return false;
+    UINT64 t[kMaxStamps];
+    for (int i = 0; i < slot.used; i++)
+        if (m_context->GetData(slot.stamps[i].Get(), &t[i], sizeof(UINT64), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+            return false;
+    slot.pending = false;
+    if (dj.Disjoint || !dj.Frequency || slot.used < 2) {
+        m_stats.skipped++;
+        return true;
+    }
+    double toMs = 1000.0 / double(dj.Frequency);
+    double up = 0, sh = 0;
+    bool anySharpen = false;
+    for (int i = 1; i < slot.used; i++) {
+        double dt = double(t[i] - t[i - 1]) * toMs;
+        if (slot.kinds[i] == kSharpen) {
+            sh += dt;
+            anySharpen = true;
+        } else {
+            up += dt;
+        }
+    }
+    m_stats.upscale.add(up);
+    if (anySharpen) m_stats.sharpen.add(sh);
+    m_stats.total.add(double(t[slot.used - 1] - t[0]) * toMs);
+    return true;
+}
+
+GpuStats Upscaler::takeStats() {
+    GpuStats s = m_stats;
+    m_stats = GpuStats{};
+    return s;
 }
 
 void Upscaler::shutdown() {
     m_srvs.clear();
     m_rtvs.clear();
+    for (auto& slot : m_slots) slot = TimerSlot{};
     m_mid.Reset();
     m_midSrv.Reset();
     m_midRtv.Reset();
@@ -90,9 +149,32 @@ void Upscaler::begin() {
     m_context->PSSetSamplers(0, 1, samplers);
     ID3D11Buffer* cbs[] = {m_params.Get()};
     m_context->PSSetConstantBuffers(0, 1, cbs);
+
+    m_timingThisFrame = false;
+    TimerSlot& slot = m_slots[m_slot];
+    if (m_timing && slot.disjoint) {
+        if (slot.pending && !collect(slot)) {
+            m_stats.skipped++;  // GPU is more than kTimerSlots frames behind; don't wait
+        } else {
+            m_context->Begin(slot.disjoint.Get());
+            slot.used = 0;
+            m_timingThisFrame = true;
+            stamp(kStart);
+        }
+    }
 }
 
 void Upscaler::end() {
+    if (m_timingThisFrame) {
+        m_context->End(m_slots[m_slot].disjoint.Get());
+        m_slots[m_slot].pending = true;
+        m_slot = (m_slot + 1) % kTimerSlots;
+        m_timingThisFrame = false;
+        // Make sure the queries actually reach the GPU; otherwise, if nothing
+        // else flushes, results never come back and every frame is skipped.
+        // Only done while stats are on.
+        m_context->Flush();
+    }
     ID3D11ShaderResourceView* nullSrv[] = {nullptr};
     m_context->PSSetShaderResources(0, 1, nullSrv);
     m_context->OMSetRenderTargets(0, nullptr, nullptr);
@@ -218,6 +300,7 @@ void Upscaler::upscale(ID3D11Texture2D* src, DXGI_FORMAT srcFormat, UINT srcSlic
     m_context->PSSetShader(m_upscalePs.Get(), nullptr, 0);
     m_context->PSSetShaderResources(0, 1, &srcSrv);
     m_context->Draw(3, 0);
+    stamp(kUpscale);
 
     if (!sharpen) return;
 
@@ -234,6 +317,7 @@ void Upscaler::upscale(ID3D11Texture2D* src, DXGI_FORMAT srcFormat, UINT srcSlic
     ID3D11ShaderResourceView* midSrv = m_midSrv.Get();
     m_context->PSSetShaderResources(0, 1, &midSrv);
     m_context->Draw(3, 0);
+    stamp(kSharpen);
 }
 
 void Upscaler::forget(ID3D11Texture2D* texture) {

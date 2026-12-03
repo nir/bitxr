@@ -99,10 +99,24 @@ instance. See [oxring.ini.example](oxring.ini.example).
 | `render_width`, `render_height` | `0` | Exact per-eye size. Set just one to keep the runtime's aspect ratio (VD's FOV tangent crop changes it). |
 | `output_scale` | `1.0` | Upscaled size as a fraction of the runtime's recommendation. |
 | `sharpness` | `0.4` | 0 to 1. |
+| `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 
 The log is `%LOCALAPPDATA%\oxring\oxring.log`. It records the size VDXR
-recommends, the size given to DCS, every swapchain created, and a line every
-3600 frames.
+recommends, the size given to DCS, and every swapchain created.
+
+With `stats_interval_sec` set, it also writes one line per interval:
+
+```
+stats 10.0s: per-eye 2048x2144 -> 3072x3216 | 720 frames (72.0 fps), 2.0 views/frame | gpu ms avg/min/max: upscale 0.260/0.256/0.266  sharpen 0.084/0.083/0.085  total 0.352/0.341/0.795 | 720 timed, 0 skipped
+```
+
+The resolutions are the per-eye rect DCS actually submitted in the last frame
+(so DCS pixel density shows up there) and the rect sent to the runtime. GPU
+times come from D3D11 timestamp queries around the two passes, summed over
+both eyes, and read back a few frames later so nothing waits on the GPU.
+"skipped" counts frames whose results weren't back in time or were unreliable
+(disjoint). While stats are on, the layer flushes the context once per frame
+so the queries are submitted; with stats off no queries are issued at all.
 
 ## Notes for DCS
 

@@ -13,6 +13,24 @@ struct Rect {
     int x, y, w, h;
 };
 
+// Per-frame GPU milliseconds, accumulated between takeStats() calls.
+struct GpuStats {
+    struct Series {
+        uint64_t n = 0;
+        double sum = 0, min = 1e30, max = 0;
+        void add(double v) {
+            n++;
+            sum += v;
+            if (v < min) min = v;
+            if (v > max) max = v;
+        }
+        double avg() const { return n ? sum / n : 0.0; }
+        double lo() const { return n ? min : 0.0; }
+    };
+    Series upscale, sharpen, total;
+    uint64_t skipped = 0;  // frames not timed because results were not back yet, or disjoint
+};
+
 // Runs the upscale (+ optional sharpen) passes on the app's D3D11 device.
 // All work happens inside begin()/end(), which swap in a private device
 // context state so the app's pipeline state is left exactly as it was.
@@ -32,7 +50,32 @@ public:
     // Drop cached views for a texture that is about to be destroyed.
     void forget(ID3D11Texture2D* texture);
 
+    // GPU timing. When enabled, each begin()/end() batch is bracketed with
+    // timestamp queries; results are collected without stalling a few
+    // frames later and accumulated until takeStats().
+    void setTiming(bool enabled) { m_timing = enabled; }
+    GpuStats takeStats();
+
 private:
+    static constexpr int kTimerSlots = 4;   // frames in flight before a slot is reused
+    static constexpr int kMaxStamps = 17;   // start + 2 passes x up to 8 views
+    enum StampKind : uint8_t { kStart, kUpscale, kSharpen };
+    struct TimerSlot {
+        ComPtr<ID3D11Query> disjoint;
+        ComPtr<ID3D11Query> stamps[kMaxStamps];
+        StampKind kinds[kMaxStamps] = {};
+        int used = 0;
+        bool pending = false;
+    };
+    bool collect(TimerSlot& slot);
+    void stamp(StampKind kind);
+
+    bool m_timing = false;
+    bool m_timingThisFrame = false;
+    TimerSlot m_slots[kTimerSlots];
+    int m_slot = 0;
+    GpuStats m_stats;
+
     struct Params {
         float srcRect[4];
         float dstRect[4];

@@ -50,6 +50,7 @@ Config loadConfig() {
     cfg.renderHeight = (unsigned)atoi(readString(file, L"render_height", "0").c_str());
     cfg.outputScale = (float)atof(readString(file, L"output_scale", "1.0").c_str());
     cfg.sharpness = (float)atof(readString(file, L"sharpness", "0.4").c_str());
+    cfg.statsIntervalSec = (float)atof(readString(file, L"stats_interval_sec", "0").c_str());
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -65,10 +66,12 @@ Config loadConfig() {
     cfg.renderScale = std::clamp(cfg.renderScale, 0.25f, 1.0f);
     cfg.outputScale = std::clamp(cfg.outputScale, 0.25f, 2.0f);
     cfg.sharpness = std::clamp(cfg.sharpness, 0.0f, 1.0f);
+    cfg.statsIntervalSec = std::max(cfg.statsIntervalSec, 0.0f);
 
-    logf("config: enabled=%d apps=%s render_scale=%.3f render=%ux%u output_scale=%.3f sharpness=%.2f",
+    logf("config: enabled=%d apps=%s render_scale=%.3f render=%ux%u output_scale=%.3f sharpness=%.2f "
+         "stats_interval_sec=%.1f",
          cfg.enabled, apps.c_str(), cfg.renderScale, cfg.renderWidth, cfg.renderHeight,
-         cfg.outputScale, cfg.sharpness);
+         cfg.outputScale, cfg.sharpness, cfg.statsIntervalSec);
     return cfg;
 }
 

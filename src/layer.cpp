@@ -74,7 +74,21 @@ struct Session {
     Upscaler upscaler;
     bool ok = false;
     uint64_t frames = 0;
+
+    // Stats window (only used when stats_interval_sec > 0).
+    LARGE_INTEGER windowStart{};
+    uint64_t windowFrames = 0;
+    uint64_t windowViews = 0;
+    // Per-eye sizes of the most recent upscaled view (what DCS submitted -> what VD gets).
+    int lastSrcW = 0, lastSrcH = 0, lastDstW = 0, lastDstH = 0;
 };
+
+double secondsSince(const LARGE_INTEGER& t0) {
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    return double(now.QuadPart - t0.QuadPart) / double(freq.QuadPart);
+}
 
 struct State {
     std::mutex mutex;
@@ -182,6 +196,8 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     auto s = std::make_unique<Session>();
     s->device = binding->device;
     s->ok = s->upscaler.init(binding->device);
+    s->upscaler.setTiming(g.cfg.statsIntervalSec > 0.0f);
+    QueryPerformanceCounter(&s->windowStart);
     logf("session %p created, upscaler %s", (void*)*session, s->ok ? "ready" : "FAILED (passthrough)");
 
     std::lock_guard lock(g.mutex);
@@ -398,6 +414,10 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                                src, sc.outputImages[outIdx], (DXGI_FORMAT)sc.outputInfo.format,
                                v.subImage.imageArrayIndex, dst, g.cfg.sharpness);
 
+            s.lastSrcW = src.w;
+            s.lastSrcH = src.h;
+            s.lastDstW = dst.w;
+            s.lastDstH = dst.h;
             v.subImage.swapchain = sc.output;
             v.subImage.imageRect = {{dst.x, dst.y}, {dst.w, dst.h}};
             changed = true;
@@ -416,7 +436,25 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
         g.next.ReleaseSwapchainImage(sc->output, &ri);
     }
 
-    if (s.frames++ % 3600 == 0) logf("frame %llu: %d views upscaled", (unsigned long long)s.frames - 1, upscaled);
+    if (s.frames++ == 0) logf("first frame: %d views upscaled", upscaled);
+    s.windowFrames++;
+    s.windowViews += upscaled;
+    if (g.cfg.statsIntervalSec > 0.0f) {
+        double elapsed = secondsSince(s.windowStart);
+        if (elapsed >= g.cfg.statsIntervalSec) {
+            GpuStats st = s.upscaler.takeStats();
+            logf("stats %.1fs: per-eye %dx%d -> %dx%d | %llu frames (%.1f fps), %.1f views/frame | gpu ms "
+                 "avg/min/max: upscale %.3f/%.3f/%.3f  sharpen %.3f/%.3f/%.3f  total %.3f/%.3f/%.3f | %llu timed, "
+                 "%llu skipped",
+                 elapsed, s.lastSrcW, s.lastSrcH, s.lastDstW, s.lastDstH, (unsigned long long)s.windowFrames,
+                 s.windowFrames / elapsed,
+                 s.windowFrames ? double(s.windowViews) / s.windowFrames : 0.0, st.upscale.avg(), st.upscale.lo(),
+                 st.upscale.max, st.sharpen.avg(), st.sharpen.lo(), st.sharpen.max, st.total.avg(), st.total.lo(),
+                 st.total.max, (unsigned long long)st.total.n, (unsigned long long)st.skipped);
+            QueryPerformanceCounter(&s.windowStart);
+            s.windowFrames = s.windowViews = 0;
+        }
+    }
     lock.unlock();
 
     XrFrameEndInfo info = *frameEndInfo;

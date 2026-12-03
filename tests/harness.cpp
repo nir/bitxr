@@ -328,7 +328,11 @@ int main(int argc, char** argv) {
     XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
     D3D11_VIEWPORT appVp = {1, 2, 3, 4, 0, 1};
-    for (int frame = 0; frame < 2; frame++) {
+    // OXRING_HARNESS_FRAMES runs more frames (e.g. to exercise the stats log); images are
+    // filled only until every swapchain image has content.
+    int frames = 2;
+    if (const char* fe = getenv("OXRING_HARNESS_FRAMES")) frames = std::max(2, atoi(fe));
+    for (int frame = 0; frame < frames; frame++) {
         for (int eye = 0; eye < 2; eye++) {
             int s = doubleWide ? 0 : eye;
             if (eye == 0 || !doubleWide) {
@@ -337,8 +341,10 @@ int main(int argc, char** argv) {
                 xrAcquireSwapchainImage(sc[s], &ai, &idx);
                 XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
                 xrWaitSwapchainImage(sc[s], &wi);
-                fill(scImages[s][idx], 0, 0, 0, w, h, doubleWide ? 0 : eye);
-                if (doubleWide) fill(scImages[s][idx], 0, w, 0, w, h, 1);
+                if (frame < 3) {
+                    fill(scImages[s][idx], 0, 0, 0, w, h, doubleWide ? 0 : eye);
+                    if (doubleWide) fill(scImages[s][idx], 0, w, 0, w, h, 1);
+                }
                 XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 xrReleaseSwapchainImage(sc[s], &ri);
             }
@@ -355,6 +361,7 @@ int main(int argc, char** argv) {
         fei.layers = layers;
         g_ctx->RSSetViewports(1, &appVp);
         CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "xrEndFrame failed");
+        if (frames > 2) Sleep(11);  // ~90 Hz pacing so stats windows hold a realistic frame count
     }
 
     // 4. App state untouched.

@@ -19,6 +19,8 @@ struct Config {
     float outputScale = 1.0f;
     // 0 disables the sharpening pass.
     float sharpness = 0.4f;
+    // Seconds between GPU-cost summary lines in the log; 0 = off (no queries issued).
+    float statsIntervalSec = 0.0f;
 };
 
 // Reads %LOCALAPPDATA%\oxring\oxring.ini; missing keys keep their defaults.
