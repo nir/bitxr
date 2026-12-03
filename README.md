@@ -106,6 +106,7 @@ layer started with `enabled=0` it is fully detached and needs a restart.
 | `render_scale` | `0.6667` | Per-eye render size as a fraction of the runtime's recommendation. |
 | `render_width`, `render_height` | `0` | Exact per-eye size. Set just one to keep the runtime's aspect ratio (VD's FOV tangent crop changes it). |
 | `output_scale` | `1.0` | Upscaled size as a fraction of the runtime's recommendation. |
+| `output_mode` | `runtime` | `runtime`: output is always the runtime's per-eye size (VD preset x FOV tangent), whatever DCS pixel density is. `relative`: DCS pixel density also scales the output. |
 | `sharpness` | `0.4` | 0 to 1. |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 
@@ -128,8 +129,10 @@ so the queries are submitted; with stats off no queries are issued at all.
 
 ## Notes for DCS
 
-- DCS's own pixel density setting multiplies whatever oxring recommends; keep it
-  at 1.0 and use `render_scale` instead.
+- DCS's pixel density multiplies whatever oxring recommends. With the default
+  `output_mode=runtime` that only changes DCS's render size (and so the amount
+  of upscaling); the image sent to VD stays at VD's size. At `render_scale`
+  0.6667, PD 1.5 means no upscaling at all.
 - Quad views (foveated) is not supported yet; oxring only rescales primary
   stereo and leaves other view configurations alone.
 

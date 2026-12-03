@@ -296,6 +296,14 @@ int main(int argc, char** argv) {
     uint32_t w = vcv[0].recommendedImageRectWidth, h = vcv[0].recommendedImageRectHeight;
     printf("app sees recommended %ux%u (runtime %ux%u)\n", w, h, kRecW, kRecH);
     CHECK(w == 2048 && h == 2144, "expected 2048x2144 at 0.6667, got %ux%u", w, h);
+    // Simulate DCS pixel density: the app renders at PD x the told size.
+    double pd = 1.0;
+    if (const char* pe = getenv("OXRING_HARNESS_PD")) pd = atof(pe);
+    bool relative = getenv("OXRING_HARNESS_RELATIVE") != nullptr;
+    uint32_t sw = (uint32_t)std::lround(w * pd), sh = (uint32_t)std::lround(h * pd);
+    uint32_t expW = relative ? (uint32_t)std::lround(kRecW * pd) : kRecW;
+    uint32_t expH = relative ? (uint32_t)std::lround(kRecH * pd) : kRecH;
+    printf("app renders %ux%u (pd %.2f), expecting output %ux%u\n", sw, sh, pd, expW, expH);
 
     // 2. Session + swapchains, as DCS would create them.
     XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR, nullptr, g_device.Get()};
@@ -307,8 +315,8 @@ int main(int argc, char** argv) {
     ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
     ci.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     ci.sampleCount = 1;
-    ci.width = doubleWide ? 2 * w : w;
-    ci.height = h;
+    ci.width = doubleWide ? 2 * sw : sw;
+    ci.height = sh;
     ci.faceCount = 1;
     ci.arraySize = 1;
     ci.mipCount = 1;
@@ -342,14 +350,14 @@ int main(int argc, char** argv) {
                 XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
                 xrWaitSwapchainImage(sc[s], &wi);
                 if (frame < 3) {
-                    fill(scImages[s][idx], 0, 0, 0, w, h, doubleWide ? 0 : eye);
-                    if (doubleWide) fill(scImages[s][idx], 0, w, 0, w, h, 1);
+                    fill(scImages[s][idx], 0, 0, 0, sw, sh, doubleWide ? 0 : eye);
+                    if (doubleWide) fill(scImages[s][idx], 0, sw, 0, sw, sh, 1);
                 }
                 XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 xrReleaseSwapchainImage(sc[s], &ri);
             }
             pv[eye].subImage.swapchain = sc[s];
-            pv[eye].subImage.imageRect = {{doubleWide ? eye * (int)w : 0, 0}, {(int)w, (int)h}};
+            pv[eye].subImage.imageRect = {{doubleWide ? eye * (int)sw : 0, 0}, {(int)sw, (int)sh}};
             pv[eye].subImage.imageArrayIndex = 0;
         }
         XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
@@ -378,9 +386,9 @@ int main(int argc, char** argv) {
                v.subImage.imageRect.offset.x, v.subImage.imageRect.offset.y, v.subImage.imageRect.extent.width,
                v.subImage.imageRect.extent.height);
         CHECK(v.subImage.swapchain != sc[0] && v.subImage.swapchain != sc[1], "eye %d still on app swapchain", eye);
-        CHECK(std::abs(v.subImage.imageRect.extent.width - (int)kRecW) <= 2 &&
-                  std::abs(v.subImage.imageRect.extent.height - (int)kRecH) <= 2,
-              "eye %d output rect not ~%ux%u", eye, kRecW, kRecH);
+        CHECK(std::abs(v.subImage.imageRect.extent.width - (int)expW) <= 2 &&
+                  std::abs(v.subImage.imageRect.extent.height - (int)expH) <= 2,
+              "eye %d output rect not ~%ux%u", eye, expW, expH);
     }
 
     // 6. Pixels: compare the upscaled image to the pattern evaluated at full resolution.
@@ -399,8 +407,8 @@ int main(int argc, char** argv) {
         int cnt = 0;
         for (int y = rh / 4; y < rh / 2; y += 7)
             for (int x = rw / 4; x < 3 * rw / 4; x += 7) {
-                double sx = (x + 0.5) * w / rw - 0.5, sy = (y + 0.5) * h / rh - 0.5;
-                int ideal = pattern((int)std::lround(sx), (int)std::lround(sy), w, h, eye);
+                double sx = (x + 0.5) * sw / rw - 0.5, sy = (y + 0.5) * sh / rh - 0.5;
+                int ideal = pattern((int)std::lround(sx), (int)std::lround(sy), sw, sh, eye);
                 int got = px[(size_t)y * ow + rx + x] & 0xff;
                 err += std::abs(ideal - got);
                 cnt++;
@@ -417,7 +425,7 @@ int main(int argc, char** argv) {
         int iw, ih;
         uint32_t last = (((FakeSwapchain*)sc[0])->next + 2) % 3;
         auto in = readback(((FakeSwapchain*)sc[0])->images[last].Get(), 0, iw, ih);
-        writeBmp(outDir + "\\eye0_input_crop.bmp", in, iw, w / 2 - 171, h / 2 - 171, 342, 342);
+        writeBmp(outDir + "\\eye0_input_crop.bmp", in, iw, sw / 2 - 171, sh / 2 - 171, 342, 342);
     }
 
     for (int i = 0; i < numSc; i++) xrDestroySwapchain(sc[i]);

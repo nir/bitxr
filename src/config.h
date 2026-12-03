@@ -17,6 +17,10 @@ struct Config {
     // Size of the upscaled image submitted to the runtime, as a fraction of
     // the runtime's recommended size.
     float outputScale = 1.0f;
+    // false (output_mode=runtime): output per eye is always the runtime's size.
+    // true  (output_mode=relative): output = app's image x (runtime size / size told to the app),
+    //       so the app's own resolution multiplier (DCS pixel density) carries into the output.
+    bool outputRelative = false;
     // 0 disables the sharpening pass.
     float sharpness = 0.4f;
     // Seconds between GPU-cost summary lines in the log; 0 = off (no queries issued).

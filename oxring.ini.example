@@ -23,6 +23,13 @@ render_height=0
 ; runtime's recommended size. 1.0 = exactly what VD asks for.
 output_scale=1.0
 
+; runtime  = output is always the runtime's size (VD preset x FOV tangent),
+;            whatever pixel density DCS uses. PD only changes DCS's render
+;            size, i.e. how much upscaling is needed.
+; relative = output = DCS's image x (runtime size / size told to DCS), so
+;            DCS pixel density also enlarges what is sent to VD.
+output_mode=runtime
+
 ; Sharpening after the bicubic upscale, 0 (off) to 1 (strongest).
 sharpness=0.4
 

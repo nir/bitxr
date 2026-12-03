@@ -57,6 +57,7 @@ Config loadConfig() {
     cfg.renderHeight = (unsigned)atoi(readString(file, L"render_height", "0").c_str());
     cfg.outputScale = (float)atof(readString(file, L"output_scale", "1.0").c_str());
     cfg.sharpness = (float)atof(readString(file, L"sharpness", "0.4").c_str());
+    cfg.outputRelative = lower(trim(readString(file, L"output_mode", "runtime"))) == "relative";
     cfg.statsIntervalSec = (float)atof(readString(file, L"stats_interval_sec", "0").c_str());
 
     cfg.apps.clear();
@@ -75,10 +76,10 @@ Config loadConfig() {
     cfg.sharpness = std::clamp(cfg.sharpness, 0.0f, 1.0f);
     cfg.statsIntervalSec = std::max(cfg.statsIntervalSec, 0.0f);
 
-    logf("config: enabled=%d apps=%s render_scale=%.3f render=%ux%u output_scale=%.3f sharpness=%.2f "
+    logf("config: enabled=%d apps=%s render_scale=%.3f render=%ux%u output_scale=%.3f output_mode=%s sharpness=%.2f "
          "stats_interval_sec=%.1f",
          cfg.enabled, apps.c_str(), cfg.renderScale, cfg.renderWidth, cfg.renderHeight,
-         cfg.outputScale, cfg.sharpness, cfg.statsIntervalSec);
+         cfg.outputScale, cfg.outputRelative ? "relative" : "runtime", cfg.sharpness, cfg.statsIntervalSec);
     return cfg;
 }
 

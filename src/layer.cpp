@@ -67,6 +67,10 @@ struct Swapchain {
     XrSwapchainCreateInfo outputInfo{};
     std::vector<ID3D11Texture2D*> outputImages;
     bool outputFailed = false;
+    // Scale from app pixels to output pixels, fixed when the output swapchain is created.
+    double outSx = 1.0, outSy = 1.0;
+    bool warnedRectChange = false;
+    int firstRectW = 0, firstRectH = 0;
 };
 
 struct Session {
@@ -131,8 +135,19 @@ const T* findInChain(const void* next, XrStructureType type) {
     return nullptr;
 }
 
-double scaleX() { return g.appRecW ? double(g.runtimeRecW) * g.cfg.outputScale / g.appRecW : 1.0; }
-double scaleY() { return g.appRecH ? double(g.runtimeRecH) * g.cfg.outputScale / g.appRecH : 1.0; }
+// Per-eye output size handed to the runtime.
+double targetW() { return double(g.runtimeRecW) * g.cfg.outputScale; }
+double targetH() { return double(g.runtimeRecH) * g.cfg.outputScale; }
+
+// App-pixel -> output-pixel scale for a view of the given size.
+//   runtime  (default): output is always the runtime's size, whatever DCS's pixel density.
+//   relative: fixed ratio runtime/told-size, so DCS pixel density carries into the output.
+double scaleFor(int rectW, bool x) {
+    if (g.cfg.outputRelative || rectW <= 0) {
+        return x ? (g.appRecW ? targetW() / g.appRecW : 1.0) : (g.appRecH ? targetH() / g.appRecH : 1.0);
+    }
+    return (x ? targetW() : targetH()) / rectW;
+}
 
 // Maps a source rect to the destination grid so adjacent rects stay adjacent.
 Rect scaleRect(const XrRect2Di& r, double sx, double sy) {
@@ -179,8 +194,9 @@ XrResult XRAPI_CALL hook_xrEnumerateViewConfigurationViews(XrInstance instance, 
         views[i].recommendedImageRectWidth = w;
         views[i].recommendedImageRectHeight = h;
     }
-    logf("stereo views: runtime recommends %ux%u (max %ux%u), app told %ux%u, output %.0fx%.0f",
-         g.runtimeRecW, g.runtimeRecH, g.maxW, g.maxH, w, h, w * scaleX(), h * scaleY());
+    logf("stereo views: runtime recommends %ux%u (max %ux%u), app told %ux%u, output %.0fx%.0f%s",
+         g.runtimeRecW, g.runtimeRecH, g.maxW, g.maxH, w, h, targetW(), targetH(),
+         g.cfg.outputRelative ? " (x DCS pixel density, output_mode=relative)" : "");
     return res;
 }
 
@@ -320,7 +336,7 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
     return res;
 }
 
-bool ensureOutput(Swapchain& sc) {
+bool ensureOutput(Swapchain& sc, const XrRect2Di& rect) {
     if (sc.output != XR_NULL_HANDLE) return true;
     if (sc.outputFailed) return false;
 
@@ -328,8 +344,12 @@ bool ensureOutput(Swapchain& sc) {
     ci.next = nullptr;
     ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
     ci.createFlags &= ~XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
-    ci.width = (uint32_t)std::lround(sc.info.width * scaleX());
-    ci.height = (uint32_t)std::lround(sc.info.height * scaleY());
+    sc.outSx = scaleFor(rect.extent.width, true);
+    sc.outSy = scaleFor(rect.extent.height, false);
+    sc.firstRectW = rect.extent.width;
+    sc.firstRectH = rect.extent.height;
+    ci.width = (uint32_t)std::lround(sc.info.width * sc.outSx);
+    ci.height = (uint32_t)std::lround(sc.info.height * sc.outSy);
     ci.mipCount = 1;
 
     XrResult res = g.next.CreateSwapchain(sc.session, &ci, &sc.output);
@@ -356,7 +376,8 @@ void applyLiveConfig(const Config& n) {
     if (n.apps != c.apps) logf("config: apps changed; takes effect next session");
     if (n.renderScale != c.renderScale || n.renderWidth != c.renderWidth || n.renderHeight != c.renderHeight)
         logf("config: render size changed; takes effect next session");
-    if (n.outputScale != c.outputScale) logf("config: output_scale changed; takes effect next session");
+    if (n.outputScale != c.outputScale || n.outputRelative != c.outputRelative)
+        logf("config: output_scale/output_mode changed; takes effect next session");
 
     bool statsWasOn = c.statsIntervalSec > 0.0f;
     c.enabled = n.enabled;
@@ -397,13 +418,13 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
 
     // Output swapchains acquired this frame: app swapchain -> output image index.
     std::vector<std::pair<Swapchain*, uint32_t>> acquired;
-    auto acquireOutput = [&](Swapchain& sc, uint32_t& idx) -> bool {
+    auto acquireOutput = [&](Swapchain& sc, const XrRect2Di& rect, uint32_t& idx) -> bool {
         for (auto& [p, i] : acquired)
             if (p == &sc) {
                 idx = i;
                 return true;
             }
-        if (!ensureOutput(sc)) return false;
+        if (!ensureOutput(sc, rect)) return false;
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if (XR_FAILED(g.next.AcquireSwapchainImage(sc.output, &ai, &idx))) return false;
         XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
@@ -417,7 +438,6 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
         return true;
     };
 
-    const double sx = scaleX(), sy = scaleY();
     bool began = false;
     int upscaled = 0;
 
@@ -435,7 +455,13 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             if (sc.lastReleased < 0 || sc.lastReleased >= (int)sc.images.size()) continue;
 
             uint32_t outIdx = 0;
-            if (!acquireOutput(sc, outIdx)) continue;
+            if (!acquireOutput(sc, v.subImage.imageRect, outIdx)) continue;
+            if (!sc.warnedRectChange && (v.subImage.imageRect.extent.width != sc.firstRectW ||
+                                         v.subImage.imageRect.extent.height != sc.firstRectH)) {
+                logf("view rect changed from %dx%d to %dx%d; output keeps the first frame's scale", sc.firstRectW,
+                     sc.firstRectH, v.subImage.imageRect.extent.width, v.subImage.imageRect.extent.height);
+                sc.warnedRectChange = true;
+            }
             if (!began) {
                 s.upscaler.begin();
                 began = true;
@@ -443,7 +469,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
 
             Rect src{v.subImage.imageRect.offset.x, v.subImage.imageRect.offset.y,
                      v.subImage.imageRect.extent.width, v.subImage.imageRect.extent.height};
-            Rect dst = scaleRect(v.subImage.imageRect, sx, sy);
+            Rect dst = scaleRect(v.subImage.imageRect, sc.outSx, sc.outSy);
             s.upscaler.upscale(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format, v.subImage.imageArrayIndex,
                                src, sc.outputImages[outIdx], (DXGI_FORMAT)sc.outputInfo.format,
                                v.subImage.imageArrayIndex, dst, g.cfg.sharpness);
