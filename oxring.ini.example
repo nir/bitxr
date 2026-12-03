@@ -1,0 +1,26 @@
+; oxring settings. Copy to %LOCALAPPDATA%\oxring\oxring.ini and edit.
+; Changes take effect the next time the app starts its OpenXR session.
+
+[oxring]
+; 0 turns the layer into a pure passthrough.
+enabled=1
+
+; Comma-separated, case-insensitive substrings matched against the exe name
+; (e.g. DCS.exe) and the OpenXR application name. Use * for every app.
+apps=DCS
+
+; Per-eye render resolution given to the app, as a fraction of what the
+; runtime recommends. VD Godlike (3072x3216) * 0.6667 = 2048x2144.
+render_scale=0.6667
+
+; Exact per-eye render size instead of render_scale. Set just one of them to
+; keep the runtime's aspect ratio (which VD's FOV tangent setting changes).
+render_width=0
+render_height=0
+
+; Size of the upscaled image handed to the runtime, as a fraction of the
+; runtime's recommended size. 1.0 = exactly what VD asks for.
+output_scale=1.0
+
+; Sharpening after the bicubic upscale, 0 (off) to 1 (strongest).
+sharpness=0.4
