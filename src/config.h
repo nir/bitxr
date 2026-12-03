@@ -28,4 +28,24 @@ Config loadConfig();
 
 bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName);
 
+// Path of the ini that loadConfig() reads.
+std::wstring configPath();
+
+// Watches the ini on a background thread (directory change notifications,
+// no polling) and re-parses it after a short debounce. The render thread
+// only checks generation(), a single atomic load, and calls take() when it
+// has changed.
+class ConfigWatcher {
+public:
+    void start(const Config& initial);
+    void stop();
+    uint64_t generation() const;  // bumps on every successful reload
+    Config take();                // latest config (takes a lock; call only when generation changed)
+
+private:
+    void run();
+    struct Impl;
+    Impl* m_impl = nullptr;
+};
+
 }  // namespace oxring

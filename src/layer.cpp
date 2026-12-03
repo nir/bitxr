@@ -95,6 +95,8 @@ struct State {
     Next next;
     XrInstance instance = XR_NULL_HANDLE;
     Config cfg;
+    ConfigWatcher watcher;
+    uint64_t seenConfigGen = 0;
     bool active = false;  // app matched and enabled
 
     // Per-eye sizes from the stereo view configuration (view 0).
@@ -347,10 +349,42 @@ bool ensureOutput(Swapchain& sc) {
     return true;
 }
 
+// Called with g.mutex held, only when the watcher published a new config.
+// Live keys are applied; startup-only keys are logged and ignored.
+void applyLiveConfig(const Config& n) {
+    Config& c = g.cfg;
+    if (n.apps != c.apps) logf("config: apps changed; takes effect next session");
+    if (n.renderScale != c.renderScale || n.renderWidth != c.renderWidth || n.renderHeight != c.renderHeight)
+        logf("config: render size changed; takes effect next session");
+    if (n.outputScale != c.outputScale) logf("config: output_scale changed; takes effect next session");
+
+    bool statsWasOn = c.statsIntervalSec > 0.0f;
+    c.enabled = n.enabled;
+    c.sharpness = n.sharpness;
+    c.statsIntervalSec = n.statsIntervalSec;
+    bool statsOn = c.statsIntervalSec > 0.0f;
+    for (auto& [h, s] : g.sessions) {
+        if (!s->ok) continue;
+        s->upscaler.setTiming(statsOn);
+        if (statsOn && !statsWasOn) {
+            s->upscaler.takeStats();  // start a clean window
+            QueryPerformanceCounter(&s->windowStart);
+            s->windowFrames = s->windowViews = 0;
+        }
+    }
+    logf("config: live now enabled=%d sharpness=%.2f stats_interval_sec=%.1f", c.enabled, c.sharpness,
+         c.statsIntervalSec);
+}
+
 XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) {
     std::unique_lock lock(g.mutex);
+    if (uint64_t gen = g.watcher.generation(); gen != g.seenConfigGen) {  // one atomic load per frame
+        g.seenConfigGen = gen;
+        applyLiveConfig(g.watcher.take());
+    }
     auto sit = g.sessions.find(session);
-    if (sit == g.sessions.end() || !sit->second->ok || !frameEndInfo->layerCount || !g.appRecW) {
+    if (sit == g.sessions.end() || !sit->second->ok || !frameEndInfo->layerCount || !g.appRecW ||
+        !g.cfg.enabled) {
         lock.unlock();
         return g.next.EndFrame(session, frameEndInfo);
     }
@@ -463,6 +497,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
 }
 
 XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
+    g.watcher.stop();
     {
         std::lock_guard lock(g.mutex);
         g.swapchains.clear();
@@ -543,7 +578,10 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     if (!ok) {
         logf("could not resolve next-layer functions; passthrough");
         g.active = false;
+        return res;
     }
+    g.seenConfigGen = 0;
+    g.watcher.start(g.cfg);
     return res;
 }
 

@@ -91,6 +91,14 @@ After a rebuild, run `install.ps1` again to copy the new DLL (DCS must be closed
 `%LOCALAPPDATA%\oxring\oxring.ini`, read when the app creates its OpenXR
 instance. See [oxring.ini.example](oxring.ini.example).
 
+The ini is also reloaded live: save it while flying and `enabled`, `sharpness`
+and `stats_interval_sec` take effect on the next frame (`enabled=0` sends DCS's
+low-res image straight to VD, handy for A/B comparison). The other keys change
+the swapchain sizes and only apply the next time DCS starts VR; the log says so.
+A background thread waits on Windows folder-change notifications, so there is
+no polling; the render thread checks one atomic counter per frame. If the
+layer started with `enabled=0` it is fully detached and needs a restart.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `1` | `0` makes the layer a passthrough. |
@@ -133,7 +141,7 @@ DCS. Known gaps:
 - Depth submitted via `XR_KHR_composition_layer_depth` is passed through at the
   lower resolution, unchanged. Fine if VD ignores depth; untested.
 - MSAA swapchains (sample count > 1) are not upscaled.
-- No in-headset overlay or hotkeys; settings change on restart.
+- No in-headset overlay or hotkeys; resolution settings change on restart.
 - Upscaler is a custom bicubic + sharpen. AMD FSR1 (EASU + RCAS) or NVIDIA NIS
   (both MIT) are the obvious next upgrades. DLSS is not practical here because
   DCS doesn't expose motion vectors to a layer.

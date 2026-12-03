@@ -1,5 +1,6 @@
 ; oxring settings. Copy to %LOCALAPPDATA%\oxring\oxring.ini and edit.
-; Changes take effect the next time the app starts its OpenXR session.
+; enabled, sharpness and stats_interval_sec apply live when you save.
+; The other keys take effect the next time the app starts VR.
 
 [oxring]
 ; 0 turns the layer into a pure passthrough.

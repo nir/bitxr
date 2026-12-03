@@ -3,8 +3,11 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
+#include <mutex>
+#include <thread>
 
 #include "log.h"
 
@@ -35,11 +38,15 @@ std::string lower(std::string s) {
 
 }  // namespace
 
+std::wstring configPath() {
+    wchar_t over[MAX_PATH];  // used by tests
+    if (GetEnvironmentVariableW(L"OXRING_CONFIG", over, MAX_PATH) > 0) return over;
+    return dataDir() + L"\\oxring.ini";
+}
+
 Config loadConfig() {
     Config cfg;
-    std::wstring file = dataDir() + L"\\oxring.ini";
-    wchar_t over[MAX_PATH];  // used by tests
-    if (GetEnvironmentVariableW(L"OXRING_CONFIG", over, MAX_PATH) > 0) file = over;
+    std::wstring file = configPath();
     if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
         logf("config: %ls not found, using defaults", file.c_str());
     }
@@ -73,6 +80,86 @@ Config loadConfig() {
          cfg.enabled, apps.c_str(), cfg.renderScale, cfg.renderWidth, cfg.renderHeight,
          cfg.outputScale, cfg.sharpness, cfg.statsIntervalSec);
     return cfg;
+}
+
+// ------------------------------------------------------------ live reload
+
+struct ConfigWatcher::Impl {
+    std::thread thread;
+    HANDLE stopEvent = nullptr;
+    std::atomic<uint64_t> generation{0};
+    std::mutex mutex;
+    Config latest;
+    FILETIME lastWrite{};
+};
+
+namespace {
+FILETIME fileWriteTime(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) return {};
+    return a.ftLastWriteTime;
+}
+}  // namespace
+
+void ConfigWatcher::start(const Config& initial) {
+    if (m_impl) return;
+    m_impl = new Impl;
+    m_impl->latest = initial;
+    m_impl->lastWrite = fileWriteTime(configPath());
+    m_impl->stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    m_impl->thread = std::thread([this] { run(); });
+}
+
+void ConfigWatcher::stop() {
+    if (!m_impl) return;
+    SetEvent(m_impl->stopEvent);
+    if (m_impl->thread.joinable()) m_impl->thread.join();
+    CloseHandle(m_impl->stopEvent);
+    delete m_impl;
+    m_impl = nullptr;
+}
+
+uint64_t ConfigWatcher::generation() const {
+    return m_impl ? m_impl->generation.load(std::memory_order_acquire) : 0;
+}
+
+Config ConfigWatcher::take() {
+    std::lock_guard lock(m_impl->mutex);
+    return m_impl->latest;
+}
+
+void ConfigWatcher::run() {
+    std::wstring path = configPath();
+    std::wstring dir = path.substr(0, path.find_last_of(L"\\/"));
+    HANDLE change = FindFirstChangeNotificationW(dir.c_str(), FALSE,
+                                                 FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
+    if (change == INVALID_HANDLE_VALUE) {
+        logf("config: cannot watch %ls (error %lu); live reload off", dir.c_str(), GetLastError());
+        return;
+    }
+    HANDLE handles[] = {m_impl->stopEvent, change};
+    while (WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
+        // Editors often save in several steps; let the burst settle.
+        do {
+            FindNextChangeNotification(change);
+        } while (WaitForMultipleObjects(2, handles, FALSE, 300) == WAIT_OBJECT_0 + 1);
+        if (WaitForSingleObject(m_impl->stopEvent, 0) == WAIT_OBJECT_0) break;
+
+        // The log lives in the same folder, so most wake-ups are log writes: ignore
+        // them unless the ini itself changed.
+        FILETIME t = fileWriteTime(path);
+        if (CompareFileTime(&t, &m_impl->lastWrite) == 0) continue;
+        m_impl->lastWrite = t;
+
+        logf("config: %ls changed, reloading", path.c_str());
+        Config cfg = loadConfig();
+        {
+            std::lock_guard lock(m_impl->mutex);
+            m_impl->latest = cfg;
+        }
+        m_impl->generation.fetch_add(1, std::memory_order_release);
+    }
+    FindCloseChangeNotification(change);
 }
 
 bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName) {
