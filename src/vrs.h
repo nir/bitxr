@@ -72,6 +72,10 @@ public:
     // pair); null if that size isn't an eye image or masks aren't ready.
     ID3D11ShaderResourceView* maskSrvForImage(ID3D11Texture2D* image, int w, int h);
 
+    // vrs_cycle: the step shown now (0 = VRS on no pass, n = only on pass type
+    // n), or -1 when not cycling. For the overlay's digits.
+    int cycleStep() const { return m_cycling.load(std::memory_order_relaxed) ? m_cycleStep.load() : -1; }
+
     bool supported() const { return m_supported; }
     bool active() const;
     // Number of render-target binds that enabled VRS since the last call.
@@ -146,6 +150,14 @@ private:
     int m_lastEye = 0;
     // Frame trace (vrs_trace): frames left to trace, and per-frame counters.
     int m_traceLeft = 0;
+    // vrs_cycle: pass types (by formats) that qualified for VRS, in the order
+    // first seen; VRS goes only on the one whose number is m_cycleStep.
+    std::atomic<bool> m_cycling{false};
+    std::atomic<int> m_cycleStep{0};
+    std::vector<std::string> m_cycleKeys;
+    std::vector<int> m_cycleCount, m_cycleLast;  // binds this frame / last frame, per type
+    int m_cycleLogged = -1;
+    float m_cycleSec = 2.0f;
     std::atomic<bool> m_tracing{false};
     int m_traceFrame = 0, m_bindIdx = 0, m_eyeBindIdx = 0;
     // Per-pass GPU timing (vrs_trace=3). A timestamp query goes into the app's

@@ -239,6 +239,17 @@ void Vrs::configure(const Config& cfg) {
     m_cfg = cfg;
     m_wanted.store(cfg.vrs, std::memory_order_relaxed);
     m_arrayTargets.store(cfg.vrsArrayTargets, std::memory_order_relaxed);
+    if (cfg.vrsCycle && !m_cycling.load()) {
+        m_cycleKeys.clear();
+        m_cycleCount.clear();
+        m_cycleLast.clear();
+        m_cycleLogged = -1;
+        logf("vrs cycle: on, %.1f s per step; step 0 = VRS on no pass, then one pass type at a time", cfg.vrsCycleSec);
+    } else if (!cfg.vrsCycle && m_cycling.load()) {
+        logf("vrs cycle: off");
+    }
+    m_cycleSec = cfg.vrsCycleSec;
+    m_cycling.store(cfg.vrsCycle);
     if (shape) m_version++;
 }
 
@@ -292,6 +303,21 @@ void Vrs::beginFrame() {
     std::lock_guard lock(m_mutex);
     memset(m_frameKey, 0, sizeof(m_frameKey));
     m_bindIdx = m_eyeBindIdx = 0;
+    if (m_cycling.load(std::memory_order_relaxed)) {
+        m_cycleLast = m_cycleCount;
+        std::fill(m_cycleCount.begin(), m_cycleCount.end(), 0);
+        int steps = (int)m_cycleKeys.size() + 1;
+        int step = (int)((GetTickCount64() / (uint64_t)(m_cycleSec * 1000.0f)) % (uint64_t)steps);
+        m_cycleStep.store(step);
+        if (step != m_cycleLogged) {
+            m_cycleLogged = step;
+            if (step == 0)
+                logf("vrs cycle: showing 0: VRS on no pass");
+            else
+                logf("vrs cycle: showing %d of %d: %s (%d binds last frame)", step, steps - 1,
+                     m_cycleKeys[step - 1].c_str(), m_cycleLast[step - 1]);
+        }
+    }
     if (m_traceLeft > 0) {
         m_traceLeft--;
         m_traceFrame++;
@@ -701,6 +727,33 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         }
     }
 
+    // Everything about this bind that could tell passes apart.
+    const bool cycling = m_cycling.load(std::memory_order_relaxed);
+    char fmts[160] = "", depth[32] = "none", names[160] = "";
+    if (tracing || timing || (cycling && want)) {  // names: trace/timing only
+        char rn[64] = "", dn[64] = "";
+        debugName(n && rtvs ? rtvs[0] : nullptr, rn, sizeof(rn));
+        debugName(dsv, dn, sizeof(dn));
+        if (rn[0] || dn[0]) snprintf(names, sizeof(names), " \"%s\"/\"%s\"", rn, dn);
+        for (UINT i = 0; i < n && i < 8 && rtvs; i++) {
+            if (i) strcat_s(fmts, "+");
+            if (!rtvs[i]) {
+                strcat_s(fmts, "null");
+                continue;
+            }
+            D3D11_RENDER_TARGET_VIEW_DESC rd;
+            rtvs[i]->GetDesc(&rd);
+            appendFmt(fmts, sizeof(fmts), rd.Format);
+        }
+        if (!n || !rtvs) strcpy_s(fmts, "none");
+        if (dsv) {
+            D3D11_DEPTH_STENCIL_VIEW_DESC dd;
+            dsv->GetDesc(&dd);
+            depth[0] = 0;
+            appendFmt(depth, sizeof(depth), dd.Format);
+        }
+    }
+
     std::lock_guard lock(m_mutex);
     // Log the first eye-size binds after VRS starts, to see which passes get VRS.
     bool trace = !tracing && m_traced < 60 && want;
@@ -726,7 +779,24 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         int kind = doubleWide ? kPair : eyeOf(tex.Get(), depthKey, &how);
         eyeName = kind == kPair ? "side-by-side" : kind == kLeft ? "left eye" : "right eye";
         Mask* m = findMask(w, h, kind);
-        if (m && m->srrv) {
+        bool skip = false;
+        if (cycling) {  // only the pass type whose turn it is
+            char key[256];
+            snprintf(key, sizeof(key), "%s%s x%d [%s] depth=[%s]", doubleWide ? "pair" : "eye", slices[0] ? " array" : "",
+                     samples, fmts, depth);
+            size_t i = 0;
+            while (i < m_cycleKeys.size() && m_cycleKeys[i] != key) i++;
+            if (i == m_cycleKeys.size()) {
+                m_cycleKeys.emplace_back(key);
+                m_cycleCount.push_back(0);
+                m_cycleLast.push_back(0);
+                logf("vrs cycle: pass type %d: %s", (int)i + 1, key);
+            }
+            m_cycleCount[i]++;
+            skip = (int)i + 1 != m_cycleStep.load(std::memory_order_relaxed);
+            if (skip) decision = "off (vrs_cycle: not its turn)";
+        }
+        if (m && m->srrv && !skip) {
             setRates(ctx, true, m->srrv);
             m_passes.fetch_add(1, std::memory_order_relaxed);
             decision = "VRS on";
@@ -735,32 +805,9 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     }
     if (trace)
         logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> %s%s%s%s%s", ++m_traced, w, h, (void*)tex.Get(),
-             dsv != nullptr, (void*)ctx, decision, on ? ", " : "", eyeName, on ? " (" : "", on ? how : "",
+             dsv != nullptr, (void*)ctx, decision, on ? ", " : "", on ? eyeName : "", on ? " (" : "", on ? how : "",
              on ? ")" : "");
-    // Everything about this bind that could tell passes apart.
-    char fmts[160] = "", depth[32] = "none", names[160] = "";
     if (tracing || timing) {
-        char rn[64] = "", dn[64] = "";
-        debugName(n && rtvs ? rtvs[0] : nullptr, rn, sizeof(rn));
-        debugName(dsv, dn, sizeof(dn));
-        if (rn[0] || dn[0]) snprintf(names, sizeof(names), " \"%s\"/\"%s\"", rn, dn);
-        for (UINT i = 0; i < n && i < 8 && rtvs; i++) {
-            if (i) strcat_s(fmts, "+");
-            if (!rtvs[i]) {
-                strcat_s(fmts, "null");
-                continue;
-            }
-            D3D11_RENDER_TARGET_VIEW_DESC rd;
-            rtvs[i]->GetDesc(&rd);
-            appendFmt(fmts, sizeof(fmts), rd.Format);
-        }
-        if (!n || !rtvs) strcpy_s(fmts, "none");
-        if (dsv) {
-            D3D11_DEPTH_STENCIL_VIEW_DESC dd;
-            dsv->GetDesc(&dd);
-            depth[0] = 0;
-            appendFmt(depth, sizeof(depth), dd.Format);
-        }
         if (timing) {
             char key[256];
             snprintf(key, sizeof(key), "%s%dx%d x%d%s [%s] depth=[%s]%s%s", doubleWide ? "pair " : want ? "eye " : "",

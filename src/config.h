@@ -46,6 +46,9 @@ struct Config {
     // When this changes to N > 0, the next N frames' render-target binds are
     // all written to the log (size, formats, depth, order, VRS decision).
     int vrsTrace = 0;
+    // Diagnostic: VRS on one pass type at a time, cycling, with its number drawn in the view.
+    bool vrsCycle = false;
+    float vrsCycleSec = 2.0f;
     // Tint the image sent to the runtime by shading rate.
     bool vrsDebug = false;
     // Opacity of that tint (2x rates; 4x rates get 1.25-1.5x this).

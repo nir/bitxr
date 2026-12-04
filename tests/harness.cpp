@@ -264,14 +264,17 @@ int main(int argc, char** argv) {
     // OXRING_HARNESS_BINOCULAR (with OXRING_HARNESS_VRS): starts with the radial
     // mask, then switches the ini to vrs_mask=binocular live.
     const bool binoMode = getenv("OXRING_HARNESS_BINOCULAR") != nullptr;
-    auto writeIni = [&](int trace, int dump = 0, bool binocular = false) {
+    // OXRING_HARNESS_CYCLE (with OXRING_HARNESS_VRS): switches vrs_cycle on live.
+    const bool cycleMode = getenv("OXRING_HARNESS_CYCLE") != nullptr;
+    auto writeIni = [&](int trace, int dump = 0, bool binocular = false, const char* extra = "") {
         FILE* f = fopen(timingIni.c_str(), "w");
         fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
                 downMode ? 1 : 0, dump);
+        fputs(extra, f);
         if (binocular) fprintf(f, "vrs_mask=binocular\n\n[mask.binocular]\nnear=0.35\n");
         fclose(f);
     };
-    if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode) {
+    if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode || cycleMode) {
         writeIni(0);
         SetEnvironmentVariableA("OXRING_CONFIG", timingIni.c_str());
     }
@@ -803,6 +806,97 @@ int main(int argc, char** argv) {
             HANDLE fh = FindFirstFileA((outDir + "\\mask_binocular_*.png").c_str(), &fd);
             CHECK(fh != INVALID_HANDLE_VALUE, "binocular: no mask PNG");
             if (fh != INVALID_HANDLE_VALUE) FindClose(fh);
+        }
+
+        // vrs_cycle: two pass types that qualify for VRS (RGBA8 + D24S8 and
+        // RGBA8 + D32F). Over several steps each must get VRS on its own, and
+        // step 0 neither; never both at once. The step number is drawn into the
+        // swapchain image in yellow.
+        if (cycleMode && !doubleWide) {
+            writeIni(0, 0, false, "vrs_cycle=1\nvrs_cycle_sec=0.5\n");
+            for (int i = 0; i < 12; i++) {
+                Sleep(100);
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+                drawPass(true);
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                xrEndFrame(session, &fei);
+            }
+            D3D11_TEXTURE2D_DESC d2 = {};
+            d2.Width = sw;
+            d2.Height = sh;
+            d2.MipLevels = 1;
+            d2.ArraySize = 1;
+            d2.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            d2.SampleDesc.Count = 1;
+            d2.BindFlags = D3D11_BIND_RENDER_TARGET;
+            ComPtr<ID3D11Texture2D> rt2, ds2;
+            g_device->CreateTexture2D(&d2, nullptr, &rt2);
+            d2.Format = DXGI_FORMAT_D32_FLOAT;
+            d2.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+            g_device->CreateTexture2D(&d2, nullptr, &ds2);
+            ComPtr<ID3D11RenderTargetView> rtv2;
+            ComPtr<ID3D11DepthStencilView> dsv2;
+            g_device->CreateRenderTargetView(rt2.Get(), nullptr, &rtv2);
+            g_device->CreateDepthStencilView(ds2.Get(), nullptr, &dsv2);
+            auto drawB = [&]() {
+                ID3D11RenderTargetView* r = rtv2.Get();
+                g_ctx->OMSetRenderTargets(1, &r, dsv2.Get());
+                const float black[4] = {0, 0, 0, 0};
+                g_ctx->ClearRenderTargetView(r, black);
+                g_ctx->ClearDepthStencilView(dsv2.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
+                D3D11_VIEWPORT vp = {0, 0, (float)sw, (float)sh, 0, 1};
+                g_ctx->RSSetViewports(1, &vp);
+                g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                g_ctx->IASetInputLayout(nullptr);
+                g_ctx->VSSetShader(tvs.Get(), nullptr, 0);
+                g_ctx->PSSetShader(tps.Get(), nullptr, 0);
+                g_ctx->Draw(3, 0);
+                ID3D11RenderTargetView* none = nullptr;
+                g_ctx->OMSetRenderTargets(1, &none, nullptr);
+                int rw, rh;
+                return readback(rt2.Get(), 0, rw, rh);
+            };
+            int seen[4] = {};  // none, A only, B only, both
+            bool digitSeen = false;
+            for (int i = 0; i < 40; i++) {
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+                double ah, av, bh, bv;
+                px = drawPass(true);
+                sameness(px, 0, 0, 64, ah, av);
+                auto pb = drawB();
+                sameness(pb, 0, 0, 64, bh, bv);
+                bool a = ah > 0.95, b = bh > 0.95;
+                seen[(a ? 1 : 0) + (b ? 2 : 0)]++;
+                uint32_t idx;
+                XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+                xrAcquireSwapchainImage(sc[0], &ai, &idx);
+                XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
+                xrWaitSwapchainImage(sc[0], &wi);
+                XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                xrReleaseSwapchainImage(sc[0], &ri);
+                if (!digitSeen) {
+                    int rw, rh;
+                    auto img = readback(scImages[0][idx], 0, rw, rh);
+                    int yellow = 0;
+                    for (int y = (int)(sh * 0.25); y < (int)(sh * 0.35); y += 2)
+                        for (int x = (int)(sw * 0.45); x < (int)(sw * 0.55); x += 2) {
+                            uint32_t p = img[(size_t)y * sw + x];
+                            yellow += (p & 0xff) > 200 && ((p >> 8) & 0xff) > 180 && ((p >> 16) & 0xff) < 60;
+                        }
+                    digitSeen = yellow > 20;
+                }
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                xrEndFrame(session, &fei);
+                Sleep(40);
+            }
+            printf("vrs cycle: frames with none %d, only A %d, only B %d, both %d; step digit drawn %d\n", seen[0],
+                   seen[1], seen[2], seen[3], digitSeen);
+            CHECK(seen[0] > 0 && seen[1] > 0 && seen[2] > 0, "vrs_cycle: did not see every step");
+            CHECK(seen[3] == 0, "vrs_cycle: two pass types had VRS at once");
+            CHECK(digitSeen, "vrs_cycle: no yellow step number in the image");
+            writeIni(0);
         }
 
     // 7. Per-pass GPU timing (vrs_trace=3), switched on and off live. Each frame

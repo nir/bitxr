@@ -28,6 +28,8 @@ public:
     // Alpha-blends a tint by VRS rate (from an R8_UINT mask with one texel per
     // 16x16 tile) over dstRect of one slice of dst, in place. alpha = tint
     // opacity for the 2x rates (4x rates get a little more).
+    // Draws 'number' as big 7-segment digits, yellow on a dark box, centred at (cx, cy) with digit height h.
+    void digits(ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, int cx, int cy, int h, int number);
     void overlay(ID3D11ShaderResourceView* mask, ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice,
                  const Rect& dstRect, float alpha);
 

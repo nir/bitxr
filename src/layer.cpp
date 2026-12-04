@@ -291,14 +291,25 @@ XrResult XRAPI_CALL hook_xrAcquireSwapchainImage(XrSwapchain swapchain, const Xr
 void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
     if (index >= sc.images.size()) return;
     const int w = (int)sc.info.width, h = (int)sc.info.height;
-    ID3D11ShaderResourceView* mask = Vrs::get().maskSrvForImage(sc.images[index], w, h);
-    if (!mask) return;
+    ID3D11ShaderResourceView* mask = g.cfg.vrsDebug ? Vrs::get().maskSrvForImage(sc.images[index], w, h) : nullptr;
+    int step = Vrs::get().cycleStep();
+    if (!mask && step < 0) return;
     Vrs::Bypass bypass;
     Vrs::get().disableOn(s.gpu.context());
     s.gpu.begin();
-    for (uint32_t slice = 0; slice < sc.info.arraySize; slice++)
-        s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h},
-                      g.cfg.vrsDebugAlpha);
+    // vrs_cycle: the step's number, upper middle of each eye.
+    const bool pair = w > h * 3 / 2;  // side-by-side image
+    for (uint32_t slice = 0; slice < sc.info.arraySize; slice++) {
+        if (mask)
+            s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h},
+                          g.cfg.vrsDebugAlpha);
+        if (step >= 0)
+            for (int e = 0; e < (pair ? 2 : 1); e++) {
+                int ew = pair ? w / 2 : w;
+                s.gpu.digits(sc.images[index], (DXGI_FORMAT)sc.info.format, slice, e * ew + ew / 2, h * 3 / 10, h / 12,
+                             step);
+            }
+    }
     s.gpu.end();
     Vrs::get().invalidate(s.gpu.context());
 }
@@ -313,7 +324,7 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
             sc.acquired.pop_front();
             sc.lastReleased = (int)index;
             auto sit = g.sessions.find(sc.session);
-            if (g.cfg.vrs && g.cfg.vrsDebug && sit != g.sessions.end() && sit->second->ok)
+            if (g.cfg.vrs && (g.cfg.vrsDebug || g.cfg.vrsCycle) && sit != g.sessions.end() && sit->second->ok)
                 drawOverlay(*sit->second, sc, index);
         }
     }

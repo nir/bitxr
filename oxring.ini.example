@@ -45,6 +45,15 @@ vrs_array_targets=1
 ; rendering (small); 0 adds none.
 vrs_trace=0
 
+; Diagnostic, live: to find which render pass shows an artefact (e.g. water
+; flicker). 1 = VRS on only one pass type at a time, cycling: step 0 = no pass,
+; then pass type 1, 2, ... (each distinct set of target and depth formats that
+; would get VRS), vrs_cycle_sec seconds each, on repeat. The step's number is
+; drawn in yellow, upper middle of each eye, and the log lists what each number
+; is ("vrs cycle: pass type 3: ..."). 0 = normal.
+vrs_cycle=0
+vrs_cycle_sec=2
+
 ; 1 = tint the image sent to VD by rate: clear 1x1, blue 2x1, green 1x2,
 ; yellow 2x2, orange 4x2/2x4, red 4x4. For tuning the rings in the headset.
 vrs_debug=0

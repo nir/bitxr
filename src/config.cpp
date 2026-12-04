@@ -108,6 +108,8 @@ Config loadConfig() {
     cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
     cfg.vrsTrace = std::clamp(atoi(readString(file, L"vrs_trace", "0").c_str()), 0, 3);
+    cfg.vrsCycle = readString(file, L"vrs_cycle", "0") != "0";
+    cfg.vrsCycleSec = std::clamp((float)atof(readString(file, L"vrs_cycle_sec", "2").c_str()), 0.5f, 30.0f);
     cfg.vrsDebugAlpha = (float)atof(readString(file, L"vrs_debug_alpha", "0.12").c_str());
     cfg.downsample = readString(file, L"downsample", "0") != "0";
     cfg.downsampleScale = (float)atof(readString(file, L"downsample_scale", "0.667").c_str());
@@ -138,6 +140,7 @@ Config loadConfig() {
          "center_x=%.3f center_y=%.3f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,
          cfg.vrsDebugAlpha, cfg.vrsCenterX, cfg.vrsCenterY);
+    logf("config: vrs_cycle=%d vrs_cycle_sec=%.1f", cfg.vrsCycle, cfg.vrsCycleSec);
     logf("config: vrs_mask=%s (from [mask.%s]) center %.2f/%.2f near=%.2f", toString(cfg.vrsMask), toString(cfg.vrsMask),
          cfg.vrsCenterX, cfg.vrsCenterY, cfg.vrsNear);
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,

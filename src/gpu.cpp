@@ -102,6 +102,40 @@ void Gpu::end() {
     m_savedState.Reset();
 }
 
+void Gpu::digits(ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, int cx, int cy, int h, int number) {
+    ID3D11RenderTargetView* rtv = rtvFor(dst, dstFormat, dstSlice);
+    if (!rtv || number < 0) return;
+    char text[12];
+    snprintf(text, sizeof(text), "%d", number);
+    int count = (int)strlen(text);
+    int w = h / 2, t = std::max(2, h / 8), gap = h / 4;
+    int total = count * w + (count - 1) * gap;
+    int x0 = cx - total / 2, y0 = cy - h / 2;
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const float yellow[4] = {1.0f, 0.9f, 0.0f, 1.0f};
+    D3D11_RECT box = {x0 - t * 2, y0 - t * 2, x0 + total + t * 2, y0 + h + t * 2};
+    m_context->ClearView(rtv, black, &box, 1);
+    // Segments a..g: top, top right, bottom right, bottom, bottom left, top left, middle.
+    static const uint8_t kSeg[10] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
+    for (int i = 0; i < count; i++) {
+        int x = x0 + i * (w + gap), m = y0 + h / 2;
+        D3D11_RECT seg[7] = {
+            {x, y0, x + w, y0 + t},                  // a
+            {x + w - t, y0, x + w, m},               // b
+            {x + w - t, m, x + w, y0 + h},           // c
+            {x, y0 + h - t, x + w, y0 + h},          // d
+            {x, m, x + t, y0 + h},                   // e
+            {x, y0, x + t, m},                       // f
+            {x, m - t / 2, x + w, m + t - t / 2},    // g
+        };
+        D3D11_RECT on[7];
+        int n = 0;
+        for (int s = 0; s < 7; s++)
+            if (kSeg[text[i] - '0'] & (1 << s)) on[n++] = seg[s];
+        m_context->ClearView(rtv, yellow, on, n);
+    }
+}
+
 void Gpu::overlay(ID3D11ShaderResourceView* mask, ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice,
                   const Rect& dstRect, float alpha) {
     ID3D11RenderTargetView* rtv = rtvFor(dst, dstFormat, dstSlice);
