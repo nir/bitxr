@@ -102,7 +102,7 @@ Config loadConfig() {
     cfg.vrsMid = parseRing(maskKey(L"mid_rate", bino ? "1x2" : "radial"), bino ? VrsRing::k1x2 : VrsRing::kRadial);
     cfg.vrsFar = parseRing(maskKey(L"far_rate", "2x2"), VrsRing::k2x2);
     cfg.vrsCenterX = (float)atof(maskKey(L"center_x", "-0.05").c_str());
-    cfg.vrsCenterY = (float)atof(maskKey(L"center_y", "-0.08").c_str());
+    cfg.vrsCenterY = (float)atof(maskKey(L"center_y", "-0.125").c_str());
     cfg.vrsNear = (float)atof(maskKey(L"near", "0.35").c_str());
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
     cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";

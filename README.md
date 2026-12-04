@@ -223,7 +223,7 @@ Each mask has its own section, so it keeps its tuning when you switch
 | `inner`, `outer` | `0.40`, `0.75` | `0.40`, `0.60` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
 | `mid_rate`, `far_rate` | `radial`, `2x2` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4; binocular caps at 2x). |
 | `center_x` | `-0.05` | n/a | Shift the eye centres towards the nose, as a fraction of the image (mirrored per eye; negative = outwards). |
-| `center_y` | `-0.08` | `-0.08` | Shift up, as a fraction of the image (negative = down). |
+| `center_y` | `-0.125` | `-0.125` | Shift up, as a fraction of the image (negative = down). |
 | `near` | n/a | `0.35` | Nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
 
 The old flat keys (`vrs_inner`, `vrs_outer`, `vrs_mid_rate`, `vrs_far_rate`,

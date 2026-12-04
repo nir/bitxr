@@ -644,8 +644,8 @@ int main(int argc, char** argv) {
         // A target that isn't a swapchain image, first in the frame: treated as the
         // left eye, whose centre comes from the FOV rt_LocateViews reports.
         const double l = std::tan(0.95), r = std::tan(0.80), u = std::tan(0.85), dn = std::tan(0.90);
-        // plus the default vrs_center_x=-0.05 (outwards) and vrs_center_y=-0.08 (down)
-        const int ecx = (int)(sw * (l / (l + r) - 0.05)), ecy = (int)(sh * (u / (u + dn) + 0.08));
+        // plus the default vrs_center_x=-0.05 (outwards) and vrs_center_y=-0.125 (down)
+        const int ecx = (int)(sw * (l / (l + r) - 0.05)), ecy = (int)(sh * (u / (u + dn) + 0.125));
         sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);  // centre: 1x1
         sameness(px, 0, 0, 64, kh, kv);                              // top-left corner: far ring (2x2)
         // Mid ring (default 0.40..0.75 of the half-image), straight left of centre:
@@ -805,7 +805,7 @@ int main(int argc, char** argv) {
             XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
             xrBeginFrame(session, &fbi);
             const double hy = 0.5 * (std::tan(0.85) + std::tan(0.90));
-            const double dirY = -0.08 * 2 * hy;  // default vrs_center_y
+            const double dirY = -0.125 * 2 * hy;  // default vrs_center_y
             const int y = (int)((std::tan(0.85) - dirY) / (std::tan(0.85) + std::tan(0.90)) * sh);
             auto col = [&](int eye, double t) {  // image column of direction tan t
                 double l = eye == 0 ? -std::tan(0.95) : -std::tan(0.80), r = eye == 0 ? std::tan(0.80) : std::tan(0.95);

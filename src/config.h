@@ -33,7 +33,7 @@ struct Config {
     // Offsets added to the FOV-derived eye centres, as a fraction of the eye
     // image: x towards the nose (mirrored per eye), y up.
     float vrsCenterX = -0.05f;
-    float vrsCenterY = -0.08f;
+    float vrsCenterY = -0.125f;
     // Only apply to render targets that have a depth buffer bound (skips most
     // post-processing and UI passes).
     bool vrsRequireDepth = true;

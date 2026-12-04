@@ -456,7 +456,12 @@ void writeIni(App& a) {
     }
     std::wstring sec = widen(maskSection(c));
     auto put = [&](const wchar_t* key, float v, float old) {
-        if (std::fabs(v - old) > 1e-4f) writeKey(sec.c_str(), key, fmt("%.2f", v));
+        if (std::fabs(v - old) > 1e-4f) {
+            // Three decimals (e.g. -0.125), trailing zeros trimmed to two (0.40).
+            std::string s = fmt("%.3f", v);
+            if (s.back() == '0') s.pop_back();
+            writeKey(sec.c_str(), key, s);
+        }
     };
     put(L"inner", c.vrsInner, disk.vrsInner);
     put(L"outer", c.vrsOuter, disk.vrsOuter);
@@ -483,7 +488,7 @@ void resetMask(Config& c) {
     c.vrsOuter = bino ? 0.60f : 0.75f;
     c.vrsMid = bino ? VrsRing::k1x2 : VrsRing::kRadial;
     c.vrsFar = VrsRing::k2x2;
-    c.vrsCenterY = -0.08f;
+    c.vrsCenterY = -0.125f;
     if (bino)
         c.vrsNear = 0.35f;
     else
@@ -790,7 +795,7 @@ void pageFoveation(App& a, float width) {
                     "##outer", &c.vrsOuter, 0.0f, 1.5f, "%.2f", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
     ch |= sliderRow(a, "Vertical centre", "Vertical centre: moves the rings up (positive) or down. Slightly down suits a cockpit.",
-                    "##cy", &c.vrsCenterY, -0.3f, 0.3f, "%.2f", inner);
+                    "##cy", &c.vrsCenterY, -0.3f, 0.3f, "%.3f", inner);
     ch |= sliderRow(a, "Nearest matched distance",
                     "Nearest matched distance: anything at least this far away (metres) gets the same rate in both "
                     "eyes. Smaller widens the sharp area towards the nose.",
