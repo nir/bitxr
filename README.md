@@ -145,7 +145,7 @@ no polling; the render thread checks one atomic counter per frame.
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 | `vrs` | `1` | Foveated VRS on the main eye passes. |
 | `vrs_inner`, `vrs_outer` | `0.40`, `0.75` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
-| `vrs_center_x`, `vrs_center_y` | `0`, `0` | Shift the eye centres, as a fraction of the image: x towards the nose (mirrored per eye; negative = outwards), y up (negative = down). |
+| `vrs_center_x`, `vrs_center_y` | `-0.05`, `-0.08` | Shift the eye centres, as a fraction of the image: x towards the nose (mirrored per eye; negative = outwards), y up (negative = down). |
 | `vrs_mid_rate`, `vrs_far_rate` | `radial`, `2x2` | `1x1`, `radial`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |
 | `vrs_debug` | `0` | Tint the image by rate: clear 1x1, blue 2x1, green 1x2, yellow 2x2, orange 4x2/2x4, red 4x4. |

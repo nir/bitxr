@@ -34,8 +34,8 @@ vrs_outer=0.75
 ; nose). x: positive = towards the nose (mirrored per eye), negative = outwards.
 ; y: positive = up, negative = down (e.g. -0.05 for a cockpit where you look a
 ; little down most of the time).
-vrs_center_x=0
-vrs_center_y=0
+vrs_center_x=-0.05
+vrs_center_y=-0.08
 
 ; Rates: 1x1 (full), radial, 2x2, 4x4.
 ; radial = coarsen along the direction away from the centre only: 2x1 at

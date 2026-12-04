@@ -79,8 +79,8 @@ Config loadConfig() {
     cfg.vrsMid = parseRing(readString(file, L"vrs_mid_rate", "radial"), VrsRing::kRadial);
     cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
-    cfg.vrsCenterX = (float)atof(readString(file, L"vrs_center_x", "0").c_str());
-    cfg.vrsCenterY = (float)atof(readString(file, L"vrs_center_y", "0").c_str());
+    cfg.vrsCenterX = (float)atof(readString(file, L"vrs_center_x", "-0.05").c_str());
+    cfg.vrsCenterY = (float)atof(readString(file, L"vrs_center_y", "-0.08").c_str());
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
     cfg.vrsDebugAlpha = (float)atof(readString(file, L"vrs_debug_alpha", "0.12").c_str());
 

@@ -24,8 +24,8 @@ struct Config {
     VrsRing vrsFar = VrsRing::k2x2;     // radial here = 4x2 / 2x4 / 4x4
     // Offsets added to the FOV-derived eye centres, as a fraction of the eye
     // image: x towards the nose (mirrored per eye), y up.
-    float vrsCenterX = 0.0f;
-    float vrsCenterY = 0.0f;
+    float vrsCenterX = -0.05f;
+    float vrsCenterY = -0.08f;
     // Only apply to render targets that have a depth buffer bound (skips most
     // post-processing and UI passes).
     bool vrsRequireDepth = true;
