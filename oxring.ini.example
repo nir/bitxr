@@ -66,7 +66,7 @@ vrs_debug=0
 
 ; Opacity of that tint, 0.01 to 1 (2x rates; 4x rates get a bit more).
 ; Low values just show where the regions are.
-vrs_debug_alpha=0.12
+vrs_debug_alpha=0.05
 
 ; ---------------------------------------------------------------- downsampling
 ; 1 = when DCS renders an eye larger than downsample_scale x the headset's

@@ -154,6 +154,15 @@ private:
     // by depth buffer (+ slice) when the pass has one, else by colour texture.
     const void* m_frameKey[2][2] = {};
     int m_lastEye = 0;
+    // Eye by drawing order: apps like DCS draw the whole left eye, write it into
+    // the left swapchain image, then draw the right eye. Within a frame, passes
+    // before the left swapchain image is bound are the left eye, after it the
+    // right. Used only while the previous frame showed exactly that order
+    // (left image bound, then right image); otherwise the depth-buffer guess.
+    int m_phaseEye = 0;       // this frame: 0 until the left swapchain image was bound
+    int m_phaseSeen = 0;      // this frame: 1 = left image bound, 2 = then right, -1 = unexpected order
+    bool m_phaseOk = false;   // the previous frame's order checked out
+    bool m_phaseLogged = false;
     // Frame trace (vrs_trace): frames left to trace, and per-frame counters.
     int m_traceLeft = 0;
     // vrs_cycle: pass types (by formats) that qualified for VRS, in the order

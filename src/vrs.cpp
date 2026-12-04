@@ -219,6 +219,8 @@ void Vrs::shutdown() {
     releaseTiming();
     m_imageEye.clear();
     memset(m_frameKey, 0, sizeof(m_frameKey));
+    m_phaseOk = false;
+    m_phaseSeen = 0;
     releaseMasks();
     m_device.Reset();
     m_supported = false;
@@ -303,6 +305,17 @@ void Vrs::forgetImage(ID3D11Texture2D* image) {
 void Vrs::beginFrame() {
     std::lock_guard lock(m_mutex);
     memset(m_frameKey, 0, sizeof(m_frameKey));
+    // Drawing-order check of the frame that just ended.
+    bool ok = m_phaseSeen == 2;
+    if (ok != m_phaseOk || !m_phaseLogged) {
+        if (ok || m_phaseLogged)
+            logf(ok ? "vrs: eyes told apart by drawing order (left eye, left swapchain image, right eye)"
+                    : "vrs: drawing order not left image then right image; eyes told apart by depth buffer");
+        m_phaseLogged = m_phaseLogged || ok;
+    }
+    m_phaseOk = ok;
+    m_phaseEye = 0;
+    m_phaseSeen = 0;
     m_bindIdx = m_eyeBindIdx = 0;
     if (m_cycling.load(std::memory_order_relaxed)) {
         m_cycleLast = m_cycleCount;
@@ -339,6 +352,10 @@ int Vrs::eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how) {
     }
     // A pass's depth buffer tells the eyes apart even when both eyes reuse one
     // colour target (DCS's geometry pass reuses its G-buffer array).
+    if (m_phaseOk) {
+        *how = "drawing order";
+        return m_lastEye = m_phaseEye;
+    }
     const void* key = depthKey ? depthKey : tex;
     const void** seen = m_frameKey[depthKey ? 1 : 0];
     *how = depthKey ? "depth bind order" : "bind order";
@@ -757,6 +774,19 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     }
 
     std::lock_guard lock(m_mutex);
+    // A swapchain image bound as a target: the app is writing that eye's final
+    // image, so (for the drawing-order rule) what follows is the next eye.
+    if (want && tex && !m_imageEye.empty()) {
+        if (auto it = m_imageEye.find(tex.Get()); it != m_imageEye.end()) {
+            if (it->second == 0) {
+                m_phaseEye = 1;
+                if (m_phaseSeen == 0) m_phaseSeen = 1;
+                else if (m_phaseSeen == 2) m_phaseSeen = -1;  // left again after right
+            } else if (it->second == 1) {
+                m_phaseSeen = m_phaseSeen >= 1 ? 2 : -1;      // right before left: unexpected
+            }
+        }
+    }
     // Log the first eye-size binds after VRS starts, to see which passes get VRS.
     bool trace = !tracing && m_traced < 60 && want;
     const char* decision = want ? (m_cfg.vrs ? (dsv ? "off (no mask yet)" : "off (no depth)") : "off (vrs=0)")
@@ -817,7 +847,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         }
     }
     if (trace)
-        logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> %s%s%s%s%s", ++m_traced, w, h, (void*)tex.Get(),
+        logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> %s%s%s%s%s%s", ++m_traced, w, h, (void*)tex.Get(),
              dsv != nullptr, (void*)ctx, decision, on ? ", " : "", on ? eyeName : "", on ? " (" : "", on ? how : "",
              on ? ")" : "");
     if (tracing || timing) {

@@ -82,8 +82,17 @@ the right eye the hook needs to know which eye a render target belongs to:
 
 - a side-by-side image: left half left eye, right half right eye;
 - a swapchain image: the eye whose projection view uses that swapchain;
-- any other eye-size target: the first one bound in a frame is taken as the
-  left eye, the second as the right.
+- any other eye-size target, by drawing order: DCS draws the whole left eye,
+  writes it into the left swapchain image, then draws the right eye. Passes
+  before the left swapchain image is bound are the left eye, after it the
+  right. This is used only while the previous frame showed that order (left
+  image bound, then right image), so it holds with or without MSAA and with
+  any number of depth buffers;
+- otherwise, by depth buffer (or texture) bind order: the first one bound in a
+  frame is taken as the left eye, the second as the right.
+
+The log says which rule is in use ("eyes told apart by drawing order"), and
+the `vrs: bind` and `vrs_trace` lines say which rule decided each pass.
 
 The `vrs: bind` log lines say which rule decided each pass.
 

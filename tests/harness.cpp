@@ -746,6 +746,45 @@ int main(int argc, char** argv) {
             CHECK(mh > 0.95 && mv < 0.05, "right eye: mid ring is not 2x1");
         }
 
+        // Eye by drawing order (DCS with MSAA): left eye passes, the left
+        // swapchain image written, then right eye passes, all with the same
+        // colour and depth buffers, so only the order tells the eyes apart.
+        // The first frame shows the order; in the second, a pass after the left
+        // image must get the right eye's rings. Probe: 530 px left of the right
+        // eye's centre is inside the right eye's 1x1 circle but in the left
+        // eye's mid ring (its centre is ~160 px further right).
+        if (!doubleWide) {
+            D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+            rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            ComPtr<ID3D11RenderTargetView> leftImg, rightImg;
+            g_device->CreateRenderTargetView(scImages[0][0], &rd, &leftImg);
+            g_device->CreateRenderTargetView(scImages[1][0], &rd, &rightImg);
+            auto bindOnly = [&](ID3D11RenderTargetView* v) {
+                g_ctx->OMSetRenderTargets(1, &v, nullptr);
+                ID3D11RenderTargetView* none = nullptr;
+                g_ctx->OMSetRenderTargets(1, &none, nullptr);
+            };
+            const int rcx = (int)sw - ecx;
+            double ph, pv2, lh, lv;
+            for (int f = 0; f < 2; f++) {
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+                px = drawPass(true);  // left eye pass
+                sameness(px, (rcx - 530 - 16) & ~1, (ecy - 16) & ~1, 32, lh, lv);
+                bindOnly(leftImg.Get());
+                px = drawPass(true);  // right eye pass: same buffers
+                sameness(px, (rcx - 530 - 16) & ~1, (ecy - 16) & ~1, 32, ph, pv2);
+                bindOnly(rightImg.Get());
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                xrEndFrame(session, &fei);
+            }
+            printf("vrs drawing order: probe in left pass %.2f/%.2f (expect 1/0), in right pass %.2f/%.2f (expect 0/0)\n",
+                   lh, lv, ph, pv2);
+            CHECK(lh > 0.95 && lv < 0.05, "drawing order: left pass did not get the left eye's rings");
+            CHECK(ph < 0.05 && pv2 < 0.05, "drawing order: pass after the left image did not get the right eye's rings");
+        }
+
         // Binocular mask, switched on live. Rings are in viewing directions from
         // the FOV tangents rt_LocateViews reports; the harness gives no eye
         // positions, so IPD falls back to 63 mm, and vrs_near=0.35 gives a nose
