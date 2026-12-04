@@ -1,6 +1,6 @@
-"""Draws src/ui/oxring.ico: the left eye of the binocular mask as the settings
-app shows it (yellow 2x2 background, green 1x2 ring, dark 1x1 centre stretched
-towards the nose). Standard library only. Run: python tools/make_icon.py"""
+"""Draws src/ui/oxring.ico: the binocular mask as the settings app shows it
+(yellow 2x2 background, green 1x2 rings, dark 1x1 centres stretched towards
+the nose). Standard library only. Run: python tools/make_icon.py"""
 import math
 import os
 import struct
@@ -20,21 +20,19 @@ def colour_at(x, y, n):
     qx, qy = min(x, n - x), min(y, n - y)
     if qx < rr and qy < rr and math.hypot(rr - qx, rr - qy) > rr:
         return None
-    # The left eye exactly as oxring builds it (mask.cpp fillBinocular) with the
-    # default settings and a Quest 3's field of view: rings in viewing-direction
-    # space, the 1x1 centre and 1x2 ring stretched towards the nose (right).
-    t = (-1.147, 0.699, 0.744, -1.100)  # tangents left, right, up, down
-    hx = 0.5 * (t[1] - t[0])
-    hy = 0.5 * (t[2] - t[3])
-    dir_x = t[0] + (x / n) * (t[1] - t[0])
-    dir_y = t[2] - (y / n) * (t[2] - t[3])
-    margin = 0.5 * 0.063 / 0.35  # (ipd/2)/near
-    a = dir_x - min(max(dir_x, 0.0), margin)
-    dx, dy = a / hx, (dir_y - (-0.125 * 2 * hy)) / hy
-    r = math.hypot(dx, dy)
-    if r < 0.40:
+    if n >= 32 and abs(x - n / 2) < n * 0.012:
+        return CREAM  # the gap between the eyes, as in the preview
+    eye = 0 if x < n / 2 else 1
+    cx = n * (0.29 if eye == 0 else 0.71)
+    cy = n * 0.5
+    s = 1 if eye == 0 else -1  # +: towards the nose
+    margin = n * 0.035
+    a = s * (x - cx)
+    a -= min(max(a, 0.0), margin)
+    r = math.hypot(a, y - cy)
+    if r < n * 0.13:
         return DARK
-    if r < 0.60:
+    if r < n * 0.215:
         return GREEN
     return YELLOW
 
