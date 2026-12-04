@@ -148,7 +148,7 @@ no polling; the render thread checks one atomic counter per frame.
 | `vrs_center_x`, `vrs_center_y` | `-0.05`, `-0.08` | Shift the eye centres, as a fraction of the image: x towards the nose (mirrored per eye; negative = outwards), y up (negative = down). |
 | `vrs_mid_rate`, `vrs_far_rate` | `radial`, `2x2` | `1x1`, `radial`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |
-| `vrs_trace` | `0` | Set to N (1-10) while flying to log every render-target bind of the next N frames: order, size, formats, depth, VRS decision. |
+| `vrs_trace` | `0` | 1 / 2: log every render-target bind of the next 1 / 3 frames (order, size, formats, depth, debug names, context, VRS decision). 3: per-pass GPU timing for as long as it stays 3. |
 | `vrs_debug` | `0` | Tint the image by rate: clear 1x1, blue 2x1, green 1x2, yellow 2x2, orange 4x2/2x4, red 4x4. |
 | `vrs_debug_alpha` | `0.12` | Opacity of that tint (4x rates get 1.25-1.5x this). |
 
@@ -164,23 +164,40 @@ one was given.
 With `stats_interval_sec` set, it also writes one line per interval:
 
 ```
-stats 10.0s: per-eye 3994x4181 | vrs on, 6.0 passes/frame | 720 frames (72.0 fps) | gpu frame ms avg/min/max 9.10/8.70/12.30 | 720 timed, 0 skipped
+stats 10.0s: per-eye 3994x4181 | vrs on, 6.0 passes/frame | 720 frames (72.0 fps)
 ```
 
 `per-eye` is the rect DCS submitted (so its pixel density shows up there).
-`passes/frame` counts render-target binds that got VRS. The GPU time comes
-from D3D11 timestamp queries from `xrBeginFrame` to `xrEndFrame`, i.e. DCS's
-whole GPU frame: the number to compare between `vrs=0` and `vrs=1`. Results
-are read back a few frames later so nothing waits on the GPU; "skipped" counts
-frames whose results weren't back in time or were unreliable (disjoint).
-While stats are on, the layer flushes the context once per frame so the
-queries are submitted; with stats off no queries are issued at all.
+`passes/frame` counts render-target binds that got VRS.
+
+### Per-pass GPU timing (`vrs_trace=3`)
+
+While `vrs_trace=3`, the layer puts a D3D11 timestamp query into DCS's own
+command stream at every render-target bind. A pass's GPU time is the gap from
+its bind to the next bind on the same context (the last one ends at
+`xrEndFrame`), so work without a bind of its own (compute, copies) counts
+towards the pass before it, and GPU idle time inside a pass counts too.
+Results are read back a few frames later without waiting. Per pass type (size,
+formats, depth, debug names if DCS set any, VRS on or full rate) the times are
+summed over the interval (`stats_interval_sec`, or 10 s if that is 0):
+
+```
+timing 10.0s: 720 frames (0 dropped); GPU time between binds per frame avg/min/max 9.80/9.10/12.40 ms; 1 context(s), 0 deferred
+timing:  ms/frame  min/max in frames with it   share  binds/frame  in % of frames  pass type
+timing:    3.210     2.900 / 4.100              32.7%       2.0       100%        eye 3328x3272 x1 [RGBA16F] depth=[D32F] VRS
+```
+
+`ms/frame` = the type's summed time / frames; `share` = the type's summed time
+/ the summed time of all passes. Flip `vrs` between 0 and 1 while it runs to
+see a pass type move between "VRS" and "full rate". This costs a little CPU and
+GPU while it is on; at any other value no queries exist and the hook does no
+extra work. Set `vrs_trace` back to 0 to stop (a last summary is logged).
 
 ## Notes for DCS
 
 - Suggested start: MSAA off, PD 1.3 to 1.5, `vrs=1`, `stats_interval_sec=10`.
-  Then compare the `gpu frame` time and the image with `vrs=0` (the ini reloads
-  live), and tune the rings with `vrs_debug=1`.
+  Then compare per-pass GPU times with `vrs_trace=3` while flipping `vrs`
+  between 0 and 1 (the ini reloads live), and tune the rings with `vrs_debug=1`.
 - Quad views is not supported; oxring only handles primary stereo.
 
 ## Status

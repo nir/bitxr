@@ -82,7 +82,7 @@ Config loadConfig() {
     cfg.vrsCenterX = (float)atof(readString(file, L"vrs_center_x", "-0.05").c_str());
     cfg.vrsCenterY = (float)atof(readString(file, L"vrs_center_y", "-0.08").c_str());
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
-    cfg.vrsTrace = std::clamp(atoi(readString(file, L"vrs_trace", "0").c_str()), 0, 10);
+    cfg.vrsTrace = std::clamp(atoi(readString(file, L"vrs_trace", "0").c_str()), 0, 3);
     cfg.vrsDebugAlpha = (float)atof(readString(file, L"vrs_debug_alpha", "0.12").c_str());
 
     cfg.apps.clear();

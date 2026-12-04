@@ -7,8 +7,8 @@
 apps=DCS
 
 ; Every N seconds, write one summary line to the log: per-eye resolution DCS
-; renders, how many render passes got VRS, frame rate, and the GPU time of the
-; whole frame (avg/min/max ms). 0 = off, nothing is measured.
+; renders, how many render passes got VRS, and the frame rate. Also the
+; interval of vrs_trace=3 summaries (10 s if 0). 0 = off.
 stats_interval_sec=0
 
 ; ---------------------------------------------------------------- foveated VRS
@@ -48,10 +48,12 @@ vrs_far_rate=2x2
 ; which may include post-processing and make text/HUD blockier at the edges.
 vrs_require_depth=1
 
-; Diagnostics: set to N (1-10) while flying and the next N frames' render-
-; target binds all go to the log, one line each: order in the frame, size,
-; render-target formats, depth format, texture, and the VRS decision. Set it
-; back to 0 (or to another number) to trace again later.
+; Diagnostics, live. 1 = log every render-target bind of the next frame, 2 =
+; of the next 3 frames (size, formats, depth, names, VRS decision); change the
+; value to log again. 3 = per-pass GPU timing: a timestamp at every bind,
+; summed per pass type and logged every stats interval (ms per frame and share
+; of the frame), until you set it to something else. Only 3 adds work to DCS's
+; rendering (small); 0 adds none.
 vrs_trace=0
 
 ; 1 = tint the image sent to VD by rate: clear 1x1, blue 2x1, green 1x2,

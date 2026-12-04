@@ -62,6 +62,7 @@ add_library(oxring SHARED
   src/config.cpp
   src/log.cpp
   src/vrs.cpp
+  src/vrs_timing.cpp
   src/d3d11_offsets.c
   src/oxring.def
   ${SHADER_HEADERS})
@@ -71,14 +72,14 @@ target_compile_definitions(oxring PRIVATE
   WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
   OXRING_VERSION="${PROJECT_VERSION}")
 target_compile_options(oxring PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive-> /utf-8)
-target_link_libraries(oxring PRIVATE minhook d3d11 dxgi ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
+target_link_libraries(oxring PRIVATE minhook d3d11 dxgi dxguid ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
 
 # Offline test: fake OpenXR runtime under the layer, real D3D11 device.
 add_executable(oxring_harness tests/harness.cpp)
 target_include_directories(oxring_harness PRIVATE ${OPENXR_INCLUDE_DIR})
 target_compile_definitions(oxring_harness PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(oxring_harness PRIVATE /W3 /utf-8)
-target_link_libraries(oxring_harness PRIVATE d3d11 d3dcompiler)
+target_link_libraries(oxring_harness PRIVATE d3d11 d3dcompiler dxguid)
 add_dependencies(oxring_harness oxring)
 
 # Layer manifest next to the DLL.

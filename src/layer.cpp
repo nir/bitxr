@@ -143,7 +143,6 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
         vrs = Vrs::get().init(binding->device);
         if (vrs) Vrs::get().configure(g.cfg);
     }
-    s->gpu.setTiming(g.cfg.statsIntervalSec > 0.0f);
     QueryPerformanceCounter(&s->windowStart);
     logf("session %p created, vrs %s", (void*)*session, vrs ? "ready" : "unavailable");
 
@@ -278,9 +277,7 @@ void applyLiveConfig(const Config& n) {
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
-        s->gpu.setTiming(statsOn);
-        if (statsOn && !statsWasOn) {
-            s->gpu.takeStats();  // start a clean window
+        if (statsOn && !statsWasOn) {  // start a clean window
             Vrs::get().takePassCount();
             QueryPerformanceCounter(&s->windowStart);
             s->windowFrames = 0;
@@ -297,8 +294,6 @@ XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo*
     XrResult res = g.next.BeginFrame(session, info);
     if (XR_SUCCEEDED(res)) {
         std::lock_guard lock(g.mutex);
-        auto it = g.sessions.find(session);
-        if (it != g.sessions.end() && it->second->ok) it->second->gpu.markFrameStart();
         Vrs::get().beginFrame();
     }
     return res;
@@ -326,14 +321,6 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
 }
 
 void logStats(Session& s, double elapsed) {
-    GpuStats st = s.gpu.takeStats();
-    char gpu[128];
-    if (st.frame.n)
-        snprintf(gpu, sizeof(gpu), "gpu frame ms avg/min/max %.2f/%.2f/%.2f", st.frame.avg(), st.frame.lo(),
-                 st.frame.max);
-    else
-        snprintf(gpu, sizeof(gpu), "gpu frame ms: none yet");
-
     double vrsPasses = s.windowFrames ? double(Vrs::get().takePassCount()) / s.windowFrames : 0.0;
     char vrs[96];
     if (!Vrs::get().supported())
@@ -343,9 +330,8 @@ void logStats(Session& s, double elapsed) {
     else
         snprintf(vrs, sizeof(vrs), "vrs on, %.1f passes/frame%s", vrsPasses, g.cfg.vrsDebug ? ", overlay" : "");
 
-    logf("stats %.1fs: per-eye %dx%d | %s | %llu frames (%.1f fps) | %s | %llu timed, %llu skipped", elapsed,
-         s.lastW, s.lastH, vrs, (unsigned long long)s.windowFrames, s.windowFrames / elapsed, gpu,
-         (unsigned long long)st.frame.n, (unsigned long long)st.skipped);
+    logf("stats %.1fs: per-eye %dx%d | %s | %llu frames (%.1f fps)", elapsed, s.lastW, s.lastH, vrs,
+         (unsigned long long)s.windowFrames, s.windowFrames / elapsed);
     QueryPerformanceCounter(&s.windowStart);
     s.windowFrames = 0;
 }
@@ -389,7 +375,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 Vrs::Bypass bypass;
                 Vrs::get().prepare();  // shading-rate images for the next frame's eye passes
             }
-            s.gpu.markFrameEnd();
+            Vrs::get().endFrame();  // per-pass GPU timing (vrs_trace=3 only)
             if (s.frames++ == 0) logf("first frame: per-eye %dx%d", s.lastW, s.lastH);
             s.windowFrames++;
             if (g.cfg.statsIntervalSec > 0.0f) {

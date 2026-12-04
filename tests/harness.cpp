@@ -254,6 +254,18 @@ int main(int argc, char** argv) {
     // Keep the layer's log out of %LOCALAPPDATA% so tests never clobber a real flight log.
     if (!getenv("OXRING_LOG")) SetEnvironmentVariableA("OXRING_LOG", (outDir + "\\oxring.log").c_str());
     bool doubleWide = argc > 3 && strcmp(argv[3], "double-wide") == 0;
+    // OXRING_HARNESS_TIMING: the layer reads a harness-written ini, which the
+    // timing test switches to vrs_trace=3 and back while frames run.
+    const std::string timingIni = outDir + "\\timing.ini";
+    auto writeIni = [&](int trace) {
+        FILE* f = fopen(timingIni.c_str(), "w");
+        fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\n", trace);
+        fclose(f);
+    };
+    if (getenv("OXRING_HARNESS_TIMING")) {
+        writeIni(0);
+        SetEnvironmentVariableA("OXRING_CONFIG", timingIni.c_str());
+    }
     printf("mode: %s\n", doubleWide ? "one double-wide swapchain" : "one swapchain per eye");
 
     D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_1;
@@ -580,6 +592,88 @@ int main(int argc, char** argv) {
             CHECK(ch < 0.05 && cv < 0.05, "right eye: centre is not full rate");
             CHECK(mh > 0.95 && mv < 0.05, "right eye: mid ring is not 2x1");
         }
+
+    // 7. Per-pass GPU timing (vrs_trace=3), switched on and off live. Each frame
+    //    draws an eye pass with depth (VRS), one without, and a small pass.
+    if (getenv("OXRING_HARNESS_TIMING")) {
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = sw;
+        td.Height = sh;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> eyeRt, smallRt, ds;
+        g_device->CreateTexture2D(&td, nullptr, &eyeRt);
+        td.Format = DXGI_FORMAT_D32_FLOAT;
+        td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        g_device->CreateTexture2D(&td, nullptr, &ds);
+        td.Width = 1024;
+        td.Height = 1024;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET;
+        g_device->CreateTexture2D(&td, nullptr, &smallRt);
+        const char kName[] = "harness eye colour";
+        eyeRt->SetPrivateData(WKPDID_D3DDebugObjectName, sizeof(kName) - 1, kName);
+        ComPtr<ID3D11RenderTargetView> eyeRtv, smallRtv;
+        ComPtr<ID3D11DepthStencilView> dsv;
+        g_device->CreateRenderTargetView(eyeRt.Get(), nullptr, &eyeRtv);
+        g_device->CreateRenderTargetView(smallRt.Get(), nullptr, &smallRtv);
+        g_device->CreateDepthStencilView(ds.Get(), nullptr, &dsv);
+        auto clearPass = [&](ID3D11RenderTargetView* r, ID3D11DepthStencilView* d, int n) {
+            g_ctx->OMSetRenderTargets(1, &r, d);
+            D3D11_VIEWPORT vp = {0, 0, (float)sw, (float)sh, 0, 1};
+            g_ctx->RSSetViewports(1, &vp);
+            g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            g_ctx->IASetInputLayout(nullptr);
+            g_ctx->VSSetShader(tvs.Get(), nullptr, 0);
+            g_ctx->PSSetShader(tps.Get(), nullptr, 0);
+            for (int i = 0; i < n; i++) g_ctx->Draw(3, 0);  // n full-screen noise passes
+        };
+        const int timingFrames = 400;
+        for (int frame = 0; frame < timingFrames; frame++) {
+            if (frame == 20) writeIni(3);
+            if (frame == 280) writeIni(0);
+            XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+            xrBeginFrame(session, &fbi);
+            clearPass(eyeRtv.Get(), dsv.Get(), 8);
+            clearPass(eyeRtv.Get(), nullptr, 4);
+            clearPass(smallRtv.Get(), nullptr, 1);
+            XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+            proj.viewCount = 2;
+            proj.views = pv;
+            const XrCompositionLayerBaseHeader* layers[] = {(const XrCompositionLayerBaseHeader*)&proj};
+            XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+            fei.layerCount = 1;
+            fei.layers = layers;
+            CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "xrEndFrame failed");
+            g_ctx->Flush();
+            Sleep(11);
+        }
+        // The log must have per-pass summaries with the three pass types, and
+        // timing must have switched off again.
+        std::string log;
+        char logPath[MAX_PATH] = "";
+        GetEnvironmentVariableA("OXRING_LOG", logPath, MAX_PATH);  // set with SetEnvironmentVariable above
+        if (FILE* f = fopen(logPath, "rb")) {
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) log.append(buf, n);
+            fclose(f);
+        }
+        auto has = [&](const char* s) { return log.find(s) != std::string::npos; };
+        printf("timing: on=%d summary=%d eye-vrs=%d eye-full=%d small=%d name=%d off=%d\n", has("timing: on"),
+               has("frames (0 dropped)"), has("[RGBA16F] depth=[D32F] \"harness eye colour\"/\"\" VRS"),
+               has("[RGBA16F] depth=[none] \"harness eye colour\"/\"\" full rate"), has("1024x1024 x1 [RGBA8]"),
+               has("harness eye colour"), has("timing: off"));
+        CHECK(has("timing: on"), "timing did not switch on");
+        CHECK(has("timing: ") && has(" frames ("), "no timing summary");
+        CHECK(has("depth=[D32F] \"harness eye colour\"/\"\" VRS"), "eye VRS pass type missing");
+        CHECK(has("depth=[none] \"harness eye colour\"/\"\" full rate"), "eye no-depth pass type missing");
+        CHECK(has("1024x1024 x1 [RGBA8]"), "small pass type missing");
+        CHECK(has("timing: off"), "timing did not switch off");
+    }
     }
 
     for (int i = 0; i < numSc; i++) xrDestroySwapchain(sc[i]);

@@ -59,75 +59,15 @@ bool Gpu::init(ID3D11Device* device) {
         return false;
     }
 
-    D3D11_QUERY_DESC qd = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-    D3D11_QUERY_DESC qt = {D3D11_QUERY_TIMESTAMP, 0};
-    for (auto& fs : m_frameSlots) {
-        if (SUCCEEDED(hr)) hr = m_device->CreateQuery(&qd, &fs.disjoint);
-        if (SUCCEEDED(hr)) hr = m_device->CreateQuery(&qt, &fs.start);
-        if (SUCCEEDED(hr)) hr = m_device->CreateQuery(&qt, &fs.end);
-    }
-    if (FAILED(hr)) {
-        for (auto& fs : m_frameSlots) fs = FrameSlot{};
-        logf("gpu: timestamp queries unavailable (0x%08x); GPU times off", hr);
-    }
     return true;
 }
 
 void Gpu::shutdown() {
     m_rtvs.clear();
-    for (auto& fs : m_frameSlots) fs = FrameSlot{};
     m_state.Reset();
     m_savedState.Reset();
     m_context.Reset();
     m_device.Reset();
-}
-
-bool Gpu::collectFrame(FrameSlot& slot) {
-    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
-    UINT64 t0, t1;
-    const UINT f = D3D11_ASYNC_GETDATA_DONOTFLUSH;
-    if (m_context->GetData(slot.disjoint.Get(), &dj, sizeof(dj), f) != S_OK) return false;
-    if (m_context->GetData(slot.start.Get(), &t0, sizeof(t0), f) != S_OK) return false;
-    if (m_context->GetData(slot.end.Get(), &t1, sizeof(t1), f) != S_OK) return false;
-    slot.pending = false;
-    if (!dj.Disjoint && dj.Frequency && t1 >= t0)
-        m_stats.frame.add(double(t1 - t0) * 1000.0 / double(dj.Frequency));
-    else
-        m_stats.skipped++;
-    return true;
-}
-
-void Gpu::markFrameStart() {
-    if (!m_timing || !m_context) return;
-    FrameSlot& fs = m_frameSlots[m_frameSlot];
-    if (!fs.disjoint || fs.open) return;
-    if (fs.pending && !collectFrame(fs)) {  // GPU more than kTimerSlots frames behind; don't wait
-        m_stats.skipped++;
-        return;
-    }
-    m_context->Begin(fs.disjoint.Get());
-    m_context->End(fs.start.Get());
-    fs.open = true;
-}
-
-void Gpu::markFrameEnd() {
-    if (!m_context) return;
-    FrameSlot& fs = m_frameSlots[m_frameSlot];
-    if (!fs.open) return;
-    m_context->End(fs.end.Get());
-    m_context->End(fs.disjoint.Get());
-    fs.open = false;
-    fs.pending = true;
-    m_frameSlot = (m_frameSlot + 1) % kTimerSlots;
-    // Make sure the queries reach the GPU, or results never come back. Only
-    // while stats are on.
-    m_context->Flush();
-}
-
-GpuStats Gpu::takeStats() {
-    GpuStats s = m_stats;
-    m_stats = GpuStats{};
-    return s;
 }
 
 void Gpu::begin() {

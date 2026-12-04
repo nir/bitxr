@@ -127,6 +127,16 @@ bool hookContext(ID3D11DeviceContext* ctx) {
 bool installHooks(ID3D11Device* device) {
     ComPtr<ID3D11DeviceContext> ctx;
     device->GetImmediateContext(&ctx);
+    // Diagnostic only: do the app's deferred contexts (if it uses any) run the
+    // same functions? Only the immediate context's are hooked.
+    ComPtr<ID3D11DeviceContext> dc;
+    if (SUCCEEDED(device->CreateDeferredContext(0, &dc))) {
+        void** iv = *reinterpret_cast<void***>(ctx.Get());
+        void** dv = *reinterpret_cast<void***>(dc.Get());
+        size_t slot = oxring_vtbl_OMSetRenderTargets();
+        logf("vrs: deferred contexts %s the immediate context's OMSetRenderTargets",
+             iv[slot] == dv[slot] ? "share" : "do not share (binds on them are not seen)");
+    }
     return hookContext(ctx.Get());
 }
 
@@ -202,6 +212,8 @@ void Vrs::shutdown() {
     std::lock_guard lock(m_mutex);
     m_ctx.clear();
     m_ctxOn = 0;
+    m_timing = false;
+    releaseTiming();
     m_imageEye.clear();
     m_frameTex[0] = m_frameTex[1] = nullptr;
     releaseMasks();
@@ -216,7 +228,11 @@ void Vrs::configure(const Config& cfg) {
     bool shape = cfg.vrsInner != m_cfg.vrsInner || cfg.vrsOuter != m_cfg.vrsOuter || cfg.vrsMid != m_cfg.vrsMid ||
                  cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterX != m_cfg.vrsCenterX ||
                  cfg.vrsCenterY != m_cfg.vrsCenterY;
-    if (cfg.vrsTrace > 0 && cfg.vrsTrace != m_cfg.vrsTrace) m_traceLeft = cfg.vrsTrace;
+    // vrs_trace: 1 = log the next frame's binds, 2 = the next 3 frames' (once
+    // per change of the value); 3 = per-pass GPU timing for as long as it is 3.
+    if ((cfg.vrsTrace == 1 || cfg.vrsTrace == 2) && cfg.vrsTrace != m_cfg.vrsTrace)
+        m_traceLeft = cfg.vrsTrace == 1 ? 1 : 3;
+    m_timingWanted = cfg.vrsTrace == 3;
     m_cfg = cfg;
     m_wanted.store(cfg.vrs, std::memory_order_relaxed);
     if (shape) m_version++;
@@ -470,6 +486,25 @@ const char* fmtName(DXGI_FORMAT f) {
     }
 }
 
+// The app's debug name for an object or, failing that, for its resource
+// ("" if it set none; release builds usually don't).
+void debugName(ID3D11View* view, char* out, size_t size) {
+    out[0] = 0;
+    if (!view) return;
+    UINT len = (UINT)size - 1;
+    if (SUCCEEDED(view->GetPrivateData(WKPDID_D3DDebugObjectName, &len, out)) && len) {
+        out[std::min<size_t>(len, size - 1)] = 0;
+        return;
+    }
+    ComPtr<ID3D11Resource> res;
+    view->GetResource(&res);
+    len = (UINT)size - 1;
+    if (res && SUCCEEDED(res->GetPrivateData(WKPDID_D3DDebugObjectName, &len, out)) && len)
+        out[std::min<size_t>(len, size - 1)] = 0;
+    else
+        out[0] = 0;
+}
+
 void appendFmt(char* buf, size_t size, DXGI_FORMAT f) {
     size_t len = strlen(buf);
     if (const char* n = fmtName(f))
@@ -481,9 +516,11 @@ void appendFmt(char* buf, size_t size, DXGI_FORMAT f) {
 void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                              ID3D11DepthStencilView* dsv) {
     if (!m_ready) return;
-    // vrs=0: three atomic loads per bind, nothing else.
+    // vrs=0 and no tracing: four atomic loads per bind, nothing else.
     const bool tracing = m_tracing.load(std::memory_order_relaxed);
-    if (!tracing && !m_wanted.load(std::memory_order_relaxed) && m_ctxOn.load(std::memory_order_relaxed) == 0)
+    const bool timing = m_timing.load(std::memory_order_relaxed);
+    if (!tracing && !timing && !m_wanted.load(std::memory_order_relaxed) &&
+        m_ctxOn.load(std::memory_order_relaxed) == 0)
         return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
 
@@ -492,7 +529,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     bool doubleWide = false, want = false;
     DXGI_FORMAT fmt0 = DXGI_FORMAT_UNKNOWN;
     ComPtr<ID3D11Texture2D> tex;
-    if ((eyeW > 0 || tracing) && n >= 1 && rtvs && rtvs[0]) {
+    if ((eyeW > 0 || tracing || timing) && n >= 1 && rtvs && rtvs[0]) {
         D3D11_RENDER_TARGET_VIEW_DESC rd;
         rtvs[0]->GetDesc(&rd);
         fmt0 = rd.Format;
@@ -538,9 +575,13 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> %s%s%s%s%s", ++m_traced, w, h, (void*)tex.Get(),
              dsv != nullptr, (void*)ctx, decision, on ? ", " : "", eyeName, on ? " (" : "", on ? how : "",
              on ? ")" : "");
-    if (tracing) {
-        // Everything about this bind that could tell passes apart.
-        char fmts[160] = "";
+    // Everything about this bind that could tell passes apart.
+    char fmts[160] = "", depth[32] = "none", names[160] = "";
+    if (tracing || timing) {
+        char rn[64] = "", dn[64] = "";
+        debugName(n && rtvs ? rtvs[0] : nullptr, rn, sizeof(rn));
+        debugName(dsv, dn, sizeof(dn));
+        if (rn[0] || dn[0]) snprintf(names, sizeof(names), " \"%s\"/\"%s\"", rn, dn);
         for (UINT i = 0; i < n && i < 8 && rtvs; i++) {
             if (i) strcat_s(fmts, "+");
             if (!rtvs[i]) {
@@ -552,19 +593,27 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             appendFmt(fmts, sizeof(fmts), rd.Format);
         }
         if (!n || !rtvs) strcpy_s(fmts, "none");
-        char depth[32] = "none";
         if (dsv) {
             D3D11_DEPTH_STENCIL_VIEW_DESC dd;
             dsv->GetDesc(&dd);
             depth[0] = 0;
             appendFmt(depth, sizeof(depth), dd.Format);
         }
+        if (timing) {
+            char key[256];
+            snprintf(key, sizeof(key), "%s%dx%d x%d [%s] depth=[%s]%s%s", doubleWide ? "pair " : want ? "eye " : "",
+                     w, h, samples, fmts, depth, names, on ? " VRS" : want ? " full rate" : "");
+            stampBind(ctx, key);
+        }
+    }
+    if (tracing) {
         int idx = ++m_bindIdx;
         int eyeIdx = want ? ++m_eyeBindIdx : 0;
         char eyeIdxStr[16] = "-";
         if (want) snprintf(eyeIdxStr, sizeof(eyeIdxStr), "%d", eyeIdx);
-        logf("trace f%d #%d eye#%s: %dx%d x%d rt=%u [%s] depth=[%s] tex %p ctx %p -> %s%s%s", m_traceFrame, idx,
-             eyeIdxStr, w, h, samples, n, fmts, depth, (void*)tex.Get(), (void*)ctx, decision, on ? ", " : "",
+        logf("trace f%d #%d eye#%s: %dx%d x%d rt=%u [%s] depth=[%s]%s tex %p ctx %p (%s) -> %s%s%s", m_traceFrame,
+             idx, eyeIdxStr, w, h, samples, n, fmts, depth, names, (void*)tex.Get(), (void*)ctx,
+             ctx->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED ? "deferred" : "immediate", decision, on ? ", " : "",
              eyeName);
         (void)fmt0;
     }

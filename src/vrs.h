@@ -4,11 +4,13 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <vector>
 
 #include "config.h"
 
@@ -45,6 +47,10 @@ public:
     // Start of a frame: resets the per-frame eye guess for other render targets
     // (first distinct eye-size texture bound in a frame = left, second = right).
     void beginFrame();
+    // End of a frame (xrEndFrame, render thread). With vrs_trace=3: closes this
+    // frame's per-pass GPU timing, collects older frames' results (never
+    // waits) and logs a summary every interval. Otherwise does nothing.
+    void endFrame();
 
     // Creates/refreshes the shading-rate images for the current eye size and
     // settings. Uses the immediate context, so call it on the render thread
@@ -100,6 +106,11 @@ private:
     int eyeOf(ID3D11Texture2D* tex, const char** how);  // m_mutex held
     void setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv);
     void releaseMasks();
+    // Per-pass GPU timing (vrs_trace=3), see vrs_timing.cpp. m_mutex held.
+    void stampBind(ID3D11DeviceContext* ctx, const char* key);
+    void collectTiming(ID3D11DeviceContext* imm, bool final);
+    void logTiming(double seconds);
+    void releaseTiming();
 
     std::mutex m_mutex;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
@@ -123,6 +134,36 @@ private:
     int m_traceLeft = 0;
     std::atomic<bool> m_tracing{false};
     int m_traceFrame = 0, m_bindIdx = 0, m_eyeBindIdx = 0;
+    // Per-pass GPU timing (vrs_trace=3). A timestamp query goes into the app's
+    // command stream at every render-target bind (on whatever context it binds
+    // on); a pass's time is the gap to the next bind on the same context.
+    struct Stamp {
+        Microsoft::WRL::ComPtr<ID3D11Query> q;
+        ID3D11DeviceContext* ctx;
+        int key;
+    };
+    struct TimedFrame {
+        Microsoft::WRL::ComPtr<ID3D11Query> disjoint, end;  // on the immediate context
+        std::vector<Stamp> stamps;
+        int age = 0;
+    };
+    struct PassType {
+        std::string name;
+        uint64_t binds = 0, frames = 0;
+        double sum = 0, min = 1e30, max = 0;  // ms per frame, over frames it appears in
+    };
+    std::atomic<bool> m_timing{false};  // hook stamps binds
+    bool m_timingWanted = false;        // vrs_trace == 3
+    TimedFrame m_cur;
+    std::deque<TimedFrame> m_timed;  // waiting for results
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Query>> m_freeStamps, m_freeDisjoint;
+    size_t m_queries = 0;
+    std::vector<PassType> m_types;
+    std::unordered_map<std::string, int> m_typeIdx;
+    std::unordered_map<ID3D11DeviceContext*, bool> m_timedCtx;  // context -> deferred
+    uint64_t m_tFrames = 0, m_tDropped = 0, m_tUnclosed = 0, m_tSkipped = 0;
+    double m_tSum = 0, m_tMin = 1e30, m_tMax = 0;
+    unsigned long long m_tWindowStart = 0;
     std::unordered_map<ID3D11DeviceContext*, CtxState> m_ctx;
     std::atomic<uint64_t> m_passes{0};
     bool m_loggedError = false;
