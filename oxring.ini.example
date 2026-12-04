@@ -23,41 +23,10 @@ stats_interval_sec=0
 ; 0 = off.
 vrs=1
 
-; Ring radii, as a fraction of the half-image (0 = eye centre, 1 = the edge
-; straight left/right or up/down of it; corners are ~1.4). Inside vrs_inner:
-; full rate. Between inner and outer: vrs_mid_rate. Beyond outer: vrs_far_rate.
-vrs_inner=0.40
-vrs_outer=0.75
-
-; Shift both eye centres, as a fraction of the eye image. The centres start at
-; where each eye looks straight ahead (from the lens FOV, a bit towards the
-; nose). x: positive = towards the nose (mirrored per eye), negative = outwards.
-; y: positive = up, negative = down (e.g. -0.05 for a cockpit where you look a
-; little down most of the time).
-vrs_center_x=-0.05
-vrs_center_y=-0.08
-
-; Rates: 1x1 (full), radial, 1x2 (full horizontal, half vertical), 2x1, 2x2, 4x4.
-; radial = coarsen along the direction away from the centre only: 2x1 at
-; the left/right, 1x2 at the top/bottom, 2x2 on the diagonals (as vrs_far_rate:
-; 4x2 / 2x4 / 4x4).
-vrs_mid_rate=radial
-vrs_far_rate=2x2
-
-; Mask shape.
-; radial    = rings around each eye's own centre (the settings above).
-; binocular = rings by viewing direction, the same for both eyes, with each
-;             eye's full-rate and mid regions stretched towards the nose so
-;             that anything at least vrs_near metres away gets the same rate
-;             in both eyes. Uses only 1x1, 2x1/1x2 and 2x2; ignores
-;             vrs_center_x. Its defaults: vrs_outer=0.60 and vrs_mid_rate=1x2
-;             (one rate all round); lines set above/below override them.
-;             Each rebuilt mask is logged (share per rate) and saved as
-;             mask_*.png next to the log.
+; Which mask to use: radial or binocular. Each one's settings live in its own
+; section at the end of this file ([mask.radial], [mask.binocular]), so each
+; keeps its tuning when you switch between them, live.
 vrs_mask=radial
-; Binocular only: nearest distance (metres) that matches in both eyes. Cockpit
-; dials are around 0.35-0.8 m; smaller = more full-rate area towards the nose.
-vrs_near=0.35
 
 ; 1 = only passes with a depth buffer (the 3D scene). 0 = any eye-size pass,
 ; which may include post-processing and make text/HUD blockier at the edges.
@@ -98,3 +67,42 @@ downsample_scale=0.667
 ; as PNG next to the log: DCS's image and, with downsampling on, the
 ; downsampled one. Causes one short stutter.
 dump_frame=0
+
+; ===================================================================== masks
+; Ring radii (inner, outer) are a fraction of the half-image (0 = eye centre,
+; 1 = the edge straight left/right or up/down of it; corners are ~1.4).
+; Inside inner: full rate. Between inner and outer: mid_rate. Beyond: far_rate.
+; Rates: 1x1 (full), radial, 1x2 (full horizontal, half vertical), 2x1, 2x2,
+; 4x4. radial = coarsen along the direction away from the centre only: 2x1 at
+; the left/right, 1x2 at the top/bottom, 2x2 on the diagonals (as far_rate:
+; 4x2 / 2x4 / 4x4).
+; Every time a mask is rebuilt, the log gets the share of each rate per eye,
+; and a colour-coded mask_*.png is saved next to the log.
+
+[mask.radial]
+; Rings around each eye's own centre: where that eye looks straight ahead
+; (from the lens FOV, a bit towards the nose), shifted by center_x/center_y as
+; a fraction of the eye image. center_x: positive = towards the nose (mirrored
+; per eye). center_y: positive = up, negative = down.
+; (The old vrs_inner, vrs_outer, ... keys in [oxring] still work for this mask
+; when this section doesn't set them.)
+inner=0.40
+outer=0.75
+mid_rate=radial
+far_rate=2x2
+center_x=-0.05
+center_y=-0.08
+
+[mask.binocular]
+; Rings by viewing direction, the same for both eyes, with each eye's full-rate
+; and mid regions stretched towards the nose so that anything at least 'near'
+; metres away gets the same rate in both eyes (no "bad eye" on cockpit dials).
+; Rates are capped at 2x (1x1, 2x1/1x2, 2x2). No center_x.
+inner=0.40
+outer=0.60
+mid_rate=1x2
+far_rate=2x2
+center_y=-0.08
+; Nearest distance (metres) that matches in both eyes. Cockpit dials are
+; around 0.35-0.8 m; smaller = more full-rate area towards the nose.
+near=0.35

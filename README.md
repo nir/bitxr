@@ -45,30 +45,30 @@ it with `NvAPI_D3D11_RSSetViewportsPixelShadingRates`. Any other render target
 (shadow maps, UI, most post-processing) turns it off again.
 
 The shading-rate image has one byte per 16x16 tile, built from the eye's
-centre outwards in three rings (`vrs_inner`, `vrs_outer`):
+centre outwards in three rings (`inner`, `outer` in the mask's section):
 
 | Ring | Default rate |
 | --- | --- |
-| inside `vrs_inner` | 1x1 |
+| inside `inner` | 1x1 |
 | between | `radial`: 2x1 left/right, 1x2 above/below, 2x2 on the diagonals |
-| outside `vrs_outer` | 2x2 |
+| outside `outer` | 2x2 |
 
 "radial" coarsens only along the direction away from the centre, which is the
 direction lens distortion and VD's encoder already blur most.
 
 Each eye's rings are centred on where that eye looks straight ahead, computed
 from its FOV (`xrLocateViews`; the lenses' FOV is asymmetric, so that point is
-off-centre towards the nose), plus `vrs_center_x` / `vrs_center_y`.
+off-centre towards the nose), plus `center_x` / `center_y`.
 
 With `vrs_mask=binocular` the rings are instead defined by viewing direction
 (the tangent of the angle from straight ahead, from each eye's FOV), the same
 for both eyes, and each eye's full-rate and mid regions are stretched towards
-the nose by the parallax of an object at `vrs_near` metres: (IPD/2)/near, with
+the nose by the parallax of an object at `near` metres: (IPD/2)/near, with
 the IPD taken from the eye positions VD reports. A cockpit dial at least that
 far away then gets the same rate in both eyes, instead of 1x1 in one eye and
 2x2 in the other. This mask uses only 1x1, 2x1/1x2 and 2x2 (4x rates are capped
-to 2x), and `vrs_center_x` is ignored (`vrs_center_y` still applies). Its
-defaults differ: a tighter `vrs_outer=0.60` and a single mid rate of `1x2`
+to 2x), and `center_x` is not used (`center_y` is). Its
+defaults differ: a tighter `outer=0.60` and a single mid rate of `1x2`
 (full horizontal, half vertical resolution) all round, so the whole ring is one
 rate and the pattern doesn't change with direction.
 
@@ -166,11 +166,7 @@ no polling; the render thread checks one atomic counter per frame.
 | `apps` | `DCS` | Comma-separated substrings matched against exe and app name. `*` = all. |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 | `vrs` | `1` | Foveated VRS on the main eye passes. |
-| `vrs_inner`, `vrs_outer` | `0.40`, `0.75` (binocular: `0.60`) | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
-| `vrs_center_x`, `vrs_center_y` | `-0.05`, `-0.08` | Shift the eye centres, as a fraction of the image: x towards the nose (mirrored per eye; negative = outwards), y up (negative = down). |
-| `vrs_mask` | `radial` | `radial`: rings around each eye's own centre. `binocular`: rings by viewing direction, stretched towards the nose so both eyes get the same rate (1x1, 2x1/1x2, 2x2 only). |
-| `vrs_near` | `0.35` | Binocular mask only: the nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
-| `vrs_mid_rate`, `vrs_far_rate` | `radial`, `2x2` (binocular: `1x2`, `2x2`) | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
+| `vrs_mask` | `radial` | Which mask to use. `radial`: rings around each eye's own centre. `binocular`: rings by viewing direction, stretched towards the nose so both eyes get the same rate (1x1, 2x1/1x2, 2x2 only). Each mask's settings are in its own section, below. |
 | `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |
 | `vrs_array_targets` | `1` | Also VRS eye-size passes that render into one slice of a texture array (DCS's main geometry pass). Eyes are told apart by depth buffer. |
 | `downsample` | `0` | 1 = when DCS renders an eye larger than `downsample_scale` x the recommended size, resample it to that size (area-correct Lanczos) and send the smaller image. FOV unchanged; nothing happens when DCS renders at or below it. Live. |
@@ -179,6 +175,21 @@ no polling; the render thread checks one atomic counter per frame.
 | `vrs_trace` | `0` | 1 / 2: log every render-target bind of the next 1 / 3 frames (order, size, formats, depth, debug names, context, VRS decision). 3: per-pass GPU timing for as long as it stays 3. |
 | `vrs_debug` | `0` | Tint the image by rate: clear 1x1, blue 2x1, green 1x2, yellow 2x2, orange 4x2/2x4, red 4x4. |
 | `vrs_debug_alpha` | `0.12` | Opacity of that tint (4x rates get 1.25-1.5x this). |
+
+Each mask has its own section, so it keeps its tuning when you switch
+`vrs_mask` live:
+
+| Key | `[mask.radial]` | `[mask.binocular]` | Meaning |
+|---|---|---|---|
+| `inner`, `outer` | `0.40`, `0.75` | `0.40`, `0.60` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
+| `mid_rate`, `far_rate` | `radial`, `2x2` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4; binocular caps at 2x). |
+| `center_x` | `-0.05` | n/a | Shift the eye centres towards the nose, as a fraction of the image (mirrored per eye; negative = outwards). |
+| `center_y` | `-0.08` | `-0.08` | Shift up, as a fraction of the image (negative = down). |
+| `near` | n/a | `0.35` | Nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
+
+The old flat keys (`vrs_inner`, `vrs_outer`, `vrs_mid_rate`, `vrs_far_rate`,
+`vrs_center_x`, `vrs_center_y` in `[oxring]`) still work for the radial mask
+when `[mask.radial]` doesn't set them.
 
 ## Log
 

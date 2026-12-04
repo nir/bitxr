@@ -14,10 +14,11 @@
 namespace oxring {
 namespace {
 
-std::string readString(const std::wstring& file, const wchar_t* key, const char* def) {
+std::string readString(const std::wstring& file, const wchar_t* key, const char* def,
+                       const wchar_t* section = L"oxring") {
     wchar_t buf[512];
     std::wstring wdef(def, def + strlen(def));
-    GetPrivateProfileStringW(L"oxring", key, wdef.c_str(), buf, 512, file.c_str());
+    GetPrivateProfileStringW(section, key, wdef.c_str(), buf, 512, file.c_str());
     int len = WideCharToMultiByte(CP_UTF8, 0, buf, -1, nullptr, 0, nullptr, nullptr);
     std::string out(len > 0 ? len - 1 : 0, '\0');
     WideCharToMultiByte(CP_UTF8, 0, buf, -1, out.data(), len, nullptr, nullptr);
@@ -85,18 +86,26 @@ Config loadConfig() {
         cfg.vrsMask = m == "binocular" ? VrsMask::kBinocular : VrsMask::kRadial;
         if (m != "binocular" && m != "radial") logf("config: vrs_mask=%s unknown, using radial", m.c_str());
     }
-    // The binocular mask has its own defaults: a tighter mid ring of 1x2 only.
+    // Ring settings come from the selected mask's own section, [mask.radial] or
+    // [mask.binocular], so each keeps its tuning when you switch. For the radial
+    // mask, the old flat vrs_* keys in [oxring] still work when its section
+    // doesn't set a key.
     const bool bino = cfg.vrsMask == VrsMask::kBinocular;
-    cfg.vrsInner = (float)atof(readString(file, L"vrs_inner", "0.40").c_str());
-    cfg.vrsOuter = (float)atof(readString(file, L"vrs_outer", bino ? "0.60" : "0.75").c_str());
-    cfg.vrsMid = parseRing(readString(file, L"vrs_mid_rate", bino ? "1x2" : "radial"),
-                           bino ? VrsRing::k1x2 : VrsRing::kRadial);
-    cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
+    const wchar_t* section = bino ? L"mask.binocular" : L"mask.radial";
+    auto maskKey = [&](const wchar_t* key, const char* def) {
+        std::string v = trim(readString(file, key, "", section));
+        if (v.empty() && !bino) v = trim(readString(file, (std::wstring(L"vrs_") + key).c_str(), ""));
+        return v.empty() ? std::string(def) : v;
+    };
+    cfg.vrsInner = (float)atof(maskKey(L"inner", "0.40").c_str());
+    cfg.vrsOuter = (float)atof(maskKey(L"outer", bino ? "0.60" : "0.75").c_str());
+    cfg.vrsMid = parseRing(maskKey(L"mid_rate", bino ? "1x2" : "radial"), bino ? VrsRing::k1x2 : VrsRing::kRadial);
+    cfg.vrsFar = parseRing(maskKey(L"far_rate", "2x2"), VrsRing::k2x2);
+    cfg.vrsCenterX = (float)atof(maskKey(L"center_x", "-0.05").c_str());
+    cfg.vrsCenterY = (float)atof(maskKey(L"center_y", "-0.08").c_str());
+    cfg.vrsNear = (float)atof(maskKey(L"near", "0.35").c_str());
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
     cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";
-    cfg.vrsNear = (float)atof(readString(file, L"vrs_near", "0.35").c_str());
-    cfg.vrsCenterX = (float)atof(readString(file, L"vrs_center_x", "-0.05").c_str());
-    cfg.vrsCenterY = (float)atof(readString(file, L"vrs_center_y", "-0.08").c_str());
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
     cfg.vrsTrace = std::clamp(atoi(readString(file, L"vrs_trace", "0").c_str()), 0, 3);
     cfg.vrsDebugAlpha = (float)atof(readString(file, L"vrs_debug_alpha", "0.12").c_str());
@@ -129,7 +138,8 @@ Config loadConfig() {
          "center_x=%.3f center_y=%.3f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,
          cfg.vrsDebugAlpha, cfg.vrsCenterX, cfg.vrsCenterY);
-    logf("config: vrs_mask=%s vrs_near=%.2f", toString(cfg.vrsMask), cfg.vrsNear);
+    logf("config: vrs_mask=%s (from [mask.%s]) center %.2f/%.2f near=%.2f", toString(cfg.vrsMask), toString(cfg.vrsMask),
+         cfg.vrsCenterX, cfg.vrsCenterY, cfg.vrsNear);
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
     return cfg;

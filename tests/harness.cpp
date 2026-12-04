@@ -268,7 +268,7 @@ int main(int argc, char** argv) {
         FILE* f = fopen(timingIni.c_str(), "w");
         fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
                 downMode ? 1 : 0, dump);
-        if (binocular) fprintf(f, "vrs_mask=binocular\nvrs_near=0.35\n");
+        if (binocular) fprintf(f, "vrs_mask=binocular\n\n[mask.binocular]\nnear=0.35\n");
         fclose(f);
     };
     if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode) {
