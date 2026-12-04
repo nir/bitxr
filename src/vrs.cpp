@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include <MinHook.h>
@@ -214,6 +216,7 @@ void Vrs::configure(const Config& cfg) {
     bool shape = cfg.vrsInner != m_cfg.vrsInner || cfg.vrsOuter != m_cfg.vrsOuter || cfg.vrsMid != m_cfg.vrsMid ||
                  cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterX != m_cfg.vrsCenterX ||
                  cfg.vrsCenterY != m_cfg.vrsCenterY;
+    if (cfg.vrsTrace > 0 && cfg.vrsTrace != m_cfg.vrsTrace) m_traceLeft = cfg.vrsTrace;
     m_cfg = cfg;
     m_wanted.store(cfg.vrs, std::memory_order_relaxed);
     if (shape) m_version++;
@@ -253,6 +256,18 @@ void Vrs::forgetImage(ID3D11Texture2D* image) {
 void Vrs::beginFrame() {
     std::lock_guard lock(m_mutex);
     m_frameTex[0] = m_frameTex[1] = nullptr;
+    m_bindIdx = m_eyeBindIdx = 0;
+    if (m_traceLeft > 0) {
+        m_traceLeft--;
+        m_traceFrame++;
+        if (!m_tracing) logf("trace: eye size %dx%d; columns: frame, bind # in frame, eye-size bind #, size x samples, "
+                             "render targets [formats], depth [format], texture, context -> decision",
+                             m_eyeW.load(), m_eyeH.load());
+        m_tracing = true;
+    } else if (m_tracing) {
+        m_tracing = false;
+        logf("trace: done");
+    }
 }
 
 int Vrs::eyeOf(ID3D11Texture2D* tex, const char** how) {
@@ -430,20 +445,57 @@ void Vrs::invalidate(ID3D11DeviceContext* ctx) {
     m_ctx.erase(it);
 }
 
+const char* fmtName(DXGI_FORMAT f) {
+    switch (f) {
+        case DXGI_FORMAT_UNKNOWN: return "-";
+        case DXGI_FORMAT_R8G8B8A8_UNORM: return "RGBA8";
+        case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return "RGBA8_SRGB";
+        case DXGI_FORMAT_R8G8B8A8_TYPELESS: return "RGBA8_TYPELESS";
+        case DXGI_FORMAT_B8G8R8A8_UNORM: return "BGRA8";
+        case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return "BGRA8_SRGB";
+        case DXGI_FORMAT_R10G10B10A2_UNORM: return "RGB10A2";
+        case DXGI_FORMAT_R11G11B10_FLOAT: return "R11G11B10F";
+        case DXGI_FORMAT_R16G16B16A16_FLOAT: return "RGBA16F";
+        case DXGI_FORMAT_R32G32B32A32_FLOAT: return "RGBA32F";
+        case DXGI_FORMAT_R16G16_FLOAT: return "RG16F";
+        case DXGI_FORMAT_R32_FLOAT: return "R32F";
+        case DXGI_FORMAT_R16_FLOAT: return "R16F";
+        case DXGI_FORMAT_R8_UNORM: return "R8";
+        case DXGI_FORMAT_R8G8_UNORM: return "RG8";
+        case DXGI_FORMAT_D24_UNORM_S8_UINT: return "D24S8";
+        case DXGI_FORMAT_D32_FLOAT: return "D32F";
+        case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: return "D32FS8";
+        case DXGI_FORMAT_D16_UNORM: return "D16";
+        default: return nullptr;
+    }
+}
+
+void appendFmt(char* buf, size_t size, DXGI_FORMAT f) {
+    size_t len = strlen(buf);
+    if (const char* n = fmtName(f))
+        snprintf(buf + len, size - len, "%s", n);
+    else
+        snprintf(buf + len, size - len, "fmt%d", (int)f);
+}
+
 void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                              ID3D11DepthStencilView* dsv) {
     if (!m_ready) return;
-    // vrs=0: two atomic loads per bind, nothing else.
-    if (!m_wanted.load(std::memory_order_relaxed) && m_ctxOn.load(std::memory_order_relaxed) == 0) return;
+    // vrs=0: three atomic loads per bind, nothing else.
+    const bool tracing = m_tracing.load(std::memory_order_relaxed);
+    if (!tracing && !m_wanted.load(std::memory_order_relaxed) && m_ctxOn.load(std::memory_order_relaxed) == 0)
+        return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
 
     // Is this one of the main eye passes? (No lock needed: the RT checks only.)
-    int w = 0, h = 0;
+    int w = 0, h = 0, samples = 1;
     bool doubleWide = false, want = false;
+    DXGI_FORMAT fmt0 = DXGI_FORMAT_UNKNOWN;
     ComPtr<ID3D11Texture2D> tex;
-    if (eyeW > 0 && n >= 1 && rtvs && rtvs[0]) {
+    if ((eyeW > 0 || tracing) && n >= 1 && rtvs && rtvs[0]) {
         D3D11_RENDER_TARGET_VIEW_DESC rd;
         rtvs[0]->GetDesc(&rd);
+        fmt0 = rd.Format;
         if (rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D ||
             rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMS) {
             ComPtr<ID3D11Resource> res;
@@ -453,36 +505,70 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
                 tex->GetDesc(&td);
                 w = (int)td.Width;
                 h = (int)td.Height;
-                if (h == eyeH && w == eyeW)
+                samples = (int)td.SampleDesc.Count;
+                if (eyeW > 0 && h == eyeH && w == eyeW)
                     want = true;
-                else if (h == eyeH && w == 2 * eyeW)
+                else if (eyeW > 0 && h == eyeH && w == 2 * eyeW)
                     want = doubleWide = true;
             }
         }
     }
 
     std::lock_guard lock(m_mutex);
-    // Log the first render-target binds after VRS starts, to see in the log
-    // which passes DCS draws and which ones get VRS.
-    bool trace = m_traced < 60 && w > 0;
+    // Log the first eye-size binds after VRS starts, to see which passes get VRS.
+    bool trace = !tracing && m_traced < 60 && want;
+    const char* decision = want ? (m_cfg.vrs ? (dsv ? "off (no mask yet)" : "off (no depth)") : "off (vrs=0)")
+                                : "off (not eye size)";
+    const char* eyeName = "";
+    const char* how = "";
+    bool on = false;
     if (want && m_cfg.vrs && (dsv || !m_cfg.vrsRequireDepth)) {
-        const char* how = "pair";
+        how = "pair";
         int kind = doubleWide ? kPair : eyeOf(tex.Get(), &how);
+        eyeName = kind == kPair ? "side-by-side" : kind == kLeft ? "left eye" : "right eye";
         Mask* m = findMask(w, h, kind);
         if (m && m->srrv) {
             setRates(ctx, true, m->srrv);
             m_passes.fetch_add(1, std::memory_order_relaxed);
-            if (trace)
-                logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> VRS on, %s (%s)", ++m_traced, w, h,
-                     (void*)tex.Get(), dsv != nullptr, (void*)ctx,
-                     kind == kPair ? "side-by-side" : kind == kLeft ? "left eye" : "right eye", how);
-            return;
+            decision = "VRS on";
+            on = true;
         }
     }
     if (trace)
-        logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> off%s", ++m_traced, w, h, (void*)tex.Get(),
-             dsv != nullptr, (void*)ctx,
-             want ? (m_cfg.vrs ? (dsv ? " (no mask yet)" : " (no depth)") : " (vrs=0)") : " (not eye size)");
+        logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> %s%s%s%s%s", ++m_traced, w, h, (void*)tex.Get(),
+             dsv != nullptr, (void*)ctx, decision, on ? ", " : "", eyeName, on ? " (" : "", on ? how : "",
+             on ? ")" : "");
+    if (tracing) {
+        // Everything about this bind that could tell passes apart.
+        char fmts[160] = "";
+        for (UINT i = 0; i < n && i < 8 && rtvs; i++) {
+            if (i) strcat_s(fmts, "+");
+            if (!rtvs[i]) {
+                strcat_s(fmts, "null");
+                continue;
+            }
+            D3D11_RENDER_TARGET_VIEW_DESC rd;
+            rtvs[i]->GetDesc(&rd);
+            appendFmt(fmts, sizeof(fmts), rd.Format);
+        }
+        if (!n || !rtvs) strcpy_s(fmts, "none");
+        char depth[32] = "none";
+        if (dsv) {
+            D3D11_DEPTH_STENCIL_VIEW_DESC dd;
+            dsv->GetDesc(&dd);
+            depth[0] = 0;
+            appendFmt(depth, sizeof(depth), dd.Format);
+        }
+        int idx = ++m_bindIdx;
+        int eyeIdx = want ? ++m_eyeBindIdx : 0;
+        char eyeIdxStr[16] = "-";
+        if (want) snprintf(eyeIdxStr, sizeof(eyeIdxStr), "%d", eyeIdx);
+        logf("trace f%d #%d eye#%s: %dx%d x%d rt=%u [%s] depth=[%s] tex %p ctx %p -> %s%s%s", m_traceFrame, idx,
+             eyeIdxStr, w, h, samples, n, fmts, depth, (void*)tex.Get(), (void*)ctx, decision, on ? ", " : "",
+             eyeName);
+        (void)fmt0;
+    }
+    if (on) return;
     auto it = m_ctx.find(ctx);
     if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);
 }

@@ -119,6 +119,10 @@ private:
     std::unordered_map<ID3D11Texture2D*, int> m_imageEye;  // swapchain image -> eye
     ID3D11Texture2D* m_frameTex[2] = {};                    // eye-size targets seen this frame, in order
     int m_lastEye = 0;
+    // Frame trace (vrs_trace): frames left to trace, and per-frame counters.
+    int m_traceLeft = 0;
+    std::atomic<bool> m_tracing{false};
+    int m_traceFrame = 0, m_bindIdx = 0, m_eyeBindIdx = 0;
     std::unordered_map<ID3D11DeviceContext*, CtxState> m_ctx;
     std::atomic<uint64_t> m_passes{0};
     bool m_loggedError = false;

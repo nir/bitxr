@@ -48,6 +48,12 @@ vrs_far_rate=2x2
 ; which may include post-processing and make text/HUD blockier at the edges.
 vrs_require_depth=1
 
+; Diagnostics: set to N (1-10) while flying and the next N frames' render-
+; target binds all go to the log, one line each: order in the frame, size,
+; render-target formats, depth format, texture, and the VRS decision. Set it
+; back to 0 (or to another number) to trace again later.
+vrs_trace=0
+
 ; 1 = tint the image sent to VD by rate: clear 1x1, blue 2x1, green 1x2,
 ; yellow 2x2, orange 4x2/2x4, red 4x4. For tuning the rings in the headset.
 vrs_debug=0
