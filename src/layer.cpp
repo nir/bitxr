@@ -62,6 +62,7 @@ struct Swapchain {
     XrSwapchainCreateInfo info{};
     std::vector<ID3D11Texture2D*> images;  // owned by the runtime
     std::deque<uint32_t> acquired;
+    int eye = -1;  // 0 left, 1 right, 2 both (side by side or array); -1 not seen in a frame yet
 };
 
 struct Session {
@@ -210,8 +211,10 @@ XrResult XRAPI_CALL hook_xrDestroySwapchain(XrSwapchain swapchain) {
         auto it = g.swapchains.find(swapchain);
         if (it != g.swapchains.end()) {
             auto sit = g.sessions.find(it->second->session);
-            if (sit != g.sessions.end())
-                for (auto* tex : it->second->images) sit->second->gpu.forget(tex);
+            for (auto* tex : it->second->images) {
+                if (sit != g.sessions.end()) sit->second->gpu.forget(tex);
+                Vrs::get().forgetImage(tex);
+            }
             g.swapchains.erase(it);
         }
     }
@@ -235,7 +238,7 @@ XrResult XRAPI_CALL hook_xrAcquireSwapchainImage(XrSwapchain swapchain, const Xr
 void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
     if (index >= sc.images.size()) return;
     const int w = (int)sc.info.width, h = (int)sc.info.height;
-    ID3D11ShaderResourceView* mask = Vrs::get().maskSrvForImage(w, h);
+    ID3D11ShaderResourceView* mask = Vrs::get().maskSrvForImage(sc.images[index], w, h);
     if (!mask) return;
     Vrs::Bypass bypass;
     Vrs::get().disableOn(s.gpu.context());
@@ -284,9 +287,10 @@ void applyLiveConfig(const Config& n) {
         }
     }
     logf("config: live now stats_interval_sec=%.1f", c.statsIntervalSec);
-    logf("config: live now vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d debug_alpha=%.2f",
+    logf("config: live now vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d debug_alpha=%.2f "
+         "center_x=%.3f center_y=%.3f",
          c.vrs, c.vrsInner, c.vrsOuter, toString(c.vrsMid), toString(c.vrsFar), c.vrsRequireDepth, c.vrsDebug,
-         c.vrsDebugAlpha);
+         c.vrsDebugAlpha, c.vrsCenterX, c.vrsCenterY);
 }
 
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {
@@ -295,6 +299,7 @@ XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo*
         std::lock_guard lock(g.mutex);
         auto it = g.sessions.find(session);
         if (it != g.sessions.end() && it->second->ok) it->second->gpu.markFrameStart();
+        Vrs::get().beginFrame();
     }
     return res;
 }
@@ -364,6 +369,20 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 s.lastW = r.extent.width;
                 s.lastH = r.extent.height;
                 Vrs::get().setEyeSize(s.lastW, s.lastH);
+                // Which eye each swapchain shows (once per swapchain), for apps
+                // that render straight into per-eye swapchain images.
+                for (uint32_t v = 0; v < proj->viewCount && v < 2; v++) {
+                    auto scit = g.swapchains.find(proj->views[v].subImage.swapchain);
+                    if (scit == g.swapchains.end() || scit->second->eye >= 0) continue;
+                    Swapchain& sc = *scit->second;
+                    bool shared = proj->viewCount >= 2 && proj->views[0].subImage.swapchain ==
+                                                              proj->views[1].subImage.swapchain;
+                    sc.eye = shared ? 2 : (int)v;
+                    if (!shared)
+                        for (auto* tex : sc.images) Vrs::get().setImageEye(tex, (int)v);
+                    logf("swapchain %p shows %s", (void*)proj->views[v].subImage.swapchain,
+                         shared ? "both eyes" : v == 0 ? "the left eye" : "the right eye");
+                }
                 break;
             }
             {

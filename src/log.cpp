@@ -27,7 +27,10 @@ std::wstring dataDir() {
 void logInit() {
     std::lock_guard lock(g_mutex);
     if (g_file) return;
-    std::wstring path = dataDir() + L"\\oxring.log";
+    wchar_t over[MAX_PATH];  // used by tests, so they don't overwrite the real log
+    std::wstring path = GetEnvironmentVariableW(L"OXRING_LOG", over, MAX_PATH) > 0
+                            ? std::wstring(over)
+                            : dataDir() + L"\\oxring.log";
     g_file = _wfsopen(path.c_str(), L"w", _SH_DENYWR);
 }
 

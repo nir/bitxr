@@ -26,8 +26,16 @@ vrs=1
 ; Ring radii, as a fraction of the half-image (0 = eye centre, 1 = the edge
 ; straight left/right or up/down of it; corners are ~1.4). Inside vrs_inner:
 ; full rate. Between inner and outer: vrs_mid_rate. Beyond outer: vrs_far_rate.
-vrs_inner=0.45
-vrs_outer=0.80
+vrs_inner=0.40
+vrs_outer=0.75
+
+; Shift both eye centres, as a fraction of the eye image. The centres start at
+; where each eye looks straight ahead (from the lens FOV, a bit towards the
+; nose). x: positive = towards the nose (mirrored per eye), negative = outwards.
+; y: positive = up, negative = down (e.g. -0.05 for a cockpit where you look a
+; little down most of the time).
+vrs_center_x=0
+vrs_center_y=0
 
 ; Rates: 1x1 (full), radial, 2x2, 4x4.
 ; radial = coarsen along the direction away from the centre only: 2x1 at

@@ -251,6 +251,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string outDir = argv[2];
+    // Keep the layer's log out of %LOCALAPPDATA% so tests never clobber a real flight log.
+    if (!getenv("OXRING_LOG")) SetEnvironmentVariableA("OXRING_LOG", (outDir + "\\oxring.log").c_str());
     bool doubleWide = argc > 3 && strcmp(argv[3], "double-wide") == 0;
     printf("mode: %s\n", doubleWide ? "one double-wide swapchain" : "one swapchain per eye");
 
@@ -502,11 +504,11 @@ int main(int argc, char** argv) {
         g_device->CreateRenderTargetView(rt.Get(), nullptr, &rtv);
         g_device->CreateDepthStencilView(ds.Get(), nullptr, &dsv);
 
-        auto drawPass = [&](bool withDepth) {
-            ID3D11RenderTargetView* r = rtv.Get();
+        auto drawPassTo = [&](ID3D11RenderTargetView* target, ID3D11Texture2D* targetTex, bool withDepth) {
+            ID3D11RenderTargetView* r = target;
             g_ctx->OMSetRenderTargets(1, &r, withDepth ? dsv.Get() : nullptr);  // the hook sees this
             const float black[4] = {0, 0, 0, 0};
-            g_ctx->ClearRenderTargetView(rtv.Get(), black);
+            g_ctx->ClearRenderTargetView(target, black);
             g_ctx->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
             D3D11_VIEWPORT vp = {0, 0, (float)sw, (float)sh, 0, 1};
             g_ctx->RSSetViewports(1, &vp);
@@ -518,8 +520,9 @@ int main(int argc, char** argv) {
             ID3D11RenderTargetView* none = nullptr;
             g_ctx->OMSetRenderTargets(1, &none, nullptr);  // and this turns VRS off again
             int rw, rh;
-            return readback(rt.Get(), 0, rw, rh);
+            return readback(targetTex, 0, rw, rh);
         };
+        auto drawPass = [&](bool withDepth) { return drawPassTo(rtv.Get(), rt.Get(), withDepth); };
         // Fraction of horizontal / vertical neighbour pairs inside 2x2 blocks that are identical.
         auto sameness = [&](const std::vector<uint32_t>& px, int x0, int y0, int n, double& horiz, double& vert) {
             int hs = 0, vsame = 0, cnt = 0;
@@ -535,10 +538,15 @@ int main(int argc, char** argv) {
 
         auto px = drawPass(true);
         double ch, cv, kh, kv, mh, mv;
-        sameness(px, (int)sw / 2 - 32, (int)sh / 2 - 32, 64, ch, cv);  // centre: 1x1
-        sameness(px, 0, 0, 64, kh, kv);                                // top-left corner: far ring (2x2)
-        // Mid ring, straight left of centre: radial -> 2x1 (horizontal pairs shared only).
-        sameness(px, (int)(sw * 0.5 - 0.62 * sw * 0.5) & ~1, (int)sh / 2 - 32, 64, mh, mv);
+        // A target that isn't a swapchain image, first in the frame: treated as the
+        // left eye, whose centre comes from the FOV rt_LocateViews reports.
+        const double l = std::tan(0.95), r = std::tan(0.80), u = std::tan(0.85), dn = std::tan(0.90);
+        const int ecx = (int)(sw * l / (l + r)), ecy = (int)(sh * u / (u + dn));
+        sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);  // centre: 1x1
+        sameness(px, 0, 0, 64, kh, kv);                              // top-left corner: far ring (2x2)
+        // Mid ring (default 0.40..0.75 of the half-image), straight left of centre:
+        // radial -> 2x1 (horizontal pairs shared only).
+        sameness(px, (int)(ecx - 0.575 * sw * 0.5) & ~1, (ecy - 32) & ~1, 64, mh, mv);
         printf("vrs centre  same h/v = %.2f/%.2f (expect 0/0)\n", ch, cv);
         printf("vrs mid-left same h/v = %.2f/%.2f (expect 1/0, 2x1)\n", mh, mv);
         printf("vrs corner  same h/v = %.2f/%.2f (expect 1/1, 2x2)\n", kh, kv);
@@ -551,10 +559,26 @@ int main(int argc, char** argv) {
         printf("vrs no-depth corner same h/v = %.2f/%.2f (expect 0/0: pass skipped)\n", kh, kv);
         CHECK(kh < 0.05 && kv < 0.05, "VRS applied to a pass without depth");
 
-        int ow, oh;
         writeBmp(outDir + "\\vrs_corner.bmp", drawPass(true), sw, 0, 0, 256, 256);
-        (void)ow;
-        (void)oh;
+
+        // Rendering straight into the right eye's swapchain image: the hook knows
+        // that image is the right eye, so the rings are centred on the right eye's
+        // (mirrored) centre.
+        if (!doubleWide) {
+            D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+            rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            ComPtr<ID3D11RenderTargetView> rightRtv;
+            g_device->CreateRenderTargetView(scImages[1][0], &rd, &rightRtv);
+            px = drawPassTo(rightRtv.Get(), scImages[1][0], true);
+            const int rcx = (int)sw - ecx;
+            sameness(px, (rcx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
+            sameness(px, (int)(rcx + 0.575 * sw * 0.5) & ~1, (ecy - 32) & ~1, 64, mh, mv);
+            printf("vrs right-eye image: centre same h/v = %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 1/0)\n",
+                   ch, cv, mh, mv);
+            CHECK(ch < 0.05 && cv < 0.05, "right eye: centre is not full rate");
+            CHECK(mh > 0.95 && mv < 0.05, "right eye: mid ring is not 2x1");
+        }
     }
 
     for (int i = 0; i < numSc; i++) xrDestroySwapchain(sc[i]);

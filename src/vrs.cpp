@@ -200,6 +200,8 @@ void Vrs::shutdown() {
     std::lock_guard lock(m_mutex);
     m_ctx.clear();
     m_ctxOn = 0;
+    m_imageEye.clear();
+    m_frameTex[0] = m_frameTex[1] = nullptr;
     releaseMasks();
     m_device.Reset();
     m_supported = false;
@@ -210,7 +212,8 @@ bool Vrs::active() const { return m_ready && m_supported && m_cfg.vrs; }
 void Vrs::configure(const Config& cfg) {
     std::lock_guard lock(m_mutex);
     bool shape = cfg.vrsInner != m_cfg.vrsInner || cfg.vrsOuter != m_cfg.vrsOuter || cfg.vrsMid != m_cfg.vrsMid ||
-                 cfg.vrsFar != m_cfg.vrsFar;
+                 cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterX != m_cfg.vrsCenterX ||
+                 cfg.vrsCenterY != m_cfg.vrsCenterY;
     m_cfg = cfg;
     m_wanted.store(cfg.vrs, std::memory_order_relaxed);
     if (shape) m_version++;
@@ -235,28 +238,62 @@ void Vrs::setEyeCenters(float cxL, float cyL, float cxR, float cyR) {
     logf("vrs: eye centres L (%.3f, %.3f) R (%.3f, %.3f)", cxL, cyL, cxR, cyR);
 }
 
-void Vrs::fill(Mask& m, int w, int h, bool doubleWide) {
+void Vrs::setImageEye(ID3D11Texture2D* image, int eye) {
+    std::lock_guard lock(m_mutex);
+    m_imageEye[image] = eye;
+}
+
+void Vrs::forgetImage(ID3D11Texture2D* image) {
+    std::lock_guard lock(m_mutex);
+    m_imageEye.erase(image);
+    for (auto& t : m_frameTex)
+        if (t == image) t = nullptr;
+}
+
+void Vrs::beginFrame() {
+    std::lock_guard lock(m_mutex);
+    m_frameTex[0] = m_frameTex[1] = nullptr;
+}
+
+int Vrs::eyeOf(ID3D11Texture2D* tex, const char** how) {
+    if (auto it = m_imageEye.find(tex); it != m_imageEye.end()) {
+        *how = "swapchain image";
+        return m_lastEye = it->second;
+    }
+    *how = "bind order";
+    for (int e = 0; e < 2; e++) {
+        if (m_frameTex[e] == tex) return m_lastEye = e;
+        if (!m_frameTex[e]) {
+            m_frameTex[e] = tex;
+            return m_lastEye = e;
+        }
+    }
+    *how = "third target, last eye";
+    return m_lastEye;
+}
+
+void Vrs::fill(Mask& m, int w, int h, int kind) {
+    const bool doubleWide = kind == kPair;
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int tw = (w + T - 1) / T, th = (h + T - 1) / T;
     std::vector<uint8_t> px((size_t)tw * th);
     int eyeW = doubleWide ? w / 2 : w;
-    // A single-eye target could be either eye: centre it between the two
-    // (mirrored) projection centres, horizontally symmetric.
-    float singleCy = 0.5f * (m_cy[0] + m_cy[1]);
+    // Eye centres from the FOV plus the user's offsets: vrs_center_x moves both
+    // towards the nose (mirrored per eye), vrs_center_y moves both up.
+    float ecx[2], ecy[2];
+    for (int e = 0; e < 2; e++) {
+        ecx[e] = m_cx[e] + (e == 0 ? 1.0f : -1.0f) * m_cfg.vrsCenterX;
+        ecy[e] = m_cy[e] - m_cfg.vrsCenterY;
+    }
 
     for (int ty = 0; ty < th; ty++)
         for (int tx = 0; tx < tw; tx++) {
             float x = (tx + 0.5f) * T, y = (ty + 0.5f) * T;
             float cx, cy;
-            if (doubleWide) {
-                int eye = x >= eyeW ? 1 : 0;
-                x -= eye * eyeW;
-                cx = m_cx[eye] * eyeW;
-                cy = m_cy[eye] * h;
-            } else {
-                cx = 0.5f * eyeW;
-                cy = singleCy * h;
-            }
+            int eye = doubleWide ? (x >= eyeW ? 1 : 0) : kind;
+            if (doubleWide) x -= eye * eyeW;
+            cx = ecx[eye] * eyeW;
+            cy = ecy[eye] * h;
             float dx = (x - cx) / (0.5f * eyeW), dy = (y - cy) / (0.5f * h);
             float r = std::sqrt(dx * dx + dy * dy);
             uint8_t rate = k1x1;
@@ -290,7 +327,8 @@ void Vrs::fill(Mask& m, int w, int h, bool doubleWide) {
             logf("vrs: CreateShadingRateResourceView failed (%d)", st);
             m.srrv = nullptr;
         }
-        logf("vrs: shading-rate image %dx%d tiles for %dx%d%s", tw, th, w, h, doubleWide ? " (double-wide)" : "");
+        logf("vrs: shading-rate image %dx%d tiles for %dx%d (%s)", tw, th, w, h,
+             kind == kPair ? "side-by-side pair" : kind == kLeft ? "left eye" : "right eye");
     }
     ComPtr<ID3D11DeviceContext> ctx;
     m_device->GetImmediateContext(&ctx);
@@ -298,14 +336,14 @@ void Vrs::fill(Mask& m, int w, int h, bool doubleWide) {
     m.version = m_version;
 }
 
-Vrs::Mask* Vrs::maskFor(int w, int h, bool doubleWide) {
-    Mask& m = m_masks[{w, h, doubleWide}];
-    if (!m.tex || m.version != m_version) fill(m, w, h, doubleWide);
+Vrs::Mask* Vrs::maskFor(int w, int h, int kind) {
+    Mask& m = m_masks[{w, h, kind}];
+    if (!m.tex || m.version != m_version) fill(m, w, h, kind);
     return m.tex ? &m : nullptr;
 }
 
-Vrs::Mask* Vrs::findMask(int w, int h, bool doubleWide) {
-    auto it = m_masks.find({w, h, doubleWide});
+Vrs::Mask* Vrs::findMask(int w, int h, int kind) {
+    auto it = m_masks.find({w, h, kind});
     return it != m_masks.end() && it->second.tex ? &it->second : nullptr;
 }
 
@@ -314,16 +352,23 @@ void Vrs::prepare() {
     std::lock_guard lock(m_mutex);
     int w = m_eyeW.load(), h = m_eyeH.load();
     if (!m_device || w <= 0 || h <= 0 || !m_cfg.vrs) return;
-    maskFor(w, h, false);
-    maskFor(2 * w, h, true);
+    maskFor(w, h, kLeft);
+    maskFor(w, h, kRight);
+    maskFor(2 * w, h, kPair);
 }
 
-ID3D11ShaderResourceView* Vrs::maskSrvForImage(int w, int h) {
+ID3D11ShaderResourceView* Vrs::maskSrvForImage(ID3D11Texture2D* image, int w, int h) {
     if (!m_ready) return nullptr;
     std::lock_guard lock(m_mutex);
     int eyeW = m_eyeW.load(), eyeH = m_eyeH.load();
     if (!m_device || eyeW <= 0 || h != eyeH) return nullptr;
-    Mask* m = w == eyeW ? findMask(w, h, false) : w == 2 * eyeW ? findMask(w, h, true) : nullptr;
+    Mask* m = nullptr;
+    if (w == 2 * eyeW) {
+        m = findMask(w, h, kPair);
+    } else if (w == eyeW) {
+        auto it = m_imageEye.find(image);
+        m = findMask(w, h, it != m_imageEye.end() ? it->second : kLeft);
+    }
     return m ? m->srv.Get() : nullptr;
 }
 
@@ -395,6 +440,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     // Is this one of the main eye passes? (No lock needed: the RT checks only.)
     int w = 0, h = 0;
     bool doubleWide = false, want = false;
+    ComPtr<ID3D11Texture2D> tex;
     if (eyeW > 0 && n >= 1 && rtvs && rtvs[0]) {
         D3D11_RENDER_TARGET_VIEW_DESC rd;
         rtvs[0]->GetDesc(&rd);
@@ -402,7 +448,6 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMS) {
             ComPtr<ID3D11Resource> res;
             rtvs[0]->GetResource(&res);
-            ComPtr<ID3D11Texture2D> tex;
             if (SUCCEEDED(res.As(&tex))) {
                 D3D11_TEXTURE2D_DESC td;
                 tex->GetDesc(&td);
@@ -421,16 +466,22 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     // which passes DCS draws and which ones get VRS.
     bool trace = m_traced < 60 && w > 0;
     if (want && m_cfg.vrs && (dsv || !m_cfg.vrsRequireDepth)) {
-        Mask* m = findMask(w, h, doubleWide);
+        const char* how = "pair";
+        int kind = doubleWide ? kPair : eyeOf(tex.Get(), &how);
+        Mask* m = findMask(w, h, kind);
         if (m && m->srrv) {
             setRates(ctx, true, m->srrv);
             m_passes.fetch_add(1, std::memory_order_relaxed);
-            if (trace) logf("vrs: bind %d: %dx%d depth=%d ctx %p -> VRS on", ++m_traced, w, h, dsv != nullptr, (void*)ctx);
+            if (trace)
+                logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> VRS on, %s (%s)", ++m_traced, w, h,
+                     (void*)tex.Get(), dsv != nullptr, (void*)ctx,
+                     kind == kPair ? "side-by-side" : kind == kLeft ? "left eye" : "right eye", how);
             return;
         }
     }
     if (trace)
-        logf("vrs: bind %d: %dx%d depth=%d ctx %p -> off%s", ++m_traced, w, h, dsv != nullptr, (void*)ctx,
+        logf("vrs: bind %d: %dx%d tex %p depth=%d ctx %p -> off%s", ++m_traced, w, h, (void*)tex.Get(),
+             dsv != nullptr, (void*)ctx,
              want ? (m_cfg.vrs ? (dsv ? " (no mask yet)" : " (no depth)") : " (vrs=0)") : " (not eye size)");
     auto it = m_ctx.find(ctx);
     if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);

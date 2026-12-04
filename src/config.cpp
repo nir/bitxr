@@ -74,11 +74,13 @@ Config loadConfig() {
     cfg.statsIntervalSec = (float)atof(readString(file, L"stats_interval_sec", "0").c_str());
 
     cfg.vrs = readString(file, L"vrs", "1") != "0";
-    cfg.vrsInner = (float)atof(readString(file, L"vrs_inner", "0.45").c_str());
-    cfg.vrsOuter = (float)atof(readString(file, L"vrs_outer", "0.80").c_str());
+    cfg.vrsInner = (float)atof(readString(file, L"vrs_inner", "0.40").c_str());
+    cfg.vrsOuter = (float)atof(readString(file, L"vrs_outer", "0.75").c_str());
     cfg.vrsMid = parseRing(readString(file, L"vrs_mid_rate", "radial"), VrsRing::kRadial);
     cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
+    cfg.vrsCenterX = (float)atof(readString(file, L"vrs_center_x", "0").c_str());
+    cfg.vrsCenterY = (float)atof(readString(file, L"vrs_center_y", "0").c_str());
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
     cfg.vrsDebugAlpha = (float)atof(readString(file, L"vrs_debug_alpha", "0.12").c_str());
 
@@ -97,11 +99,14 @@ Config loadConfig() {
     cfg.vrsInner = std::clamp(cfg.vrsInner, 0.0f, 3.0f);
     cfg.vrsOuter = std::clamp(cfg.vrsOuter, cfg.vrsInner, 3.0f);
     cfg.vrsDebugAlpha = std::clamp(cfg.vrsDebugAlpha, 0.01f, 1.0f);
+    cfg.vrsCenterX = std::clamp(cfg.vrsCenterX, -0.5f, 0.5f);
+    cfg.vrsCenterY = std::clamp(cfg.vrsCenterY, -0.5f, 0.5f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
-    logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d debug_alpha=%.2f",
+    logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d debug_alpha=%.2f "
+         "center_x=%.3f center_y=%.3f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsDebug,
-         cfg.vrsDebugAlpha);
+         cfg.vrsDebugAlpha, cfg.vrsCenterX, cfg.vrsCenterY);
     return cfg;
 }
 

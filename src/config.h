@@ -18,10 +18,14 @@ struct Config {
     bool vrs = true;
     // Ring radii as a fraction of the half-image size from the eye centre
     // (1.0 = the middle of the image edges).
-    float vrsInner = 0.45f;  // inside: full rate
-    float vrsOuter = 0.80f;  // between inner and outer: vrsMid; beyond: vrsFar
+    float vrsInner = 0.40f;  // inside: full rate
+    float vrsOuter = 0.75f;  // between inner and outer: vrsMid; beyond: vrsFar
     VrsRing vrsMid = VrsRing::kRadial;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals
     VrsRing vrsFar = VrsRing::k2x2;     // radial here = 4x2 / 2x4 / 4x4
+    // Offsets added to the FOV-derived eye centres, as a fraction of the eye
+    // image: x towards the nose (mirrored per eye), y up.
+    float vrsCenterX = 0.0f;
+    float vrsCenterY = 0.0f;
     // Only apply to render targets that have a depth buffer bound (skips most
     // post-processing and UI passes).
     bool vrsRequireDepth = true;

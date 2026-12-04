@@ -51,9 +51,19 @@ centre outwards in three rings (`vrs_inner`, `vrs_outer`):
 | outside `vrs_outer` | 2x2 |
 
 "radial" coarsens only along the direction away from the centre, which is the
-direction lens distortion and VD's encoder already blur most. For a
-side-by-side image each half gets its own eye centre; for one image per eye
-the rings are centred horizontally (the hook can't tell which eye is drawing).
+direction lens distortion and VD's encoder already blur most.
+
+Each eye's rings are centred on where that eye looks straight ahead, computed
+from its FOV (`xrLocateViews`; the lenses' FOV is asymmetric, so that point is
+off-centre towards the nose), plus `vrs_center_x` / `vrs_center_y`. To pick
+the right eye the hook needs to know which eye a render target belongs to:
+
+- a side-by-side image: left half left eye, right half right eye;
+- a swapchain image: the eye whose projection view uses that swapchain;
+- any other eye-size target: the first one bound in a frame is taken as the
+  left eye, the second as the right.
+
+The `vrs: bind` log lines say which rule decided each pass.
 
 `vrs_debug=1` tints the image sent to VD by rate so the rings can be tuned in
 the headset. That overlay is the only time oxring writes to DCS's images, and
@@ -134,7 +144,8 @@ no polling; the render thread checks one atomic counter per frame.
 | `apps` | `DCS` | Comma-separated substrings matched against exe and app name. `*` = all. |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 | `vrs` | `1` | Foveated VRS on the main eye passes. |
-| `vrs_inner`, `vrs_outer` | `0.45`, `0.80` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
+| `vrs_inner`, `vrs_outer` | `0.40`, `0.75` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
+| `vrs_center_x`, `vrs_center_y` | `0`, `0` | Shift the eye centres, as a fraction of the image: x towards the nose (mirrored per eye; negative = outwards), y up (negative = down). |
 | `vrs_mid_rate`, `vrs_far_rate` | `radial`, `2x2` | `1x1`, `radial`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |
 | `vrs_debug` | `0` | Tint the image by rate: clear 1x1, blue 2x1, green 1x2, yellow 2x2, orange 4x2/2x4, red 4x4. |
@@ -145,8 +156,9 @@ no polling; the render thread checks one atomic counter per frame.
 `%LOCALAPPDATA%\oxring\oxring.log`. It records the settings, the swapchains DCS
 creates, the hooked functions, each shading-rate image it builds, and the
 first 60 eye-size render-target binds with the decision for each
-(`vrs: bind 1: 3072x3216 depth=1 ctx ... -> VRS on`), which shows whether the
-heuristic is catching DCS's passes.
+(`vrs: bind 1: 3072x3216 tex ... depth=1 ctx ... -> VRS on, left eye (swapchain image)`),
+which shows whether the heuristic is catching DCS's passes and which eye each
+one was given.
 
 With `stats_interval_sec` set, it also writes one line per interval:
 

@@ -38,6 +38,13 @@ public:
     void setEyeSize(int w, int h);
     // Projection centre of each eye in [0,1] image coordinates (from the FOV).
     void setEyeCenters(float cxL, float cyL, float cxR, float cyR);
+    // Tells the hook which eye a swapchain image shows, so an app that renders
+    // straight into per-eye swapchain images gets the right eye's mask.
+    void setImageEye(ID3D11Texture2D* image, int eye);
+    void forgetImage(ID3D11Texture2D* image);
+    // Start of a frame: resets the per-frame eye guess for other render targets
+    // (first distinct eye-size texture bound in a frame = left, second = right).
+    void beginFrame();
 
     // Creates/refreshes the shading-rate images for the current eye size and
     // settings. Uses the immediate context, so call it on the render thread
@@ -53,7 +60,7 @@ public:
     // For the debug overlay: the mask (R8_UINT SRV, one texel per 16x16 tile)
     // the hook would bind for an image of w x h (one eye or a side-by-side
     // pair); null if that size isn't an eye image or masks aren't ready.
-    ID3D11ShaderResourceView* maskSrvForImage(int w, int h);
+    ID3D11ShaderResourceView* maskSrvForImage(ID3D11Texture2D* image, int w, int h);
 
     bool supported() const { return m_supported; }
     bool active() const;
@@ -85,9 +92,12 @@ private:
         ID3D11NvShadingRateResourceView_V1* srrv = nullptr;
     };
 
-    Mask* maskFor(int w, int h, bool doubleWide);   // m_mutex held; creates/updates (render thread only)
-    Mask* findMask(int w, int h, bool doubleWide);  // m_mutex held; lookup only
-    void fill(Mask& m, int w, int h, bool doubleWide);
+    // Mask kinds: one eye (left or right), or a side-by-side pair.
+    enum Kind { kLeft = 0, kRight = 1, kPair = 2 };
+    Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
+    Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only
+    void fill(Mask& m, int w, int h, int kind);
+    int eyeOf(ID3D11Texture2D* tex, const char** how);  // m_mutex held
     void setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv);
     void releaseMasks();
 
@@ -105,7 +115,10 @@ private:
     std::atomic<int> m_eyeW{0}, m_eyeH{0};
     float m_cx[2] = {0.5f, 0.5f}, m_cy[2] = {0.5f, 0.5f};
 
-    std::map<std::tuple<int, int, bool>, Mask> m_masks;
+    std::map<std::tuple<int, int, int>, Mask> m_masks;
+    std::unordered_map<ID3D11Texture2D*, int> m_imageEye;  // swapchain image -> eye
+    ID3D11Texture2D* m_frameTex[2] = {};                    // eye-size targets seen this frame, in order
+    int m_lastEye = 0;
     std::unordered_map<ID3D11DeviceContext*, CtxState> m_ctx;
     std::atomic<uint64_t> m_passes{0};
     bool m_loggedError = false;
