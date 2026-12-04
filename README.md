@@ -172,15 +172,17 @@ else stays in the ini.
   switch (the registry value above; takes effect the next time DCS starts) and
   the **Foveated rendering** switch (`vrs=` in the ini; live).
 - **Foveation:** a preview of both eyes' masks with the share of each rate,
-  the Radial/Binocular choice (`vrs_mask`) and sliders for the selected mask's
-  section (radii, rates, vertical centre, and `near` or `center_x`). It uses
-  your headset's field of view from the log once DCS has run with oxring,
-  Quest 3 values until then.
+  which stays in view while you drag; the Radial/Binocular choice
+  (`vrs_mask`); a **Show in VR** switch (`vrs_debug`, the rate tint in the
+  headset, live); and sliders for the selected mask's section (radii, vertical
+  centre, and `near` or `center_x`). The rates stay in the ini. It uses your
+  headset's field of view from the log once DCS has run with oxring, Quest 3
+  values until then. **Reset to defaults** puts the selected mask back to
+  oxring's defaults.
 
 Every change is written to the ini straight away (only the keys that changed,
-comments are kept), so the layer picks it up live. **Undo my changes** puts the
-ini back the way it was when the app started; it does not touch the layer
-switch. If you edit the ini by hand while the app is open, the app reloads it.
+comments are kept), so the layer picks it up live. If you edit the ini by hand
+while the app is open, the app reloads it.
 
 For tests, `OXRING_CONFIG`, `OXRING_LOG` and `OXRING_UI_REGKEY` (a key under
 HKCU instead of the OpenXR one) point it elsewhere, and

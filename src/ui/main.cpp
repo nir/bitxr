@@ -403,8 +403,8 @@ enum class Page { kHome, kFoveation };
 struct App {
     Page page = Page::kHome;
     Config cfg;
-    std::string originalText;  // oxring.ini as it was when the app opened, for Undo
-    bool changed = false;      // anything written since then
+    const char* help = nullptr;      // help of the control under the mouse (shown next frame)
+    const char* helpNext = nullptr;
     uint64_t iniTime = 0;  // mtime after our last read or write
     bool pending = false;  // edits not yet written
     double lastWrite = 0;
@@ -422,6 +422,7 @@ struct App {
     int previewW = 0, previewH = 0;
     std::string previewKey;
     float share[2][3] = {};
+    bool present[7] = {};  // rates that occur in the preview
 };
 
 double now() {
@@ -443,6 +444,7 @@ void writeIni(App& a) {
     Config disk = loadConfig();
     const Config& c = a.cfg;
     if (c.vrs != disk.vrs) writeKey(L"oxring", L"vrs", c.vrs ? "1" : "0");
+    if (c.vrsDebug != disk.vrsDebug) writeKey(L"oxring", L"vrs_debug", c.vrsDebug ? "1" : "0");
     if (c.vrsMask != disk.vrsMask) {
         writeKey(L"oxring", L"vrs_mask", toString(c.vrsMask));
         disk = loadConfig();  // now holds the selected mask's section
@@ -462,10 +464,33 @@ void writeIni(App& a) {
     if (c.vrsFar != disk.vrsFar) writeKey(sec.c_str(), L"far_rate", toString(c.vrsFar));
     a.iniTime = fileTime(iniPath());
     a.pending = false;
-    a.changed = true;
     a.lastWrite = now();
     a.statusTitle = "Applied live";
     a.status = "Saved to oxring.ini; a running DCS picks it up within a moment.";
+}
+
+// The selected mask's shape as oxring ships it (the same values config.cpp
+// falls back to). Written out in full, so legacy [oxring] vrs_* keys can't
+// take over for the radial mask.
+void resetMask(Config& c) {
+    bool bino = c.vrsMask == VrsMask::kBinocular;
+    c.vrsInner = 0.40f;
+    c.vrsOuter = bino ? 0.60f : 0.75f;
+    c.vrsMid = bino ? VrsRing::k1x2 : VrsRing::kRadial;
+    c.vrsFar = VrsRing::k2x2;
+    c.vrsCenterY = -0.08f;
+    if (bino)
+        c.vrsNear = 0.35f;
+    else
+        c.vrsCenterX = -0.05f;
+}
+
+bool isDefaultMask(const Config& c) {
+    Config d = c;
+    resetMask(d);
+    auto eq = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+    return eq(c.vrsInner, d.vrsInner) && eq(c.vrsOuter, d.vrsOuter) && c.vrsMid == d.vrsMid && c.vrsFar == d.vrsFar &&
+           eq(c.vrsCenterY, d.vrsCenterY) && eq(c.vrsNear, d.vrsNear) && eq(c.vrsCenterX, d.vrsCenterX);
 }
 
 // Switching mask: load that mask's own settings from the file.
@@ -475,7 +500,6 @@ void selectMask(App& a, VrsMask m) {
     writeKey(L"oxring", L"vrs_mask", toString(m));
     a.cfg = loadConfig();
     a.iniTime = fileTime(iniPath());
-    a.changed = true;
     a.statusTitle = "Applied live";
     a.status = std::string("Switched to the ") + toString(m) + " mask, with its own saved settings.";
 }
@@ -534,6 +558,8 @@ void updatePreview(App& a) {
             }
         for (int i = 0; i < 3; i++) a.share[e][i] = total ? float(100 * n[i] / total) : 0;
     }
+    for (bool& b : a.present) b = false;
+    for (uint8_t r : px) a.present[r < 7 ? r : 6] = true;
     std::vector<uint32_t> rgba((size_t)tw * th);
     for (size_t i = 0; i < px.size(); i++) {
         ImU32 col = kRateColour[px[i] < 7 ? px[i] : 6];
@@ -631,146 +657,163 @@ void pageHome(App& a, float width) {
     endCard(c2, kWell);
 }
 
-const VrsRing kRates[] = {VrsRing::k1x1, VrsRing::k1x2, VrsRing::k2x1, VrsRing::k2x2, VrsRing::kRadial,
-                          VrsRing::k4x4};
-const char* kRateNames[] = {"1x1  full", "1x2  half vertical", "2x1  half horizontal", "2x2  quarter",
-                            "radial  by direction", "4x4  sixteenth"};
-
-bool rateCombo(const char* label, VrsRing& r, bool binocular) {
-    int n = binocular ? 5 : 6;  // binocular caps at 2x
-    int cur = 0;
-    for (int i = 0; i < n; i++)
-        if (kRates[i] == r) cur = i;
-    bool changed = false;
-    if (ImGui::BeginCombo(label, kRateNames[cur])) {
-        for (int i = 0; i < n; i++)
-            if (ImGui::Selectable(kRateNames[i], i == cur)) {
-                r = kRates[i];
-                changed = true;
-            }
-        ImGui::EndCombo();
-    }
-    return changed;
-}
-
-bool slider(const char* title, const char* help, const char* id, float* v, float lo, float hi, const char* f) {
+// One compact row: label on the left, slider on the right. Its help shows in
+// the help line above the sliders while the mouse is on the row.
+bool sliderRow(App& a, const char* title, const char* help, const char* id, float* v, float lo, float hi,
+               const char* f, float inner) {
+    const float labelW = S(200);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(S(14), S(5)));  // slimmer rows
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImGui::AlignTextToFramePadding();
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted(title);
     ImGui::PopFont();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
-    ImGui::TextWrapped("%s", help);
-    ImGui::PopStyleColor();
-    bool ch = ImGui::SliderFloat(id, v, lo, hi, f, ImGuiSliderFlags_AlwaysClamp);
-    ImGui::Dummy(ImVec2(0, S(8)));
+    ImGui::SameLine();
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + labelW, p0.y));
+    const float valueW = S(64);  // the value sits right of the slider, clear of the grab
+    ImGui::SetNextItemWidth(inner - labelW - valueW);
+    bool ch = ImGui::SliderFloat(id, v, lo, hi, "", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::PopStyleVar();
+    ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+    char val[32];
+    snprintf(val, sizeof(val), f, *v);
+    ImVec2 vs = ImGui::CalcTextSize(val);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(r1.x + valueW - vs.x, r0.y + (r1.y - r0.y - vs.y) * 0.5f), kInk, val);
+    if (ImGui::IsItemActive() || ImGui::IsMouseHoveringRect(p0, ImVec2(p0.x + inner, ImGui::GetItemRectMax().y)))
+        a.helpNext = help;
+    ImGui::Dummy(ImVec2(0, S(2)));
     return ch;
 }
 
-void pageFoveation(App& a, float width) {
+// Header and preview: drawn above the scrolling part, so the mask stays in
+// view while you drag a slider.
+void foveationTop(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Foveation");
     ImGui::PopFont();
-    softText("Where the image is drawn at full detail and how coarse it gets towards the edges. Changes apply "
-             "live while you drag, so you can tune this with the headset on.");
-    ImGui::Dummy(ImVec2(0, S(10)));
+    softText("Drag a slider and watch the preview. Changes apply live, also mid-flight.");
+    ImGui::Dummy(ImVec2(0, S(6)));
 
-    Config& c = a.cfg;
+    const Config& c = a.cfg;
     bool bino = c.vrsMask == VrsMask::kBinocular;
-
-    // Preview card.
     updatePreview(a);
     CardScope pc = beginCard(width);
     float inner = width - S(52);
-    sectionLabel("PREVIEW");
-    ImGui::Dummy(ImVec2(0, S(6)));
+    float imgW = 0;
     if (a.previewSrv) {
         float aspect = float(a.previewH) / a.previewW;
-        float w = inner, h = w * aspect;
+        float h = std::min(inner * 0.66f * aspect, S(205)), w = h / aspect;
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)a.previewSrv.Get(), p,
                                                    ImVec2(p.x + w, p.y + h), ImVec2(0, 0), ImVec2(1, 1),
-                                                   IM_COL32_WHITE, S(14));
+                                                   IM_COL32_WHITE, S(12));
         ImGui::Dummy(ImVec2(w, h));
+        imgW = w;
+        ImGui::SameLine(0, S(22));
     }
-    ImGui::Dummy(ImVec2(0, S(6)));
+    // Legend and shares to the right of the picture.
+    ImGui::BeginGroup();
     {
-        // Legend chips + shares.
         struct Chip {
             ImU32 col;
             const char* name;
-        } chips[] = {{kRateColour[0], "1x1"}, {kRateColour[2], "1x2"}, {kRateColour[1], "2x1"}, {kRateColour[3], "2x2"},
-                     {kRateColour[4], "4x2/2x4"}, {kRateColour[6], "4x4"}};
+        } chips[] = {{kRateColour[0], "1x1  full"},      {kRateColour[2], "1x2  half"},
+                     {kRateColour[1], "2x1  half"},      {kRateColour[3], "2x2  quarter"},
+                     {kRateColour[4], "4x2/2x4  eighth"}, {kRateColour[6], "4x4  sixteenth"}};
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float x = p.x;
-        for (auto& ch : chips) {
-            if (bino && (ch.col == kRateColour[4] || ch.col == kRateColour[6])) continue;
-            dl->AddRectFilled(ImVec2(x, p.y + S(4)), ImVec2(x + S(14), p.y + S(18)), ch.col, S(4));
-            dl->AddText(ImVec2(x + S(20), p.y), kInkSoft, ch.name);
-            x += S(20) + ImGui::CalcTextSize(ch.name).x + S(18);
+        const int chipRate[] = {k1x1, k1x2, k2x1, k2x2, k4x2, k4x4};
+        for (int i = 0; i < 6; i++) {
+            const Chip& ch = chips[i];
+            // Only the rates the mask uses (4x2 and 2x4 share a chip).
+            if (!a.present[chipRate[i]] && !(chipRate[i] == k4x2 && a.present[k2x4])) continue;
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            dl->AddRectFilled(ImVec2(p.x, p.y + S(4)), ImVec2(p.x + S(14), p.y + S(18)), ch.col, S(4));
+            dl->AddText(ImVec2(p.x + S(22), p.y), kInkSoft, ch.name);
+            ImGui::Dummy(ImVec2(S(150), S(24)));
         }
-        ImGui::Dummy(ImVec2(inner, S(22)));
+        ImGui::Dummy(ImVec2(0, S(6)));
         char line[200];
-        snprintf(line, sizeof(line), "Share of each eye: full %.0f%%, half %.0f%%, quarter or less %.0f%%.%s",
-                 a.share[0][0], a.share[0][1], a.share[0][2],
-                 a.log.haveTan ? "" : "  (Quest 3 field of view until DCS has run with oxring.)");
+        snprintf(line, sizeof(line), "Per eye: %.0f%% full, %.0f%% half, %.0f%% quarter or less.%s", a.share[0][0],
+                 a.share[0][1], a.share[0][2], a.log.haveTan ? "" : " Quest 3 view until DCS has run with oxring.");
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (inner - imgW - S(22)));
         softText(line);
+        ImGui::PopTextWrapPos();
     }
+    ImGui::EndGroup();
     endCard(pc);
+}
 
-    // Settings card.
+// Mask choice, "show in VR" and the sliders: the scrolling part.
+void foveationControls(App& a, float width) {
+    Config& c = a.cfg;
+    bool bino = c.vrsMask == VrsMask::kBinocular;
     CardScope sc = beginCard(width);
-    sectionLabel("MASK");
-    ImGui::Dummy(ImVec2(0, S(6)));
+    float inner = width - S(52);
+    ImVec2 row = ImGui::GetCursorScreenPos();
     const char* masks[] = {"Radial", "Binocular"};
     int sel = segmented("mask", masks, 2, bino ? 1 : 0);
     if (sel != (bino ? 1 : 0)) {
         selectMask(a, sel ? VrsMask::kBinocular : VrsMask::kRadial);
         bino = sel == 1;
     }
-    softText(bino ? "Rings by viewing direction, the same for both eyes, widened towards the nose so that a cockpit "
-                    "dial is never sharp in one eye and coarse in the other. Uses 1x1, 1x2/2x1 and 2x2."
-                  : "Rings around each eye's own centre. Simple, and the middle ring can coarsen along the direction "
-                    "away from the centre only.");
-    divider(inner);
+    ImVec2 after = ImGui::GetCursorScreenPos();
+    {
+        // "Show in VR" switch at the right end of the same row.
+        const char* label = "Show in VR";
+        ImGui::PushFont(g_bodyBold);
+        float tw = ImGui::CalcTextSize(label).x;
+        float segH = after.y - row.y;
+        float sw = S(52), sh = S(28);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(row.x + inner - sw - S(12) - tw, row.y + (segH - ImGui::GetFontSize()) * 0.5f - S(4)),
+                                            kInk, label);
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(row.x + inner - sw, row.y + (segH - sh) * 0.5f - S(4)));
+        if (toggle("##showvr", c.vrsDebug)) {
+            c.vrsDebug = !c.vrsDebug;
+            writeIni(a);
+            a.status = c.vrsDebug ? "The headset now tints the regions by rate (vrs_debug=1)."
+                                  : "Tint off (vrs_debug=0).";
+        }
+        if (ImGui::IsMouseHoveringRect(ImVec2(row.x + inner - sw - S(12) - tw, row.y), ImVec2(row.x + inner, after.y)))
+            a.helpNext = "Tints the image in the headset by rate (same colours as the preview), so you can see "
+                         "the regions while you tune. Turn it off before you fly.";
+        ImGui::SetCursorScreenPos(after);
+    }
+    // Help line: the hovered control's help, else what the mask does. Two lines tall, so nothing jumps.
+    {
+        const char* text = a.help ? a.help
+                           : bino ? "Rings by viewing direction, the same for both eyes, widened towards the nose so "
+                                    "that a cockpit dial is never sharp in one eye and coarse in the other."
+                                  : "Rings around each eye's own centre; the middle ring coarsens only along the "
+                                    "direction away from the centre.";
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float lineH = ImGui::GetTextLineHeightWithSpacing();
+        ImGui::Dummy(ImVec2(0, S(4)));
+        softText(text);
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(4) + 2 * lineH));
+        ImGui::Dummy(ImVec2(0, S(4)));
+    }
     bool ch = false;
-    ch |= slider("Full-detail radius", "Inside this circle everything is drawn at full rate (fraction of the half image).",
-                 "##inner", &c.vrsInner, 0.0f, 1.0f, "%.2f");
+    ch |= sliderRow(a, "Full-detail radius",
+                    "Full-detail radius: inside this circle everything is drawn at full rate. A fraction of the half "
+                    "image (1 = the edge straight left or right of the centre).",
+                    "##inner", &c.vrsInner, 0.0f, 1.0f, "%.2f", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsOuter = c.vrsInner;
-    ch |= slider("Middle ring edge", "Between the two radii the middle-ring rate applies, beyond it the outer rate.",
-                 "##outer", &c.vrsOuter, 0.0f, 1.5f, "%.2f");
+    ch |= sliderRow(a, "Middle ring edge",
+                    "Middle ring edge: between the two radii the image is drawn at half rate, beyond it at a quarter.",
+                    "##outer", &c.vrsOuter, 0.0f, 1.5f, "%.2f", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
-    ImGui::PushFont(g_bodyBold);
-    ImGui::TextUnformatted("Rates");
-    ImGui::PopFont();
-    ImGui::PushItemWidth(inner * 0.5f - S(8));
-    const float rowY = ImGui::GetCursorPosY();
-    ImGui::BeginGroup();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
-    ImGui::TextUnformatted("Middle ring");
-    ImGui::PopStyleColor();
-    ch |= rateCombo("##mid", c.vrsMid, bino);
-    ImGui::EndGroup();
-    // Second column at the same top; not SameLine, which would align the label to the combo's text.
-    const float rowEndY = ImGui::GetCursorPosY();
-    ImGui::SetCursorPos(ImVec2(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX() + S(16), rowY));
-    ImGui::BeginGroup();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
-    ImGui::TextUnformatted("Outside");
-    ImGui::PopStyleColor();
-    ch |= rateCombo("##far", c.vrsFar, bino);
-    ImGui::EndGroup();
-    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), rowEndY));
-    ImGui::PopItemWidth();
-    ImGui::Dummy(ImVec2(0, S(10)));
-    ch |= slider("Vertical centre", "Moves the rings up (positive) or down. Slightly down suits a cockpit.", "##cy",
-                 &c.vrsCenterY, -0.3f, 0.3f, "%.2f");
+    ch |= sliderRow(a, "Vertical centre", "Vertical centre: moves the rings up (positive) or down. Slightly down suits a cockpit.",
+                    "##cy", &c.vrsCenterY, -0.3f, 0.3f, "%.2f", inner);
     if (bino)
-        ch |= slider("Nearest matched distance", "Anything at least this far away (metres) gets the same rate in both "
-                                                 "eyes. Smaller widens the sharp area towards the nose.",
-                     "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m");
+        ch |= sliderRow(a, "Nearest matched distance",
+                        "Nearest matched distance: anything at least this far away (metres) gets the same rate in both "
+                        "eyes. Smaller widens the sharp area towards the nose.",
+                        "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
     else
-        ch |= slider("Horizontal centre", "Moves both rings towards the nose (positive) or outwards.", "##cx",
-                     &c.vrsCenterX, -0.3f, 0.3f, "%.2f");
+        ch |= sliderRow(a, "Horizontal centre",
+                        "Horizontal centre: moves both rings towards the nose (positive) or outwards.", "##cx",
+                        &c.vrsCenterX, -0.3f, 0.3f, "%.2f", inner);
     if (ch) a.pending = true;
     endCard(sc);
 }
@@ -835,18 +878,28 @@ void drawFrame(App& a) {
         ImGui::PopStyleColor();
     }
 
-    // Content, scrollable, above the bottom bar.
-    float barH = S(96);
+    // Content above the bottom bar; on Foveation the preview stays put and
+    // only the controls below it scroll.
+    float barH = S(78);
     float contentX = navW + S(28), contentW = io.DisplaySize.x - contentX - S(28);
-    ImGui::SetCursorPos(ImVec2(contentX, S(24)));
-    ImGui::BeginChild("content", ImVec2(contentW + S(12), io.DisplaySize.y - barH - S(36)), ImGuiChildFlags_None,
-                      ImGuiWindowFlags_NoBackground);
     float w = contentW - S(4);
+    a.help = a.helpNext;
+    a.helpNext = nullptr;
+    float top = S(24);
+    if (a.page == Page::kFoveation) {
+        ImGui::SetCursorPos(ImVec2(contentX, top));
+        ImGui::BeginGroup();
+        foveationTop(a, w);
+        ImGui::EndGroup();
+        top = ImGui::GetCursorPosY();
+    }
+    ImGui::SetCursorPos(ImVec2(contentX, top));
+    ImGui::BeginChild("content", ImVec2(contentW + S(12), std::max(S(60), io.DisplaySize.y - barH - S(12) - top)),
+                      ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     if (a.page == Page::kHome)
         pageHome(a, w);
     else
-        pageFoveation(a, w);
-    ImGui::Dummy(ImVec2(0, S(8)));
+        foveationControls(a, w);
     ImGui::EndChild();
 
     // Bottom bar.
@@ -856,7 +909,7 @@ void drawFrame(App& a) {
     dl->AddRectFilled(ImVec2(b0.x + S(1), b0.y + S(3)), ImVec2(b1.x + S(1), b1.y + S(3)), rgb(60, 90, 70, 28), S(22));
     dl->AddRectFilled(b0, b1, kCard, S(22));
     dl->AddRect(b0, b1, kCardEdge, S(22));
-    ImGui::SetCursorScreenPos(ImVec2(b0.x + S(24), b0.y + S(16)));
+    ImGui::SetCursorScreenPos(ImVec2(b0.x + S(24), b0.y + (b1.y - b0.y - 2 * ImGui::GetTextLineHeightWithSpacing()) * 0.5f + S(2)));
     ImGui::BeginGroup();
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted(a.statusTitle.c_str());
@@ -865,30 +918,25 @@ void drawFrame(App& a) {
     ImGui::TextUnformatted(a.status.c_str());
     ImGui::PopStyleColor();
     ImGui::EndGroup();
-    bool changed = a.changed && !a.originalText.empty();
-    const char* label = "Undo my changes";
-    ImGui::PushFont(g_bodyBold);
-    ImVec2 ts = ImGui::CalcTextSize(label);
-    ImVec2 bp(b1.x - S(24) - ts.x - S(48), b0.y + (b1.y - b0.y - S(48)) * 0.5f);
-    ImGui::SetCursorScreenPos(bp);
-    ImGui::InvisibleButton("undo", ImVec2(ts.x + S(48), S(48)));
-    bool hov = changed && ImGui::IsItemHovered();
-    dl->AddRectFilled(bp, ImVec2(bp.x + ts.x + S(48), bp.y + S(48)), changed ? (hov ? kPeachHot : kPeach) : kGrey,
-                      S(14));
-    dl->AddText(ImVec2(bp.x + S(24), bp.y + (S(48) - ts.y) * 0.5f), changed ? rgb(255, 255, 255) : kGreyText, label);
-    ImGui::PopFont();
-    if (changed && ImGui::IsItemClicked()) {
-        // Put the file back byte for byte, comments and all.
-        HANDLE h = CreateFileW(iniPath().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h != INVALID_HANDLE_VALUE) {
-            DWORD wrote = 0;
-            WriteFile(h, a.originalText.data(), (DWORD)a.originalText.size(), &wrote, nullptr);
-            CloseHandle(h);
-            loadFromDisk(a);
-            a.changed = false;
-            a.statusTitle = "Undone";
-            a.status = "oxring.ini is back to how it was when this window opened.";
+    // Reset the selected mask's shape (Foveation page only).
+    bool canReset = a.page == Page::kFoveation && !isDefaultMask(a.cfg);
+    if (a.page == Page::kFoveation) {
+        const char* label = "Reset to defaults";
+        ImGui::PushFont(g_bodyBold);
+        ImVec2 ts = ImGui::CalcTextSize(label);
+        float bh = S(42), bw = ts.x + S(44);
+        ImVec2 bp(b1.x - S(18) - bw, b0.y + (b1.y - b0.y - bh) * 0.5f);
+        ImGui::SetCursorScreenPos(bp);
+        ImGui::InvisibleButton("reset", ImVec2(bw, bh));
+        bool hov = canReset && ImGui::IsItemHovered();
+        dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh), canReset ? (hov ? kPeachHot : kPeach) : kGrey, S(14));
+        dl->AddText(ImVec2(bp.x + S(22), bp.y + (bh - ts.y) * 0.5f), canReset ? rgb(255, 255, 255) : kGreyText, label);
+        ImGui::PopFont();
+        if (canReset && ImGui::IsItemClicked()) {
+            resetMask(a.cfg);
+            writeIni(a);
+            a.statusTitle = "Defaults restored";
+            a.status = std::string("The ") + toString(a.cfg.vrsMask) + " mask is back to oxring's defaults.";
         }
     }
     ImGui::End();
@@ -1092,7 +1140,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     app.device = g_device.Get();
     app.page = startPage;
     loadFromDisk(app);
-    app.originalText = readShared(iniPath(), 1u << 20);
     poll(app);
 
     int frames = 0;
