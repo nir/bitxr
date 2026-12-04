@@ -166,7 +166,7 @@ no polling; the render thread checks one atomic counter per frame.
 | `apps` | `DCS` | Comma-separated substrings matched against exe and app name. `*` = all. |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 | `vrs` | `1` | Foveated VRS on the main eye passes. |
-| `vrs_inner`, `vrs_outer` | `0.40`, `0.75` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
+| `vrs_inner`, `vrs_outer` | `0.40`, `0.75` (binocular: `0.60`) | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
 | `vrs_center_x`, `vrs_center_y` | `-0.05`, `-0.08` | Shift the eye centres, as a fraction of the image: x towards the nose (mirrored per eye; negative = outwards), y up (negative = down). |
 | `vrs_mask` | `radial` | `radial`: rings around each eye's own centre. `binocular`: rings by viewing direction, stretched towards the nose so both eyes get the same rate (1x1, 2x1/1x2, 2x2 only). |
 | `vrs_near` | `0.35` | Binocular mask only: the nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
