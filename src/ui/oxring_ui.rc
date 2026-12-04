@@ -1,0 +1,2 @@
+// Icon resource 1 (the app loads it with MAKEINTRESOURCE(1)); drawn by tools/make_icon.py.
+1 ICON "oxring.ico"

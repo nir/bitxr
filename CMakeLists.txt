@@ -89,6 +89,7 @@ FetchContent_MakeAvailable(imgui)
 # Settings app: layer and VRS on/off, mask tuning with a preview. Edits oxring.ini.
 add_executable(oxring_ui WIN32
   src/ui/main.cpp
+  src/ui/oxring_ui.rc
   src/config.cpp
   src/log.cpp
   src/mask.cpp
