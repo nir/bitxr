@@ -632,6 +632,9 @@ int main(int argc, char** argv) {
             for (int i = 0; i < n; i++) g_ctx->Draw(3, 0);  // n full-screen noise passes
         };
         const int timingFrames = 400;
+        LARGE_INTEGER qpf;
+        QueryPerformanceFrequency(&qpf);
+        double maxEndMs = 0;
         for (int frame = 0; frame < timingFrames; frame++) {
             if (frame == 20) writeIni(3);
             if (frame == 280) writeIni(0);
@@ -647,10 +650,20 @@ int main(int argc, char** argv) {
             XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
             fei.layerCount = 1;
             fei.layers = layers;
+            LARGE_INTEGER t0, t1;
+            QueryPerformanceCounter(&t0);
             CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "xrEndFrame failed");
+            QueryPerformanceCounter(&t1);
+            double ms = double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(qpf.QuadPart);
+            if (frame > 0) maxEndMs = std::max(maxEndMs, ms);
             g_ctx->Flush();
             Sleep(11);
         }
+        // The layer's xrEndFrame must never stall the render thread, also not
+        // in frames that log a summary.
+        printf("timing: slowest xrEndFrame in the layer %.2f ms\n", maxEndMs);
+        CHECK(maxEndMs < 5.0, "xrEndFrame took %.2f ms (hitch)", maxEndMs);
+        Sleep(500);  // let the background log writer catch up
         // The log must have per-pass summaries with the three pass types, and
         // timing must have switched off again.
         std::string log;

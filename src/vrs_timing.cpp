@@ -148,9 +148,9 @@ void Vrs::collectTiming(ID3D11DeviceContext* imm, bool) {
         TimedFrame& f = m_timed.front();
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
         UINT64 tEnd = 0;
-        // The disjoint query may flush the immediate context once if needed;
-        // the stamps never do.
-        bool ready = imm->GetData(f.disjoint.Get(), &dj, sizeof(dj), 0) == S_OK &&
+        // Never flushes or waits: the runtime's frame submission gets the
+        // queries to the GPU, and results not back yet are tried next frame.
+        bool ready = imm->GetData(f.disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
                      imm->GetData(f.end.Get(), &tEnd, sizeof(tEnd), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
         std::vector<UINT64> t(f.stamps.size(), 0);
         bool all = ready;

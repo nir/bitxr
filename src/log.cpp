@@ -5,12 +5,41 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
+#include <string>
+#include <thread>
 
 namespace oxring {
 namespace {
+// Lines are formatted on the caller's thread and written by a background
+// thread, so no file I/O ever happens on the app's render thread.
 std::mutex g_mutex;
+std::condition_variable g_cv;
+std::deque<std::string> g_queue;
 FILE* g_file = nullptr;
+bool g_started = false;
+
+void writer() {
+    std::deque<std::string> batch;
+    for (;;) {
+        {
+            std::unique_lock lock(g_mutex);
+            g_cv.wait(lock, [] { return !g_queue.empty(); });
+            batch.swap(g_queue);
+        }
+        for (auto& line : batch) {
+            if (IsDebuggerPresent()) OutputDebugStringA(("[oxring] " + line.substr(13) + "\n").c_str());
+            if (g_file) {
+                fputs(line.c_str(), g_file);
+                fputc('\n', g_file);
+            }
+        }
+        if (g_file) fflush(g_file);
+        batch.clear();
+    }
+}
 }  // namespace
 
 std::wstring dataDir() {
@@ -26,12 +55,18 @@ std::wstring dataDir() {
 
 void logInit() {
     std::lock_guard lock(g_mutex);
-    if (g_file) return;
+    if (g_started) return;
     wchar_t over[MAX_PATH];  // used by tests, so they don't overwrite the real log
     std::wstring path = GetEnvironmentVariableW(L"OXRING_LOG", over, MAX_PATH) > 0
                             ? std::wstring(over)
                             : dataDir() + L"\\oxring.log";
     g_file = _wfsopen(path.c_str(), L"w", _SH_DENYWR);
+    // The writer thread runs code in this DLL, so the DLL must never unload.
+    HMODULE self;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&logInit), &self);
+    std::thread(writer).detach();
+    g_started = true;
 }
 
 void logf(const char* fmt, ...) {
@@ -44,17 +79,12 @@ void logf(const char* fmt, ...) {
     va_start(args, fmt);
     vsnprintf(buf + n, sizeof(buf) - n, fmt, args);
     va_end(args);
-
-    OutputDebugStringA("[oxring] ");
-    OutputDebugStringA(buf + n);
-    OutputDebugStringA("\n");
-
-    std::lock_guard lock(g_mutex);
-    if (g_file) {
-        fputs(buf, g_file);
-        fputc('\n', g_file);
-        fflush(g_file);
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_started) return;
+        g_queue.emplace_back(buf);
     }
+    g_cv.notify_one();
 }
 
 }  // namespace oxring
