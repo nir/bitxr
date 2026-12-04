@@ -1,0 +1,431 @@
+#include "vrs.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include <MinHook.h>
+#include <nvapi.h>
+
+#include "log.h"
+
+extern "C" size_t oxring_vtbl_OMSetRenderTargets(void);
+extern "C" size_t oxring_vtbl_OMSetRenderTargetsAndUnorderedAccessViews(void);
+
+namespace oxring {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+thread_local int t_bypass = 0;
+
+// ------------------------------------------------------------- function hooks
+//
+// The D3D11 runtime keeps a per-object vtable for the immediate context and
+// rewrites its entries on the fly (after SwapDeviceContextState it installs
+// "state changed" variants, which put the fast-path functions back on their
+// first call). Patching the vtable therefore does not stick. Instead the
+// functions the vtable points to are hooked in place with MinHook, which
+// catches every caller. Each distinct implementation seen in the vtable slot
+// gets its own hook (the runtime has a few variants of each method).
+
+using PFN_OMSetRenderTargets = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, ID3D11RenderTargetView* const*,
+                                                        ID3D11DepthStencilView*);
+using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT,
+                                                               ID3D11RenderTargetView* const*, ID3D11DepthStencilView*,
+                                                               UINT, UINT, ID3D11UnorderedAccessView* const*,
+                                                               const UINT*);
+
+// One variant can call another, so only the outermost hook on a thread reports.
+thread_local int t_depth = 0;
+
+constexpr int kMaxVariants = 6;
+struct Variant {
+    void* target = nullptr;  // function in d3d11.dll
+    void* orig = nullptr;    // MinHook trampoline
+};
+Variant g_rt[kMaxVariants], g_rtuav[kMaxVariants];
+std::mutex g_hookMutex;
+bool g_mhReady = false;
+
+template <int I>
+void STDMETHODCALLTYPE hookRT(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
+                              ID3D11DepthStencilView* dsv) {
+    t_depth++;
+    reinterpret_cast<PFN_OMSetRenderTargets>(g_rt[I].orig)(ctx, n, rtvs, dsv);
+    t_depth--;
+    if (!t_bypass && t_depth == 0) Vrs::get().onSetRenderTargets(ctx, n, rtvs, dsv);
+}
+
+template <int I>
+void STDMETHODCALLTYPE hookRTUAV(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
+                                 ID3D11DepthStencilView* dsv, UINT uavStart, UINT nUav,
+                                 ID3D11UnorderedAccessView* const* uavs, const UINT* counts) {
+    t_depth++;
+    reinterpret_cast<PFN_OMSetRenderTargetsAndUAVs>(g_rtuav[I].orig)(ctx, n, rtvs, dsv, uavStart, nUav, uavs, counts);
+    t_depth--;
+    if (!t_bypass && t_depth == 0 && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL)
+        Vrs::get().onSetRenderTargets(ctx, n, rtvs, dsv);
+}
+
+void* const kRTHooks[kMaxVariants] = {(void*)hookRT<0>, (void*)hookRT<1>, (void*)hookRT<2>,
+                                      (void*)hookRT<3>, (void*)hookRT<4>, (void*)hookRT<5>};
+void* const kRTUAVHooks[kMaxVariants] = {(void*)hookRTUAV<0>, (void*)hookRTUAV<1>, (void*)hookRTUAV<2>,
+                                         (void*)hookRTUAV<3>, (void*)hookRTUAV<4>, (void*)hookRTUAV<5>};
+
+// Hooks 'target' unless already done. g_hookMutex held.
+bool hookVariant(Variant* table, void* const* hooks, void* target, const char* name) {
+    for (int i = 0; i < kMaxVariants; i++)
+        if (table[i].target == target) return true;
+    for (int i = 0; i < kMaxVariants; i++) {
+        if (table[i].target) continue;
+        void* orig = nullptr;
+        MH_STATUS st = MH_CreateHook(target, hooks[i], &orig);
+        if (st == MH_OK) {
+            table[i].orig = orig;  // set before the hook can run
+            st = MH_EnableHook(target);
+        }
+        if (st != MH_OK) {
+            logf("vrs: cannot hook %s at %p (%s)", name, target, MH_StatusToString(st));
+            return false;
+        }
+        table[i].target = target;
+        logf("vrs: hooked %s variant %d at %p", name, i, target);
+        return true;
+    }
+    logf("vrs: too many %s variants, %p not hooked", name, target);
+    return false;
+}
+
+// Hooks whatever implementations the context's vtable points to right now.
+// Cheap when nothing changed; call it whenever the vtable may have switched.
+bool hookContext(ID3D11DeviceContext* ctx) {
+    void** vtbl = *reinterpret_cast<void***>(ctx);
+    void* rt = vtbl[oxring_vtbl_OMSetRenderTargets()];
+    void* rtuav = vtbl[oxring_vtbl_OMSetRenderTargetsAndUnorderedAccessViews()];
+    std::lock_guard lock(g_hookMutex);
+    if (!g_mhReady) {
+        MH_STATUS st = MH_Initialize();
+        if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {
+            logf("vrs: MinHook init failed (%s)", MH_StatusToString(st));
+            return false;
+        }
+        g_mhReady = true;
+        // The hooks now live in d3d11.dll's code, so this DLL must never unload.
+        HMODULE self;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                           reinterpret_cast<LPCWSTR>(&hookContext), &self);
+    }
+    bool ok = hookVariant(g_rt, kRTHooks, rt, "OMSetRenderTargets");
+    return hookVariant(g_rtuav, kRTUAVHooks, rtuav, "OMSetRenderTargetsAndUnorderedAccessViews") && ok;
+}
+
+bool installHooks(ID3D11Device* device) {
+    ComPtr<ID3D11DeviceContext> ctx;
+    device->GetImmediateContext(&ctx);
+    return hookContext(ctx.Get());
+}
+
+const NV_PIXEL_SHADING_RATE kNvRates[Vrs::kRateCount] = {
+    NV_PIXEL_X1_PER_RASTER_PIXEL,      NV_PIXEL_X1_PER_2X1_RASTER_PIXELS, NV_PIXEL_X1_PER_1X2_RASTER_PIXELS,
+    NV_PIXEL_X1_PER_2X2_RASTER_PIXELS, NV_PIXEL_X1_PER_4X2_RASTER_PIXELS, NV_PIXEL_X1_PER_2X4_RASTER_PIXELS,
+    NV_PIXEL_X1_PER_4X4_RASTER_PIXELS,
+};
+
+// Picks the rate for one ring. 'mode' is a VrsRing value; dx, dy are the
+// tile's offset from the eye centre in half-image units.
+uint8_t ringRate(VrsRing mode, float dx, float dy, bool coarse) {
+    switch (mode) {
+        case VrsRing::k1x1: return Vrs::k1x1;
+        case VrsRing::k2x2: return Vrs::k2x2;
+        case VrsRing::k4x4: return Vrs::k4x4;
+        case VrsRing::kRadial:
+        default: {
+            // Coarsen along the radial direction only: horizontally at the left/right
+            // edges, vertically at the top/bottom, both on the diagonals.
+            float ax = std::abs(dx), ay = std::abs(dy);
+            if (ax >= 2.0f * ay) return coarse ? Vrs::k4x2 : Vrs::k2x1;
+            if (ay >= 2.0f * ax) return coarse ? Vrs::k2x4 : Vrs::k1x2;
+            return coarse ? Vrs::k4x4 : Vrs::k2x2;
+        }
+    }
+}
+
+}  // namespace
+
+Vrs::Bypass::Bypass() { t_bypass++; }
+Vrs::Bypass::~Bypass() { t_bypass--; }
+
+Vrs& Vrs::get() {
+    static Vrs instance;
+    return instance;
+}
+
+bool Vrs::init(ID3D11Device* device) {
+    std::lock_guard lock(m_mutex);
+    m_device = device;
+    m_supported = false;
+
+    if (!m_nvapiReady) {
+        NvAPI_Status st = NvAPI_Initialize();
+        if (st != NVAPI_OK) {
+            logf("vrs: NvAPI_Initialize failed (%d); VRS unavailable (not an NVIDIA GPU?)", st);
+            return false;
+        }
+        m_nvapiReady = true;
+    }
+    NV_D3D1x_GRAPHICS_CAPS caps = {};
+    NvAPI_Status st = NvAPI_D3D1x_GetGraphicsCapabilities(device, NV_D3D1x_GRAPHICS_CAPS_VER, &caps);
+    if (st != NVAPI_OK || !caps.bVariablePixelRateShadingSupported) {
+        logf("vrs: variable rate shading not supported by this GPU/driver (status %d)", st);
+        return false;
+    }
+    if (!installHooks(device)) return false;
+    m_supported = true;
+    m_ready = true;
+    logf("vrs: ready");
+    return true;
+}
+
+void Vrs::releaseMasks() {
+    for (auto& [k, m] : m_masks)
+        if (m.srrv) m.srrv->Release();
+    m_masks.clear();
+}
+
+void Vrs::shutdown() {
+    m_ready = false;
+    std::lock_guard lock(m_mutex);
+    m_ctx.clear();
+    releaseMasks();
+    m_device.Reset();
+    m_supported = false;
+}
+
+bool Vrs::active() const { return m_ready && m_supported && m_cfg.vrs; }
+
+void Vrs::configure(const Config& cfg) {
+    std::lock_guard lock(m_mutex);
+    bool shape = cfg.vrsInner != m_cfg.vrsInner || cfg.vrsOuter != m_cfg.vrsOuter || cfg.vrsMid != m_cfg.vrsMid ||
+                 cfg.vrsFar != m_cfg.vrsFar;
+    m_cfg = cfg;
+    if (shape) m_version++;
+}
+
+void Vrs::setEyeSize(int w, int h) {
+    m_eyeW.store(w, std::memory_order_relaxed);
+    m_eyeH.store(h, std::memory_order_relaxed);
+}
+
+void Vrs::setEyeCenters(float cxL, float cyL, float cxR, float cyR) {
+    std::lock_guard lock(m_mutex);
+    const float eps = 1e-3f;
+    if (std::abs(cxL - m_cx[0]) < eps && std::abs(cyL - m_cy[0]) < eps && std::abs(cxR - m_cx[1]) < eps &&
+        std::abs(cyR - m_cy[1]) < eps)
+        return;
+    m_cx[0] = cxL;
+    m_cy[0] = cyL;
+    m_cx[1] = cxR;
+    m_cy[1] = cyR;
+    m_version++;
+    logf("vrs: eye centres L (%.3f, %.3f) R (%.3f, %.3f)", cxL, cyL, cxR, cyR);
+}
+
+void Vrs::fill(Mask& m, int w, int h, bool doubleWide) {
+    const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
+    int tw = (w + T - 1) / T, th = (h + T - 1) / T;
+    std::vector<uint8_t> px((size_t)tw * th);
+    int eyeW = doubleWide ? w / 2 : w;
+    // A single-eye target could be either eye: centre it between the two
+    // (mirrored) projection centres, horizontally symmetric.
+    float singleCy = 0.5f * (m_cy[0] + m_cy[1]);
+
+    for (int ty = 0; ty < th; ty++)
+        for (int tx = 0; tx < tw; tx++) {
+            float x = (tx + 0.5f) * T, y = (ty + 0.5f) * T;
+            float cx, cy;
+            if (doubleWide) {
+                int eye = x >= eyeW ? 1 : 0;
+                x -= eye * eyeW;
+                cx = m_cx[eye] * eyeW;
+                cy = m_cy[eye] * h;
+            } else {
+                cx = 0.5f * eyeW;
+                cy = singleCy * h;
+            }
+            float dx = (x - cx) / (0.5f * eyeW), dy = (y - cy) / (0.5f * h);
+            float r = std::sqrt(dx * dx + dy * dy);
+            uint8_t rate = k1x1;
+            if (r >= m_cfg.vrsOuter)
+                rate = ringRate(m_cfg.vrsFar, dx, dy, true);
+            else if (r >= m_cfg.vrsInner)
+                rate = ringRate(m_cfg.vrsMid, dx, dy, false);
+            px[(size_t)ty * tw + tx] = rate;
+        }
+
+    if (!m.tex) {
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = tw;
+        td.Height = th;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8_UINT;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(m_device->CreateTexture2D(&td, nullptr, &m.tex))) return;
+        m_device->CreateShaderResourceView(m.tex.Get(), nullptr, &m.srv);
+
+        NV_D3D11_SHADING_RATE_RESOURCE_VIEW_DESC d = {};
+        d.version = NV_D3D11_SHADING_RATE_RESOURCE_VIEW_DESC_VER;
+        d.Format = DXGI_FORMAT_R8_UINT;
+        d.ViewDimension = NV_SRRV_DIMENSION_TEXTURE2D;
+        d.Texture2D.MipSlice = 0;
+        NvAPI_Status st = NvAPI_D3D11_CreateShadingRateResourceView(m_device.Get(), m.tex.Get(), &d, &m.srrv);
+        if (st != NVAPI_OK) {
+            logf("vrs: CreateShadingRateResourceView failed (%d)", st);
+            m.srrv = nullptr;
+        }
+        logf("vrs: shading-rate image %dx%d tiles for %dx%d%s", tw, th, w, h, doubleWide ? " (double-wide)" : "");
+    }
+    ComPtr<ID3D11DeviceContext> ctx;
+    m_device->GetImmediateContext(&ctx);
+    ctx->UpdateSubresource(m.tex.Get(), 0, nullptr, px.data(), tw, 0);
+    m.version = m_version;
+}
+
+Vrs::Mask* Vrs::maskFor(int w, int h, bool doubleWide) {
+    Mask& m = m_masks[{w, h, doubleWide}];
+    if (!m.tex || m.version != m_version) fill(m, w, h, doubleWide);
+    return m.tex ? &m : nullptr;
+}
+
+Vrs::Mask* Vrs::findMask(int w, int h, bool doubleWide) {
+    auto it = m_masks.find({w, h, doubleWide});
+    return it != m_masks.end() && it->second.tex ? &it->second : nullptr;
+}
+
+void Vrs::prepare() {
+    if (!m_ready) return;
+    std::lock_guard lock(m_mutex);
+    int w = m_eyeW.load(), h = m_eyeH.load();
+    if (!m_device || w <= 0 || h <= 0 || !m_cfg.vrs) return;
+    maskFor(w, h, false);
+    maskFor(2 * w, h, true);
+}
+
+ID3D11ShaderResourceView* Vrs::maskSrvForImage(int w, int h) {
+    if (!m_ready) return nullptr;
+    std::lock_guard lock(m_mutex);
+    int eyeW = m_eyeW.load(), eyeH = m_eyeH.load();
+    if (!m_device || eyeW <= 0 || h != eyeH) return nullptr;
+    Mask* m = w == eyeW ? findMask(w, h, false) : w == 2 * eyeW ? findMask(w, h, true) : nullptr;
+    return m ? m->srv.Get() : nullptr;
+}
+
+void Vrs::setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv) {
+    CtxState& cs = m_ctx[ctx];
+    if (cs.on == on && cs.srrv == srrv) return;
+
+    NvAPI_Status st = NVAPI_OK;
+    if (on) {
+        if (cs.srrv != srrv) st = NvAPI_D3D11_RSSetShadingRateResourceView(ctx, srrv);
+        if (st == NVAPI_OK && !cs.on) {
+            NV_D3D11_VIEWPORT_SHADING_RATE_DESC vps[NV_MAX_NUM_VIEWPORTS] = {};
+            for (auto& vp : vps) {
+                vp.enableVariablePixelShadingRate = true;
+                for (int i = 0; i < NV_MAX_PIXEL_SHADING_RATES; i++)
+                    vp.shadingRateTable[i] = i < kRateCount ? kNvRates[i] : NV_PIXEL_X1_PER_RASTER_PIXEL;
+            }
+            NV_D3D11_VIEWPORTS_SHADING_RATE_DESC desc = {};
+            desc.version = NV_D3D11_VIEWPORTS_SHADING_RATE_DESC_VER;
+            desc.numViewports = NV_MAX_NUM_VIEWPORTS;
+            desc.pViewports = vps;
+            st = NvAPI_D3D11_RSSetViewportsPixelShadingRates(ctx, &desc);
+        }
+    } else {
+        NV_D3D11_VIEWPORTS_SHADING_RATE_DESC desc = {};
+        desc.version = NV_D3D11_VIEWPORTS_SHADING_RATE_DESC_VER;
+        desc.numViewports = 0;  // disables VRS on all viewports
+        st = NvAPI_D3D11_RSSetViewportsPixelShadingRates(ctx, &desc);
+    }
+    if (st != NVAPI_OK) {
+        if (!m_loggedError) logf("vrs: NVAPI call failed (%d) on context %p", st, (void*)ctx);
+        m_loggedError = true;
+        return;
+    }
+    cs.on = on;
+    cs.srrv = on ? srrv : nullptr;
+}
+
+void Vrs::disableOn(ID3D11DeviceContext* ctx) {
+    if (!m_ready) return;
+    std::lock_guard lock(m_mutex);
+    auto it = m_ctx.find(ctx);
+    if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);
+}
+
+void Vrs::invalidate(ID3D11DeviceContext* ctx) {
+    if (!m_ready) return;
+    // After SwapDeviceContextState the vtable holds "state changed" variants
+    // that put the fast-path functions back on the first call. Hook both: the
+    // ones there now, then (after a harmless call) the ones it switches back to.
+    hookContext(ctx);
+    ctx->OMGetRenderTargets(0, nullptr, nullptr);
+    hookContext(ctx);
+    std::lock_guard lock(m_mutex);
+    m_ctx.erase(ctx);
+}
+
+void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
+                             ID3D11DepthStencilView* dsv) {
+    if (!m_ready) return;
+    int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
+
+    // Is this one of the main eye passes? (No lock needed: the RT checks only.)
+    int w = 0, h = 0;
+    bool doubleWide = false, want = false;
+    if (eyeW > 0 && n >= 1 && rtvs && rtvs[0]) {
+        D3D11_RENDER_TARGET_VIEW_DESC rd;
+        rtvs[0]->GetDesc(&rd);
+        if (rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D ||
+            rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMS) {
+            ComPtr<ID3D11Resource> res;
+            rtvs[0]->GetResource(&res);
+            ComPtr<ID3D11Texture2D> tex;
+            if (SUCCEEDED(res.As(&tex))) {
+                D3D11_TEXTURE2D_DESC td;
+                tex->GetDesc(&td);
+                w = (int)td.Width;
+                h = (int)td.Height;
+                if (h == eyeH && w == eyeW)
+                    want = true;
+                else if (h == eyeH && w == 2 * eyeW)
+                    want = doubleWide = true;
+            }
+        }
+    }
+
+    std::lock_guard lock(m_mutex);
+    // Log the first render-target binds after VRS starts, to see in the log
+    // which passes DCS draws and which ones get VRS.
+    bool trace = m_traced < 60 && w > 0;
+    if (want && m_cfg.vrs && (dsv || !m_cfg.vrsRequireDepth)) {
+        Mask* m = findMask(w, h, doubleWide);
+        if (m && m->srrv) {
+            setRates(ctx, true, m->srrv);
+            m_passes.fetch_add(1, std::memory_order_relaxed);
+            if (trace) logf("vrs: bind %d: %dx%d depth=%d ctx %p -> VRS on", ++m_traced, w, h, dsv != nullptr, (void*)ctx);
+            return;
+        }
+    }
+    if (trace)
+        logf("vrs: bind %d: %dx%d depth=%d ctx %p -> off%s", ++m_traced, w, h, dsv != nullptr, (void*)ctx,
+             want ? (m_cfg.vrs ? (dsv ? " (no mask yet)" : " (no depth)") : " (vrs=0)") : " (not eye size)");
+    auto it = m_ctx.find(ctx);
+    if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);
+}
+
+}  // namespace oxring

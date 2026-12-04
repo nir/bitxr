@@ -5,7 +5,7 @@
         "library_path": ".\\oxring.dll",
         "api_version": "1.0",
         "implementation_version": "1",
-        "description": "Renders D3D11 apps (DCS) at reduced resolution and upscales each eye before submission",
+        "description": "Foveated variable rate shading (NVIDIA) for D3D11 apps such as DCS World",
         "disable_environment": "DISABLE_XR_APILAYER_NIR_OXRING"
     }
 }

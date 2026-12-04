@@ -44,6 +44,26 @@ std::wstring configPath() {
     return dataDir() + L"\\oxring.ini";
 }
 
+VrsRing parseRing(const std::string& s, VrsRing def) {
+    std::string v = lower(trim(s));
+    if (v == "1x1" || v == "full") return VrsRing::k1x1;
+    if (v == "radial") return VrsRing::kRadial;
+    if (v == "2x2") return VrsRing::k2x2;
+    if (v == "4x4") return VrsRing::k4x4;
+    logf("config: unknown rate \"%s\", using default", v.c_str());
+    return def;
+}
+
+const char* toString(VrsRing r) {
+    switch (r) {
+        case VrsRing::k1x1: return "1x1";
+        case VrsRing::kRadial: return "radial";
+        case VrsRing::k2x2: return "2x2";
+        case VrsRing::k4x4: return "4x4";
+    }
+    return "?";
+}
+
 Config loadConfig() {
     Config cfg;
     std::wstring file = configPath();
@@ -52,14 +72,15 @@ Config loadConfig() {
     }
 
     cfg.enabled = readString(file, L"enabled", "1") != "0";
-    cfg.renderScale = (float)atof(readString(file, L"render_scale", "0.6667").c_str());
-    cfg.renderWidth = (unsigned)atoi(readString(file, L"render_width", "0").c_str());
-    cfg.renderHeight = (unsigned)atoi(readString(file, L"render_height", "0").c_str());
-    cfg.outputScale = (float)atof(readString(file, L"output_scale", "1.0").c_str());
-    cfg.sharpness = (float)atof(readString(file, L"sharpness", "0.4").c_str());
-    cfg.outputRelative = lower(trim(readString(file, L"output_mode", "runtime"))) == "relative";
-    cfg.passthroughTolerance = (float)atof(readString(file, L"passthrough_tolerance", "0.02").c_str());
     cfg.statsIntervalSec = (float)atof(readString(file, L"stats_interval_sec", "0").c_str());
+
+    cfg.vrs = readString(file, L"vrs", "1") != "0";
+    cfg.vrsInner = (float)atof(readString(file, L"vrs_inner", "0.45").c_str());
+    cfg.vrsOuter = (float)atof(readString(file, L"vrs_outer", "0.80").c_str());
+    cfg.vrsMid = parseRing(readString(file, L"vrs_mid_rate", "radial"), VrsRing::kRadial);
+    cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
+    cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
+    cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -72,16 +93,13 @@ Config loadConfig() {
         start = comma + 1;
     }
 
-    cfg.renderScale = std::clamp(cfg.renderScale, 0.25f, 1.0f);
-    cfg.outputScale = std::clamp(cfg.outputScale, 0.25f, 2.0f);
-    cfg.sharpness = std::clamp(cfg.sharpness, 0.0f, 1.0f);
     cfg.statsIntervalSec = std::max(cfg.statsIntervalSec, 0.0f);
-    cfg.passthroughTolerance = std::clamp(cfg.passthroughTolerance, 0.0f, 0.25f);
+    cfg.vrsInner = std::clamp(cfg.vrsInner, 0.0f, 3.0f);
+    cfg.vrsOuter = std::clamp(cfg.vrsOuter, cfg.vrsInner, 3.0f);
 
-    logf("config: enabled=%d apps=%s render_scale=%.3f render=%ux%u output_scale=%.3f output_mode=%s sharpness=%.2f "
-         "passthrough_tolerance=%.3f stats_interval_sec=%.1f",
-         cfg.enabled, apps.c_str(), cfg.renderScale, cfg.renderWidth, cfg.renderHeight,
-         cfg.outputScale, cfg.outputRelative ? "relative" : "runtime", cfg.sharpness, cfg.passthroughTolerance, cfg.statsIntervalSec);
+    logf("config: enabled=%d apps=%s stats_interval_sec=%.1f", cfg.enabled, apps.c_str(), cfg.statsIntervalSec);
+    logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d", cfg.vrs,
+         cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsDebug);
     return cfg;
 }
 

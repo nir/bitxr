@@ -1,13 +1,15 @@
 // Offline test for oxring: loads oxring.dll, puts a fake OpenXR runtime
-// underneath it (backed by a real D3D11 device), and drives one frame the way
-// DCS would. Checks that the layer shrinks the recommended size, upscales into
-// a full-size swapchain, rewrites the projection views, and leaves the app's
-// D3D11 state alone. Writes before/after crops as BMP files for eyeballing.
+// underneath it (backed by a real D3D11 device), and drives frames the way
+// DCS would. Checks that the layer leaves the recommended size, swapchains,
+// views and pixels alone (or only tints them with vrs_debug), leaves the
+// app's D3D11 state alone, and (OXRING_HARNESS_VRS) that VRS really changes
+// the shading rate of an eye pass. Writes crops as BMP files for eyeballing.
 //
 // Usage: oxring_harness.exe <path-to-oxring.dll> <out-dir> [double-wide]
 
 #include <windows.h>
 #include <d3d11_1.h>
+#include <d3dcompiler.h>
 #include <wrl/client.h>
 
 #define XR_NO_PROTOTYPES
@@ -118,6 +120,16 @@ XrResult XRAPI_CALL rt_AcquireSwapchainImage(XrSwapchain h, const XrSwapchainIma
 }
 XrResult XRAPI_CALL rt_WaitSwapchainImage(XrSwapchain, const XrSwapchainImageWaitInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_ReleaseSwapchainImage(XrSwapchain, const XrSwapchainImageReleaseInfo*) { return XR_SUCCESS; }
+XrResult XRAPI_CALL rt_BeginFrame(XrSession, const XrFrameBeginInfo*) { return XR_SUCCESS; }
+XrResult XRAPI_CALL rt_LocateViews(XrSession, const XrViewLocateInfo*, XrViewState*, uint32_t cap, uint32_t* count,
+                                   XrView* views) {
+    *count = 2;
+    if (cap < 2) return XR_SUCCESS;
+    // Asymmetric, mirrored per eye, roughly like a Quest 3.
+    views[0].fov = {-0.95f, 0.80f, 0.85f, -0.90f};
+    views[1].fov = {-0.80f, 0.95f, 0.85f, -0.90f};
+    return XR_SUCCESS;
+}
 XrResult XRAPI_CALL rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
     g_lastEnd = *info;
     g_lastProj.clear();
@@ -140,6 +152,7 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(EnumerateViewConfigurationViews) RT(CreateSession) RT(DestroySession) RT(DestroyInstance)
     RT(CreateSwapchain) RT(DestroySwapchain) RT(EnumerateSwapchainImages) RT(AcquireSwapchainImage)
     RT(WaitSwapchainImage) RT(ReleaseSwapchainImage) RT(EndFrame) RT(GetInstanceProcAddr)
+    RT(BeginFrame) RT(LocateViews)
 #undef RT
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
@@ -285,29 +298,24 @@ int main(int argc, char** argv) {
     gipa(instance, "xr" #f, (PFN_xrVoidFunction*)&xr##f);
     GET(EnumerateViewConfigurationViews) GET(CreateSession) GET(CreateSwapchain) GET(EnumerateSwapchainImages)
     GET(AcquireSwapchainImage) GET(WaitSwapchainImage) GET(ReleaseSwapchainImage) GET(EndFrame)
-    GET(DestroySwapchain) GET(DestroySession) GET(DestroyInstance)
+    GET(DestroySwapchain) GET(DestroySession) GET(DestroyInstance) GET(BeginFrame) GET(LocateViews)
 #undef GET
     CHECK(xrEndFrame != rt_EndFrame, "layer did not hook xrEndFrame (app not matched?)");
 
-    // 1. Recommended size is reduced.
+    // 1. Recommended size is the runtime's, untouched.
     XrViewConfigurationView vcv[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
     uint32_t n = 0;
     xrEnumerateViewConfigurationViews(instance, 1, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &n, vcv);
     uint32_t w = vcv[0].recommendedImageRectWidth, h = vcv[0].recommendedImageRectHeight;
     printf("app sees recommended %ux%u (runtime %ux%u)\n", w, h, kRecW, kRecH);
-    CHECK(w == 2048 && h == 2144, "expected 2048x2144 at 0.6667, got %ux%u", w, h);
-    // Simulate DCS pixel density: the app renders at PD x the told size.
+    CHECK(w == kRecW && h == kRecH, "recommended size changed to %ux%u", w, h);
+    // Simulate DCS pixel density: the app renders at PD x the recommended size.
     double pd = 1.0;
     if (const char* pe = getenv("OXRING_HARNESS_PD")) pd = atof(pe);
-    bool relative = getenv("OXRING_HARNESS_RELATIVE") != nullptr;
     uint32_t sw = (uint32_t)std::lround(w * pd), sh = (uint32_t)std::lround(h * pd);
-    uint32_t expW = relative ? (uint32_t)std::lround(kRecW * pd) : kRecW;
-    uint32_t expH = relative ? (uint32_t)std::lround(kRecH * pd) : kRecH;
-    // Within the default 2% tolerance the layer submits the app's image untouched.
-    bool expectPass = std::abs(double(expW) / sw - 1.0) <= 0.02 && std::abs(double(expH) / sh - 1.0) <= 0.02;
-    if (expectPass) expW = sw, expH = sh;
-    printf("app renders %ux%u (pd %.2f), expecting output %ux%u%s\n", sw, sh, pd, expW, expH,
-           expectPass ? " (passthrough)" : "");
+    // OXRING_HARNESS_OVERLAY: the ini has vrs_debug=1, so the image should be tinted.
+    bool expectOverlay = getenv("OXRING_HARNESS_OVERLAY") != nullptr;
+    printf("app renders %ux%u (pd %.2f)%s\n", sw, sh, pd, expectOverlay ? ", expecting the VRS overlay" : "");
 
     // 2. Session + swapchains, as DCS would create them.
     XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR, nullptr, g_device.Get()};
@@ -344,7 +352,17 @@ int main(int argc, char** argv) {
     // filled only until every swapchain image has content.
     int frames = 2;
     if (const char* fe = getenv("OXRING_HARNESS_FRAMES")) frames = std::max(2, atoi(fe));
+    {
+        XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
+        li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+        XrViewState vs{XR_TYPE_VIEW_STATE};
+        XrView xv[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+        uint32_t nv = 0;
+        xrLocateViews(session, &li, &vs, 2, &nv, xv);
+    }
     for (int frame = 0; frame < frames; frame++) {
+        XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+        xrBeginFrame(session, &fbi);
         for (int eye = 0; eye < 2; eye++) {
             int s = doubleWide ? 0 : eye;
             if (eye == 0 || !doubleWide) {
@@ -382,23 +400,25 @@ int main(int argc, char** argv) {
     g_ctx->RSGetViewports(&nvp, &vpAfter);
     CHECK(nvp == 1 && memcmp(&vpAfter, &appVp, sizeof(appVp)) == 0, "app viewport was clobbered");
 
-    // 5. Views were rewritten to a full-size swapchain.
+    // 5. Swapchains were created as asked, and the frame went to the runtime as submitted.
+    for (auto* fs : g_fakeSwapchains)
+        CHECK(fs->info.usageFlags == ci.usageFlags && fs->info.width == ci.width && fs->info.height == ci.height,
+              "swapchain create info was changed");
+    CHECK(g_fakeSwapchains.size() == (size_t)numSc, "layer created %zu extra swapchains",
+          g_fakeSwapchains.size() - numSc);
     CHECK(g_lastViews.size() == 2, "runtime got %zu views", g_lastViews.size());
     for (int eye = 0; eye < 2 && eye < (int)g_lastViews.size(); eye++) {
         auto& v = g_lastViews[eye];
         printf("eye %d -> swapchain %p rect (%d,%d %dx%d)\n", eye, (void*)v.subImage.swapchain,
                v.subImage.imageRect.offset.x, v.subImage.imageRect.offset.y, v.subImage.imageRect.extent.width,
                v.subImage.imageRect.extent.height);
-        if (expectPass)
-            CHECK(v.subImage.swapchain == sc[0] || v.subImage.swapchain == sc[1], "eye %d not passed through", eye);
-        else
-            CHECK(v.subImage.swapchain != sc[0] && v.subImage.swapchain != sc[1], "eye %d still on app swapchain", eye);
-        CHECK(std::abs(v.subImage.imageRect.extent.width - (int)expW) <= 2 &&
-                  std::abs(v.subImage.imageRect.extent.height - (int)expH) <= 2,
-              "eye %d output rect not ~%ux%u", eye, expW, expH);
+        CHECK(v.subImage.swapchain == pv[eye].subImage.swapchain &&
+                  memcmp(&v.subImage.imageRect, &pv[eye].subImage.imageRect, sizeof(XrRect2Di)) == 0,
+              "eye %d view was changed", eye);
     }
 
-    // 6. Pixels: compare the upscaled image to the pattern evaluated at full resolution.
+    // 6. Pixels: identical to what the app rendered, or, with the overlay, the
+    //    centre identical and the periphery tinted.
     for (int eye = 0; eye < 2 && eye < (int)g_lastViews.size(); eye++) {
         auto& v = g_lastViews[eye];
         auto* out = (FakeSwapchain*)v.subImage.swapchain;
@@ -409,30 +429,132 @@ int main(int argc, char** argv) {
         int rx = v.subImage.imageRect.offset.x, rw = v.subImage.imageRect.extent.width,
             rh = v.subImage.imageRect.extent.height;
 
-        // Mean absolute error vs the ideal pattern, over the smooth central region.
-        double err = 0;
-        int cnt = 0;
-        for (int y = rh / 4; y < rh / 2; y += 7)
-            for (int x = rw / 4; x < 3 * rw / 4; x += 7) {
-                double sx = (x + 0.5) * sw / rw - 0.5, sy = (y + 0.5) * sh / rh - 0.5;
-                int ideal = pattern((int)std::lround(sx), (int)std::lround(sy), sw, sh, eye);
-                int got = px[(size_t)y * ow + rx + x] & 0xff;
-                err += std::abs(ideal - got);
-                cnt++;
-            }
-        err /= cnt;
-        printf("eye %d: mean abs error vs pattern = %.2f / 255\n", eye, err);
-        CHECK(err < 12.0, "eye %d output does not resemble input (err %.2f)", eye, err);
+        auto diffIn = [&](int x0, int y0, int x1, int y1) {
+            int changed = 0, cnt = 0;
+            for (int y = y0; y < y1; y += 3)
+                for (int x = x0; x < x1; x += 3) {
+                    int ideal = pattern(x, y, (int)sw, (int)sh, eye);
+                    uint32_t got = px[(size_t)y * ow + rx + x];
+                    if ((got & 0xff) != (uint32_t)ideal || ((got >> 8) & 0xff) != (uint32_t)ideal) changed++;
+                    cnt++;
+                }
+            return cnt ? double(changed) / cnt : 0.0;
+        };
+        double centre = diffIn(rw / 2 - 128, rh / 2 - 128, rw / 2 + 128, rh / 2 + 128);
+        double corner = diffIn(0, 0, 256, 256);
+        double whole = diffIn(0, 0, rw, rh);
+        printf("eye %d: pixels changed: centre %.3f, corner %.3f, whole %.3f\n", eye, centre, corner, whole);
+        if (expectOverlay) {
+            CHECK(centre == 0.0, "eye %d: overlay touched the full-rate centre", eye);
+            CHECK(corner > 0.9, "eye %d: corner not tinted by the overlay", eye);
+        } else {
+            CHECK(whole == 0.0, "eye %d: image was modified", eye);
+        }
 
-        // Crops for visual inspection: centre 512x512 of output, matching ~341x341 of input.
         writeBmp(outDir + "\\eye" + std::to_string(eye) + "_output_crop.bmp", px, ow, rx + rw / 2 - 256, rh / 2 - 256,
                  512, 512);
+        if (getenv("OXRING_HARNESS_FULLBMP"))
+            writeBmp(outDir + "\\eye" + std::to_string(eye) + "_output_full.bmp", px, ow, rx, 0, rw, rh);
     }
     {
         int iw, ih;
         uint32_t last = (((FakeSwapchain*)sc[0])->next + 2) % 3;
         auto in = readback(((FakeSwapchain*)sc[0])->images[last].Get(), 0, iw, ih);
         writeBmp(outDir + "\\eye0_input_crop.bmp", in, iw, sw / 2 - 171, sh / 2 - 171, 342, 342);
+    }
+
+    // 7. VRS: render an eye-size pass the way DCS would and check that pixels
+    //    are shaded per pixel in the centre and per 2x2 block in the corner.
+    //    Skipped unless OXRING_HARNESS_VRS is set (needs an NVIDIA GPU with VRS).
+    if (getenv("OXRING_HARNESS_VRS")) {
+        const char* src = R"(
+            float4 vs(uint id : SV_VertexID) : SV_Position {
+                float2 uv = float2((id << 1) & 2, id & 2);
+                return float4(uv * float2(2, -2) + float2(-1, 1), 0.5, 1);
+            }
+            float h(float2 p, float k) { return frac(sin(dot(p, float2(12.9898, 78.233)) + k) * 43758.5453); }
+            float4 ps(float4 pos : SV_Position) : SV_Target {
+                return float4(h(pos.xy, 0), h(pos.xy, 1.7), h(pos.xy, 3.1), 1);
+            })";
+        ComPtr<ID3DBlob> vsb, psb, err;
+        D3DCompile(src, strlen(src), nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vsb, &err);
+        D3DCompile(src, strlen(src), nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &psb, &err);
+        ComPtr<ID3D11VertexShader> tvs;
+        ComPtr<ID3D11PixelShader> tps;
+        g_device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &tvs);
+        g_device->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &tps);
+
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = sw;
+        td.Height = sh;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> rt, ds;
+        g_device->CreateTexture2D(&td, nullptr, &rt);
+        td.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        g_device->CreateTexture2D(&td, nullptr, &ds);
+        ComPtr<ID3D11RenderTargetView> rtv;
+        ComPtr<ID3D11DepthStencilView> dsv;
+        g_device->CreateRenderTargetView(rt.Get(), nullptr, &rtv);
+        g_device->CreateDepthStencilView(ds.Get(), nullptr, &dsv);
+
+        auto drawPass = [&](bool withDepth) {
+            ID3D11RenderTargetView* r = rtv.Get();
+            g_ctx->OMSetRenderTargets(1, &r, withDepth ? dsv.Get() : nullptr);  // the hook sees this
+            const float black[4] = {0, 0, 0, 0};
+            g_ctx->ClearRenderTargetView(rtv.Get(), black);
+            g_ctx->ClearDepthStencilView(dsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+            D3D11_VIEWPORT vp = {0, 0, (float)sw, (float)sh, 0, 1};
+            g_ctx->RSSetViewports(1, &vp);
+            g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            g_ctx->IASetInputLayout(nullptr);
+            g_ctx->VSSetShader(tvs.Get(), nullptr, 0);
+            g_ctx->PSSetShader(tps.Get(), nullptr, 0);
+            g_ctx->Draw(3, 0);
+            ID3D11RenderTargetView* none = nullptr;
+            g_ctx->OMSetRenderTargets(1, &none, nullptr);  // and this turns VRS off again
+            int rw, rh;
+            return readback(rt.Get(), 0, rw, rh);
+        };
+        // Fraction of horizontal / vertical neighbour pairs inside 2x2 blocks that are identical.
+        auto sameness = [&](const std::vector<uint32_t>& px, int x0, int y0, int n, double& horiz, double& vert) {
+            int hs = 0, vsame = 0, cnt = 0;
+            for (int y = y0; y < y0 + n; y += 2)
+                for (int x = x0; x < x0 + n; x += 2) {
+                    hs += px[(size_t)y * sw + x] == px[(size_t)y * sw + x + 1];
+                    vsame += px[(size_t)y * sw + x] == px[(size_t)(y + 1) * sw + x];
+                    cnt++;
+                }
+            horiz = double(hs) / cnt;
+            vert = double(vsame) / cnt;
+        };
+
+        auto px = drawPass(true);
+        double ch, cv, kh, kv, mh, mv;
+        sameness(px, (int)sw / 2 - 32, (int)sh / 2 - 32, 64, ch, cv);  // centre: 1x1
+        sameness(px, 0, 0, 64, kh, kv);                                // top-left corner: far ring (2x2)
+        // Mid ring, straight left of centre: radial -> 2x1 (horizontal pairs shared only).
+        sameness(px, (int)(sw * 0.5 - 0.62 * sw * 0.5) & ~1, (int)sh / 2 - 32, 64, mh, mv);
+        printf("vrs centre  same h/v = %.2f/%.2f (expect 0/0)\n", ch, cv);
+        printf("vrs mid-left same h/v = %.2f/%.2f (expect 1/0, 2x1)\n", mh, mv);
+        printf("vrs corner  same h/v = %.2f/%.2f (expect 1/1, 2x2)\n", kh, kv);
+        CHECK(ch < 0.05 && cv < 0.05, "centre is not full rate");
+        CHECK(mh > 0.95 && mv < 0.05, "mid ring is not 2x1");
+        CHECK(kh > 0.95 && kv > 0.95, "corner is not 2x2");
+
+        px = drawPass(false);
+        sameness(px, 0, 0, 64, kh, kv);
+        printf("vrs no-depth corner same h/v = %.2f/%.2f (expect 0/0: pass skipped)\n", kh, kv);
+        CHECK(kh < 0.05 && kv < 0.05, "VRS applied to a pass without depth");
+
+        int ow, oh;
+        writeBmp(outDir + "\\vrs_corner.bmp", drawPass(true), sw, 0, 0, 256, 256);
+        (void)ow;
+        (void)oh;
     }
 
     for (int i = 0; i < numSc; i++) xrDestroySwapchain(sc[i]);

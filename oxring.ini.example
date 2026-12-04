@@ -1,44 +1,48 @@
 ; oxring settings. Copy to %LOCALAPPDATA%\oxring\oxring.ini and edit.
-; enabled, sharpness and stats_interval_sec apply live when you save.
-; The other keys take effect the next time the app starts VR.
+; Everything except apps applies live when you save.
 
 [oxring]
-; 0 turns the layer into a pure passthrough.
+; 0 turns the layer off.
 enabled=1
 
 ; Comma-separated, case-insensitive substrings matched against the exe name
 ; (e.g. DCS.exe) and the OpenXR application name. Use * for every app.
 apps=DCS
 
-; Per-eye render resolution given to the app, as a fraction of what the
-; runtime recommends. VD Godlike (3072x3216) * 0.6667 = 2048x2144.
-render_scale=0.6667
-
-; Exact per-eye render size instead of render_scale. Set just one of them to
-; keep the runtime's aspect ratio (which VD's FOV tangent setting changes).
-render_width=0
-render_height=0
-
-; Size of the upscaled image handed to the runtime, as a fraction of the
-; runtime's recommended size. 1.0 = exactly what VD asks for.
-output_scale=1.0
-
-; runtime  = output is always the runtime's size (VD preset x FOV tangent),
-;            whatever pixel density DCS uses. PD only changes DCS's render
-;            size, i.e. how much upscaling is needed.
-; relative = output = DCS's image x (runtime size / size told to DCS), so
-;            DCS pixel density also enlarges what is sent to VD.
-output_mode=runtime
-
-; When DCS's image is within this fraction of the output size on both axes
-; (e.g. 0.02 = 2%), it is sent to VD untouched: no copy, no GPU work. VD maps it
-; onto the same FOV and resamples it for encoding anyway. Applies live.
-passthrough_tolerance=0.02
-
-; Sharpening after the bicubic upscale, 0 (off) to 1 (strongest).
-sharpness=0.4
-
-; Every N seconds, write one summary line to the log: per-eye resolution
-; (what DCS submitted -> what goes to VD), frame rate, and GPU time of the
-; upscale and sharpen passes (avg/min/max ms). 0 = off, nothing is measured.
+; Every N seconds, write one summary line to the log: per-eye resolution DCS
+; renders, how many render passes got VRS, frame rate, and the GPU time of the
+; whole frame (avg/min/max ms). 0 = off, nothing is measured.
 stats_interval_sec=0
+
+; ---------------------------------------------------------------- foveated VRS
+; NVIDIA only (Turing or newer). DCS's main eye passes are shaded at full rate
+; in the centre and at coarser rates towards the edges. The idea: turn MSAA
+; off, raise DCS pixel density in game, and let VRS pay for it in the periphery.
+; oxring never changes resolution: DCS's PD alone decides it.
+; A render pass gets VRS when its render target is exactly the per-eye image
+; size (or a side-by-side pair) and, with vrs_require_depth=1, it has a depth
+; buffer. Shadows, UI and most post-processing don't match and stay at 1x1.
+
+; 0 = off.
+vrs=1
+
+; Ring radii, as a fraction of the half-image (0 = eye centre, 1 = the edge
+; straight left/right or up/down of it; corners are ~1.4). Inside vrs_inner:
+; full rate. Between inner and outer: vrs_mid_rate. Beyond outer: vrs_far_rate.
+vrs_inner=0.45
+vrs_outer=0.80
+
+; Rates: 1x1 (full), radial, 2x2, 4x4.
+; radial = coarsen along the direction away from the centre only: 2x1 at
+; the left/right, 1x2 at the top/bottom, 2x2 on the diagonals (as vrs_far_rate:
+; 4x2 / 2x4 / 4x4).
+vrs_mid_rate=radial
+vrs_far_rate=2x2
+
+; 1 = only passes with a depth buffer (the 3D scene). 0 = any eye-size pass,
+; which may include post-processing and make text/HUD blockier at the edges.
+vrs_require_depth=1
+
+; 1 = tint the image sent to VD by rate: clear 1x1, blue 2x1, green 1x2,
+; yellow 2x2, orange 4x2/2x4, red 4x4. For tuning the rings in the headset.
+vrs_debug=0

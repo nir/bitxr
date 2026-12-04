@@ -1,48 +1,63 @@
 # oxring
 
-An OpenXR API layer for Windows that makes a D3D11 VR app (DCS World) render
-at a lower per-eye resolution and upscales each eye back to the runtime's
-requested size just before the frame is submitted.
+An OpenXR API layer for Windows that adds **foveated variable rate shading**
+to a D3D11 VR app (DCS World) on NVIDIA GPUs, via NVAPI. DCS's main 3D passes
+are shaded at full rate in the middle of each eye and at coarser rates towards
+the edges.
+
+The plan: turn MSAA off, raise DCS's in-game pixel density, and get MSAA-like
+quality where you look for less than MSAA costs, with the periphery paying for
+it.
+
+oxring does not touch resolution. The size DCS is told, the swapchains, the
+views and the pixels DCS renders all go to the runtime exactly as DCS made
+them; DCS's own pixel density setting alone decides the render size, and the
+runtime (Virtual Desktop) resamples whatever it gets. (The earlier upscaling
+version is tagged `upscale-v0.3`.)
 
 Built for DCS World on Virtual Desktop's OpenXR runtime (VDXR), Quest 3, RTX
-5080, but nothing in it is specific to that setup beyond D3D11 and stereo views.
-
-## Why
-
-Virtual Desktop encodes the stream at a fixed fraction of the submitted
-resolution. At the Godlike preset (about 3072x3216 per eye) the encoded stream
-lands near the Quest 3 panel's native 2064x2208, so rendering DCS natively at
-Godlike spends a lot of GPU on pixels that never reach the headset. oxring lets
-DCS render at, for example, 2048x2144 per eye and upscales to 3072x3216 with a
-cheap shader, so VD still gets the size it asked for.
+5080, but nothing in it is specific to that setup beyond D3D11, NVIDIA and
+stereo views.
 
 ## How it works
 
 | OpenXR call | What oxring does |
 | --- | --- |
-| `xrEnumerateViewConfigurationViews` | For primary stereo, replaces the recommended per-eye size with `render_scale` x the runtime's size (or `render_width`/`render_height`). FOV is not touched. |
-| `xrCreateSession` | Grabs the app's D3D11 device and sets up the upscaler. Non-D3D11 sessions pass through. |
-| `xrCreateSwapchain` | For colour swapchains, adds `SAMPLED` usage so the layer can read them, and tracks their images. |
-| `xrAcquire/ReleaseSwapchainImage` | Remembers which image the app last released. |
-| `xrEndFrame` | For every projection view that uses a tracked swapchain: upscales the app's image into a full-size runtime swapchain owned by the layer, then rewrites the view's swapchain and `imageRect` to point at it. |
+| `xrCreateSession` | Takes the app's D3D11 device, initialises NVAPI and checks for VRS support, and installs the render-target hooks. Non-D3D11 sessions pass through. |
+| `xrCreateSwapchain` | Passes the request through unchanged and remembers the images (only used by the debug overlay). |
+| `xrLocateViews` | Takes each eye's FOV to find where the eye's centre falls in its image (VD's FOV is asymmetric). |
+| `xrReleaseSwapchainImage` | With `vrs_debug=1`, tints the image by shading rate before handing it on. |
+| `xrBeginFrame` / `xrEndFrame` | Whole-frame GPU timing for the stats line; reads the per-eye image size from the projection views; builds the shading-rate images. The frame is passed on unchanged. |
 
-Upscaling runs on the app's immediate context inside a private
-`ID3DDeviceContextState`, so the app's D3D11 pipeline state is left untouched.
+### The VRS hook
 
-The upscaler is two passes:
+oxring hooks `ID3D11DeviceContext::OMSetRenderTargets` and
+`OMSetRenderTargetsAndUnorderedAccessViews`: the functions in d3d11.dll, with
+MinHook. (Patching the context's vtable doesn't stick: the D3D11 runtime
+rewrites those entries itself, for example after `SwapDeviceContextState`.)
+When DCS binds a render target whose size is exactly the per-eye image (or a
+side-by-side pair) and, by default, a depth buffer, the hook binds a
+shading-rate image with `NvAPI_D3D11_RSSetShadingRateResourceView` and enables
+it with `NvAPI_D3D11_RSSetViewportsPixelShadingRates`. Any other render target
+(shadow maps, UI, most post-processing) turns it off again.
 
-1. Catmull-Rom bicubic (9 bilinear taps), clamped to the 2x2 source
-   neighbourhood to avoid ringing, and clamped to the view's rect so a
-   double-wide swapchain never bleeds one eye into the other.
-2. Contrast-adaptive sharpening (strength from `sharpness`, skipped at 0).
+The shading-rate image has one byte per 16x16 tile, built from the eye's
+centre outwards in three rings (`vrs_inner`, `vrs_outer`):
 
-The path is chosen per view from the scale it needs (output / DCS size):
+| Ring | Default rate |
+| --- | --- |
+| inside `vrs_inner` | 1x1 |
+| between | `radial`: 2x1 left/right, 1x2 above/below, 2x2 on the diagonals |
+| outside `vrs_outer` | 2x2 |
 
-| Scale | Path | Cost on RTX 5080 (both eyes, harness) |
-| --- | --- | --- |
-| within `passthrough_tolerance` of 1 | DCS's image is submitted untouched; the runtime resamples it anyway when encoding | 0 |
-| > 1 | Catmull-Rom + sharpen, as above | ~0.45 ms at x1.5 and x1.25 |
-| < 1 | Separable two-pass Lanczos-2 whose kernel is stretched by the ratio, so every source texel contributes and nothing aliases | ~0.60 ms at x0.83, ~0.72 ms at x0.75 |
+"radial" coarsens only along the direction away from the centre, which is the
+direction lens distortion and VD's encoder already blur most. For a
+side-by-side image each half gets its own eye centre; for one image per eye
+the rings are centred horizontally (the hook can't tell which eye is drawing).
+
+`vrs_debug=1` tints the image sent to VD by rate so the rings can be tuned in
+the headset. That overlay is the only time oxring writes to DCS's images, and
+its own draws never use VRS.
 
 Apps whose exe name or OpenXR application name don't match `apps` see the layer
 as a pure passthrough (it doesn't even hook their calls).
@@ -50,9 +65,10 @@ as a pure passthrough (it doesn't even hook their calls).
 ## Building
 
 Requires Visual Studio 2022/2026 (Build Tools is enough) with the C++ workload
-and a Windows 10/11 SDK. CMake and Ninja from the VS install are used. OpenXR
-headers are fetched at configure time from KhronosGroup/OpenXR-SDK
-(`release-1.1.63`).
+and a Windows 10/11 SDK. CMake and Ninja from the VS install are used. These
+are fetched at configure time: OpenXR headers (KhronosGroup/OpenXR-SDK
+`release-1.1.63`, Apache-2.0), NVAPI (NVIDIA/nvapi, MIT) and MinHook
+(TsudaKageyu/minhook v1.3.4, BSD-2-Clause).
 
 ```bat
 build.bat
@@ -63,10 +79,9 @@ Output: `build\oxring.dll`, `build\oxring.json`, `build\oxring_harness.exe`.
 ## Testing without a headset
 
 `oxring_harness.exe` loads the layer on top of a fake OpenXR runtime backed by a
-real D3D11 device, drives two frames the way DCS would, and checks that the
-recommended size was reduced, the views were redirected to a full-size
-swapchain, the pixels match the source pattern, and the app's D3D11 state was
-not disturbed. It writes before/after crops as BMP files.
+real D3D11 device and drives frames the way DCS would. It checks that the
+recommended size, swapchains, views and pixels reach the runtime unchanged and
+that the app's D3D11 state is not disturbed. It writes crops as BMP files.
 
 ```bat
 set OXRING_CONFIG=none
@@ -74,7 +89,14 @@ build\oxring_harness.exe build\oxring.dll build
 build\oxring_harness.exe build\oxring.dll build double-wide
 ```
 
-(`OXRING_CONFIG` points the layer at an alternate ini; `none` means defaults.)
+| Variable | Effect |
+| --- | --- |
+| `OXRING_CONFIG` | Ini the layer reads instead of the real one; `none` = defaults. |
+| `OXRING_HARNESS_PD` | The fake app renders at this multiple of the recommended size (DCS pixel density). |
+| `OXRING_HARNESS_VRS=1` | VRS check (needs an NVIDIA GPU with VRS): draws a per-pixel hash pattern into an eye-size render target with depth, reads it back, and verifies that neighbouring pixels are distinct in the centre, identical in horizontal pairs in the mid ring (2x1), identical in 2x2 blocks in the corner, and that a pass without depth stays at full rate. |
+| `OXRING_HARNESS_OVERLAY=1` | Use with an ini that has `vrs_debug=1`: expects the centre untouched and the corners tinted. |
+| `OXRING_HARNESS_FRAMES` | Number of frames (for the stats line). |
+| `OXRING_HARNESS_FULLBMP=1` | Also write each eye's whole image. |
 
 ## Installing
 
@@ -99,70 +121,71 @@ After a rebuild, run `install.ps1` again to copy the new DLL (DCS must be closed
 `%LOCALAPPDATA%\oxring\oxring.ini`, read when the app creates its OpenXR
 instance. See [oxring.ini.example](oxring.ini.example).
 
-The ini is also reloaded live: save it while flying and `enabled`, `sharpness`
-and `stats_interval_sec` take effect on the next frame (`enabled=0` sends DCS's
-low-res image straight to VD, handy for A/B comparison). The other keys change
-the swapchain sizes and only apply the next time DCS starts VR; the log says so.
+The ini is also reloaded live: save it while flying and every key except
+`apps` takes effect on the next frame (`vrs=0` vs `vrs=1` for A/B comparison).
 A background thread waits on Windows folder-change notifications, so there is
 no polling; the render thread checks one atomic counter per frame. If the
 layer started with `enabled=0` it is fully detached and needs a restart.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `1` | `0` makes the layer a passthrough. |
+| `enabled` | `1` | `0` turns everything off. |
 | `apps` | `DCS` | Comma-separated substrings matched against exe and app name. `*` = all. |
-| `render_scale` | `0.6667` | Per-eye render size as a fraction of the runtime's recommendation. |
-| `render_width`, `render_height` | `0` | Exact per-eye size. Set just one to keep the runtime's aspect ratio (VD's FOV tangent crop changes it). |
-| `output_scale` | `1.0` | Upscaled size as a fraction of the runtime's recommendation. |
-| `output_mode` | `runtime` | `runtime`: output is always the runtime's per-eye size (VD preset x FOV tangent), whatever DCS pixel density is. `relative`: DCS pixel density also scales the output. |
-| `sharpness` | `0.4` | 0 to 1. Upscale path only. |
-| `passthrough_tolerance` | `0.02` | If DCS's image is within this fraction of the output size, submit it untouched (no GPU work). |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
+| `vrs` | `1` | Foveated VRS on the main eye passes. |
+| `vrs_inner`, `vrs_outer` | `0.45`, `0.80` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
+| `vrs_mid_rate`, `vrs_far_rate` | `radial`, `2x2` | `1x1`, `radial`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
+| `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |
+| `vrs_debug` | `0` | Tint the image by rate: clear 1x1, blue 2x1, green 1x2, yellow 2x2, orange 4x2/2x4, red 4x4. |
 
-The log is `%LOCALAPPDATA%\oxring\oxring.log`. It records the size VDXR
-recommends, the size given to DCS, and every swapchain created.
+## Log
+
+`%LOCALAPPDATA%\oxring\oxring.log`. It records the settings, the swapchains DCS
+creates, the hooked functions, each shading-rate image it builds, and the
+first 60 eye-size render-target binds with the decision for each
+(`vrs: bind 1: 3072x3216 depth=1 ctx ... -> VRS on`), which shows whether the
+heuristic is catching DCS's passes.
 
 With `stats_interval_sec` set, it also writes one line per interval:
 
 ```
-stats 10.0s: per-eye 2048x2144 -> 3072x3216 | 720 frames (72.0 fps), 2.0 views/frame | gpu ms avg/min/max: upscale 0.260/0.256/0.266  sharpen 0.084/0.083/0.085  total 0.352/0.341/0.795 | 720 timed, 0 skipped
+stats 10.0s: per-eye 3994x4181 | vrs on, 6.0 passes/frame | 720 frames (72.0 fps) | gpu frame ms avg/min/max 9.10/8.70/12.30 | 720 timed, 0 skipped
 ```
 
-The resolutions are the per-eye rect DCS actually submitted in the last frame
-(so DCS pixel density shows up there) and the rect sent to the runtime. GPU
-times come from D3D11 timestamp queries around the two passes, summed over
-both eyes, and read back a few frames later so nothing waits on the GPU.
-"skipped" counts frames whose results weren't back in time or were unreliable
-(disjoint). While stats are on, the layer flushes the context once per frame
-so the queries are submitted; with stats off no queries are issued at all.
+`per-eye` is the rect DCS submitted (so its pixel density shows up there).
+`passes/frame` counts render-target binds that got VRS. The GPU time comes
+from D3D11 timestamp queries from `xrBeginFrame` to `xrEndFrame`, i.e. DCS's
+whole GPU frame: the number to compare between `vrs=0` and `vrs=1`. Results
+are read back a few frames later so nothing waits on the GPU; "skipped" counts
+frames whose results weren't back in time or were unreliable (disjoint).
+While stats are on, the layer flushes the context once per frame so the
+queries are submitted; with stats off no queries are issued at all.
 
 ## Notes for DCS
 
-- DCS's pixel density multiplies whatever oxring recommends. With the default
-  `output_mode=runtime` that only changes DCS's render size (and so the amount
-  of upscaling); the image sent to VD stays at VD's size. At `render_scale`
-  0.6667, PD 1.5 means no upscaling at all.
-- Quad views (foveated) is not supported yet; oxring only rescales primary
-  stereo and leaves other view configurations alone.
+- Suggested start: MSAA off, PD 1.3 to 1.5, `vrs=1`, `stats_interval_sec=10`.
+  Then compare the `gpu frame` time and the image with `vrs=0` (the ini reloads
+  live), and tune the rings with `vrs_debug=1`.
+- Quad views is not supported; oxring only handles primary stereo.
 
 ## Status
 
-Version 0.1. Verified with the offline harness only. Not yet run against VDXR or
-DCS. Known gaps:
+Version 0.3. Verified with the offline harness only (VRS checked pixel by
+pixel on an RTX 5080). Not yet run against VDXR or DCS. Open questions:
 
-- Depth submitted via `XR_KHR_composition_layer_depth` is passed through at the
-  lower resolution, unchanged. Fine if VD ignores depth; untested.
-- MSAA swapchains (sample count > 1) are not upscaled.
-- No in-headset overlay or hotkeys; resolution settings change on restart.
-- Upscaler is a custom bicubic + sharpen. AMD FSR1 (EASU + RCAS) or NVIDIA NIS
-  (both MIT) are the obvious next upgrades. DLSS is not practical here because
-  DCS doesn't expose motion vectors to a layer.
+- Whether DCS's main passes match the heuristic (eye-size render target plus
+  depth). The `vrs: bind` log lines answer this.
+- Deferred contexts: the hook catches them, but NVAPI VRS on deferred contexts
+  is untested.
+- Post-processing that renders at eye size with a depth buffer bound would get
+  VRS too.
+- Interaction with other layers that hook D3D11 (ReShade is installed here).
 
 ## Prior art
 
 [OpenXR Toolkit](https://github.com/mbucchia/OpenXR-Toolkit) by Matthieu
-Bucchianeri did similar upscaling (NIS, FSR, CAS) and is unmaintained. oxring
-borrows the general approach but no code.
+Bucchianeri had foveated rendering via VRS and is unmaintained. oxring borrows
+the general approach but no code.
 
 ## License
 

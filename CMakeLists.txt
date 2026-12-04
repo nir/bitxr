@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(oxring VERSION 0.1.0 LANGUAGES CXX)
+project(oxring VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +19,26 @@ FetchContent_Declare(openxr_sdk
 FetchContent_MakeAvailable(openxr_sdk)
 set(OPENXR_INCLUDE_DIR ${openxr_sdk_SOURCE_DIR}/include)
 
+# --- NVAPI (MIT), for variable rate shading on NVIDIA GPUs.
+FetchContent_Declare(nvapi
+  GIT_REPOSITORY https://github.com/NVIDIA/nvapi.git
+  GIT_TAG        51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e
+  SOURCE_SUBDIR  do-not-add-subdirectory)
+FetchContent_MakeAvailable(nvapi)
+
+# --- MinHook (BSD-2-Clause), to hook D3D11 context methods in place.
+FetchContent_Declare(minhook
+  GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+  GIT_TAG        c3fcafdc10146beb5919319d0683e44e3c30d537  # v1.3.4
+  SOURCE_SUBDIR  do-not-add-subdirectory)
+FetchContent_MakeAvailable(minhook)
+add_library(minhook STATIC
+  ${minhook_SOURCE_DIR}/src/buffer.c
+  ${minhook_SOURCE_DIR}/src/hook.c
+  ${minhook_SOURCE_DIR}/src/trampoline.c
+  ${minhook_SOURCE_DIR}/src/hde/hde64.c)
+target_include_directories(minhook PUBLIC ${minhook_SOURCE_DIR}/include)
+
 # --- Shaders, compiled offline with fxc into C headers.
 find_program(FXC fxc REQUIRED)
 set(SHADER_OUT ${CMAKE_CURRENT_BINARY_DIR}/shaders)
@@ -29,37 +49,36 @@ function(add_shader name profile)
   set(out ${SHADER_OUT}/${name}.h)
   add_custom_command(OUTPUT ${out}
     COMMAND ${FXC} /nologo /O3 /T ${profile} /E main /Vn g_${name} /Fh ${out} ${src}
-    DEPENDS ${src} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/resample.hlsli
+    DEPENDS ${src} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.hlsli
     COMMENT "fxc ${name}.hlsl")
   set(SHADER_HEADERS ${SHADER_HEADERS} ${out} PARENT_SCOPE)
 endfunction()
 add_shader(fullscreen_vs vs_5_0)
-add_shader(upscale_ps    ps_5_0)
-add_shader(sharpen_ps    ps_5_0)
-add_shader(downscale_h_ps ps_5_0)
-add_shader(downscale_v_ps ps_5_0)
+add_shader(overlay_ps    ps_5_0)
 
 add_library(oxring SHARED
   src/layer.cpp
-  src/upscaler.cpp
+  src/gpu.cpp
   src/config.cpp
   src/log.cpp
+  src/vrs.cpp
+  src/d3d11_offsets.c
   src/oxring.def
   ${SHADER_HEADERS})
-target_include_directories(oxring PRIVATE ${OPENXR_INCLUDE_DIR} ${SHADER_OUT} src)
+target_include_directories(oxring PRIVATE ${OPENXR_INCLUDE_DIR} ${SHADER_OUT} src ${nvapi_SOURCE_DIR})
 target_compile_definitions(oxring PRIVATE
   XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D11
   WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
   OXRING_VERSION="${PROJECT_VERSION}")
-target_compile_options(oxring PRIVATE /W4 /permissive- /utf-8)
-target_link_libraries(oxring PRIVATE d3d11 dxgi)
+target_compile_options(oxring PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive-> /utf-8)
+target_link_libraries(oxring PRIVATE minhook d3d11 dxgi ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
 
 # Offline test: fake OpenXR runtime under the layer, real D3D11 device.
 add_executable(oxring_harness tests/harness.cpp)
 target_include_directories(oxring_harness PRIVATE ${OPENXR_INCLUDE_DIR})
 target_compile_definitions(oxring_harness PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(oxring_harness PRIVATE /W3 /utf-8)
-target_link_libraries(oxring_harness PRIVATE d3d11)
+target_link_libraries(oxring_harness PRIVATE d3d11 d3dcompiler)
 add_dependencies(oxring_harness oxring)
 
 # Layer manifest next to the DLL.

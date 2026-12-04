@@ -4,31 +4,33 @@
 
 namespace oxring {
 
+// Shading rate used in a VRS ring.
+enum class VrsRing { k1x1, kRadial, k2x2, k4x4 };
+
 struct Config {
     bool enabled = true;
     // Case-insensitive substrings matched against the exe file name and the
     // OpenXR applicationName. Empty list matches nothing.
     std::vector<std::string> apps = {"DCS"};
-    // Render resolution handed to the app, as a fraction of the runtime's
-    // recommended size. Ignored when render_width/render_height are set.
-    float renderScale = 0.6667f;
-    unsigned renderWidth = 0;
-    unsigned renderHeight = 0;
-    // Size of the upscaled image submitted to the runtime, as a fraction of
-    // the runtime's recommended size.
-    float outputScale = 1.0f;
-    // false (output_mode=runtime): output per eye is always the runtime's size.
-    // true  (output_mode=relative): output = app's image x (runtime size / size told to the app),
-    //       so the app's own resolution multiplier (DCS pixel density) carries into the output.
-    bool outputRelative = false;
-    // If the needed scale is within 1 +/- this on both axes, the app's image is
-    // submitted to the runtime as is (no GPU work).
-    float passthroughTolerance = 0.02f;
-    // 0 disables the sharpening pass.
-    float sharpness = 0.4f;
-    // Seconds between GPU-cost summary lines in the log; 0 = off (no queries issued).
+    // Seconds between stats lines in the log; 0 = off (no GPU queries issued).
     float statsIntervalSec = 0.0f;
+
+    // Foveated variable rate shading (NVIDIA, via NVAPI). All live.
+    bool vrs = true;
+    // Ring radii as a fraction of the half-image size from the eye centre
+    // (1.0 = the middle of the image edges).
+    float vrsInner = 0.45f;  // inside: full rate
+    float vrsOuter = 0.80f;  // between inner and outer: vrsMid; beyond: vrsFar
+    VrsRing vrsMid = VrsRing::kRadial;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals
+    VrsRing vrsFar = VrsRing::k2x2;     // radial here = 4x2 / 2x4 / 4x4
+    // Only apply to render targets that have a depth buffer bound (skips most
+    // post-processing and UI passes).
+    bool vrsRequireDepth = true;
+    // Tint the image sent to the runtime by shading rate.
+    bool vrsDebug = false;
 };
+
+const char* toString(VrsRing r);
 
 // Reads %LOCALAPPDATA%\oxring\oxring.ini; missing keys keep their defaults.
 Config loadConfig();
