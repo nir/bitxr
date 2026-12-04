@@ -96,6 +96,9 @@ private:
     bool m_supported = false;
     bool m_nvapiReady = false;
     std::atomic<bool> m_ready{false};
+    // Fast exit for the hook: VRS switched off and no context still has it on.
+    std::atomic<bool> m_wanted{false};
+    std::atomic<int> m_ctxOn{0};
 
     Config m_cfg;
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes

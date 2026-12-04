@@ -199,6 +199,7 @@ void Vrs::shutdown() {
     m_ready = false;
     std::lock_guard lock(m_mutex);
     m_ctx.clear();
+    m_ctxOn = 0;
     releaseMasks();
     m_device.Reset();
     m_supported = false;
@@ -211,6 +212,7 @@ void Vrs::configure(const Config& cfg) {
     bool shape = cfg.vrsInner != m_cfg.vrsInner || cfg.vrsOuter != m_cfg.vrsOuter || cfg.vrsMid != m_cfg.vrsMid ||
                  cfg.vrsFar != m_cfg.vrsFar;
     m_cfg = cfg;
+    m_wanted.store(cfg.vrs, std::memory_order_relaxed);
     if (shape) m_version++;
 }
 
@@ -356,6 +358,7 @@ void Vrs::setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourc
         m_loggedError = true;
         return;
     }
+    if (cs.on != on) m_ctxOn.fetch_add(on ? 1 : -1, std::memory_order_relaxed);
     cs.on = on;
     cs.srrv = on ? srrv : nullptr;
 }
@@ -376,12 +379,17 @@ void Vrs::invalidate(ID3D11DeviceContext* ctx) {
     ctx->OMGetRenderTargets(0, nullptr, nullptr);
     hookContext(ctx);
     std::lock_guard lock(m_mutex);
-    m_ctx.erase(ctx);
+    auto it = m_ctx.find(ctx);
+    if (it == m_ctx.end()) return;
+    if (it->second.on) m_ctxOn.fetch_sub(1, std::memory_order_relaxed);
+    m_ctx.erase(it);
 }
 
 void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                              ID3D11DepthStencilView* dsv) {
     if (!m_ready) return;
+    // vrs=0 (or enabled=0): two atomic loads per bind, nothing else.
+    if (!m_wanted.load(std::memory_order_relaxed) && m_ctxOn.load(std::memory_order_relaxed) == 0) return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
 
     // Is this one of the main eye passes? (No lock needed: the RT checks only.)
