@@ -1,0 +1,1153 @@
+// oxring settings app: turns the layer and VRS on and off and tunes the mask.
+//
+// Everything goes through the same files the layer uses:
+//  - oxring.ini: written in place (only the keys changed here), which the
+//    layer picks up live;
+//  - the layer's registry entry (HKCU implicit API layer): only its enabled
+//    flag is flipped, it is never added or removed;
+//  - oxring.log: read to show whether DCS runs with the layer right now.
+//
+// Test overrides: OXRING_CONFIG (ini path), OXRING_LOG (log path),
+// OXRING_UI_REGKEY (registry key under HKCU). Command line:
+//   oxring_ui.exe [--page home|foveation] [--screenshot out.png [--scroll n] [--click x,y ...]]
+
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <shellapi.h>
+#include <tlhelp32.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "imgui.h"
+#include "imgui_impl_dx11.h"
+#include "imgui_impl_win32.h"
+
+#include "../config.h"
+#include "../log.h"
+#include "../mask.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+
+using Microsoft::WRL::ComPtr;
+using namespace oxring;
+
+namespace {
+
+// ------------------------------------------------------------------ colours
+ImU32 rgb(int r, int g, int b, int a = 255) { return IM_COL32(r, g, b, a); }
+ImVec4 rgbv(int r, int g, int b, int a = 255) { return ImVec4(r / 255.f, g / 255.f, b / 255.f, a / 255.f); }
+
+const ImU32 kSageTop = rgb(190, 208, 194), kSageBottom = rgb(146, 179, 160);
+const ImU32 kNavBg = rgb(236, 238, 228), kCard = rgb(250, 248, 240), kCardEdge = rgb(225, 226, 214);
+const ImU32 kInk = rgb(30, 38, 33), kInkSoft = rgb(92, 104, 96), kOrange = rgb(206, 104, 48);
+const ImU32 kPine = rgb(47, 75, 59), kPineText = rgb(244, 246, 240);
+const ImU32 kMint = rgb(218, 238, 226), kMintText = rgb(38, 120, 78);
+const ImU32 kGrey = rgb(222, 226, 220), kGreyText = rgb(110, 118, 112);
+const ImU32 kPeach = rgb(232, 170, 134), kPeachHot = rgb(214, 128, 82);
+const ImU32 kWell = rgb(205, 224, 212);  // tinted inner panel, like VectorXR's binding box
+
+// Debug tint colours per rate, as in the layer's overlay and mask PNGs.
+const ImU32 kRateColour[7] = {rgb(70, 74, 72),   rgb(64, 96, 230),  rgb(70, 186, 92), rgb(236, 206, 60),
+                              rgb(240, 140, 40), rgb(240, 140, 40), rgb(220, 60, 50)};
+
+ImFont *g_body, *g_bodyBold, *g_title, *g_small;
+float g_scale = 1.0f;
+float S(float v) { return v * g_scale; }
+
+// ------------------------------------------------------------------ files
+std::wstring envOr(const wchar_t* name, const std::wstring& def) {
+    wchar_t buf[MAX_PATH];
+    return GetEnvironmentVariableW(name, buf, MAX_PATH) > 0 ? std::wstring(buf) : def;
+}
+
+std::wstring localAppData() {
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+    return n ? std::wstring(buf) : L".";
+}
+
+std::wstring iniPath() { return configPath(); }
+std::wstring logPath() { return envOr(L"OXRING_LOG", localAppData() + L"\\oxring\\oxring.log"); }
+
+uint64_t fileTime(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d)) return 0;
+    return (uint64_t(d.ftLastWriteTime.dwHighDateTime) << 32) | d.ftLastWriteTime.dwLowDateTime;
+}
+
+uint64_t nowFileTime() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    return (uint64_t(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+}
+
+std::string readShared(const std::wstring& path, size_t maxBytes) {
+    // The layer holds the log open for writing; share everything.
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    LARGE_INTEGER size{};
+    GetFileSizeEx(h, &size);
+    std::string out;
+    size_t n = (size_t)std::min<LONGLONG>(size.QuadPart, (LONGLONG)maxBytes);
+    out.resize(n);
+    DWORD got = 0;
+    if (n) ReadFile(h, out.data(), (DWORD)n, &got, nullptr);
+    out.resize(got);
+    CloseHandle(h);
+    return out;
+}
+
+std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+
+void writeKey(const wchar_t* section, const wchar_t* key, const std::string& value) {
+    WritePrivateProfileStringW(section, key, widen(value).c_str(), iniPath().c_str());
+}
+
+std::string fmt(const char* f, double v) {
+    char b[32];
+    snprintf(b, sizeof(b), f, v);
+    return b;
+}
+
+// ------------------------------------------------------------------ registry
+struct LayerReg {
+    bool found = false;
+    bool enabled = false;
+    std::wstring valueName;  // the manifest path
+};
+
+std::wstring regKeyPath() { return envOr(L"OXRING_UI_REGKEY", L"Software\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit"); }
+
+LayerReg readLayerReg() {
+    LayerReg r;
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, regKeyPath().c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) return r;
+    for (DWORD i = 0;; i++) {
+        wchar_t name[1024];
+        DWORD nameLen = 1024, type = 0, data = 0, dataLen = sizeof(data);
+        if (RegEnumValueW(k, i, name, &nameLen, nullptr, &type, (BYTE*)&data, &dataLen) != ERROR_SUCCESS) break;
+        std::wstring n = name;
+        std::wstring lower = n;
+        for (auto& c : lower) c = towlower(c);
+        if (type == REG_DWORD && lower.size() >= 11 && lower.compare(lower.size() - 11, 11, L"oxring.json") == 0) {
+            r.found = true;
+            r.enabled = data == 0;  // OpenXR: 0 = enabled
+            r.valueName = n;
+            break;
+        }
+    }
+    RegCloseKey(k);
+    return r;
+}
+
+bool setLayerEnabled(const LayerReg& r, bool on) {
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, regKeyPath().c_str(), 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return false;
+    DWORD v = on ? 0 : 1;
+    bool ok = RegSetValueExW(k, r.valueName.c_str(), 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
+    RegCloseKey(k);
+    return ok;
+}
+
+bool dcsRunning() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe{sizeof(pe)};
+    bool found = false;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+        if (_wcsicmp(pe.szExeFile, L"DCS.exe") == 0) {
+            found = true;
+            break;
+        }
+    CloseHandle(snap);
+    return found;
+}
+
+// ------------------------------------------------------------------ log
+struct LogState {
+    bool exists = false;
+    bool fresh = false;      // written in the last 15 s
+    bool attached = false;   // the layer attached to an app this session
+    std::string app;         // e.g. DCS.exe
+    std::string stats;       // last stats line, without the timestamp
+    double fps = 0, passes = 0;
+    bool vrsOn = false;
+    int eyeW = 0, eyeH = 0;
+    bool haveTan = false;
+    float tan[2][4] = {};
+    float ipd = 0.063f;
+};
+
+LogState readLog() {
+    LogState s;
+    std::wstring path = logPath();
+    uint64_t t = fileTime(path);
+    if (!t) return s;
+    s.exists = true;
+    s.fresh = nowFileTime() - t < 15ull * 10000000ull;
+    std::string text = readShared(path, 8u << 20);
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(pos, end - pos);
+        pos = end + 1;
+        if (line.size() < 14) continue;
+        const char* body = line.c_str() + 13;  // after "hh:mm:ss.mmm "
+        if (strncmp(body, "oxring ", 7) == 0) {
+            const char* at = strstr(body, "attached to ");
+            if (at) {
+                s.attached = true;
+                s.app = std::string(at + 12);
+                size_t sp = s.app.find(' ');
+                if (sp != std::string::npos) s.app.resize(sp);
+            }
+        } else if (strncmp(body, "stats ", 6) == 0) {
+            s.stats = body;
+            const char* p = strstr(body, "per-eye ");
+            if (p) sscanf(p, "per-eye %dx%d", &s.eyeW, &s.eyeH);
+            s.vrsOn = strstr(body, "vrs on") != nullptr;
+            p = strstr(body, "vrs on, ");
+            s.passes = p ? atof(p + 8) : 0;
+            p = strstr(body, " fps)");
+            if (p) {
+                const char* q = p;
+                while (q > body && q[-1] != '(') q--;
+                s.fps = atof(q);
+            }
+        } else if (strncmp(body, "first frame: per-eye ", 21) == 0) {
+            sscanf(body + 21, "%dx%d", &s.eyeW, &s.eyeH);
+        } else if (strncmp(body, "vrs: eye FOV tangents ", 22) == 0) {
+            float ipdMm = 63;
+            if (sscanf(body + 22, "L %f/%f/%f/%f R %f/%f/%f/%f, IPD %f", &s.tan[0][0], &s.tan[0][1], &s.tan[0][2],
+                       &s.tan[0][3], &s.tan[1][0], &s.tan[1][1], &s.tan[1][2], &s.tan[1][3], &ipdMm) >= 8) {
+                s.haveTan = true;
+                s.ipd = ipdMm / 1000.0f;
+            }
+        }
+    }
+    return s;
+}
+
+// ------------------------------------------------------------------ widgets
+void spacedText(ImDrawList* dl, ImVec2 p, ImU32 col, const char* text, float spacing) {
+    ImFont* f = ImGui::GetFont();
+    float size = ImGui::GetFontSize();
+    for (const char* c = text; *c; c++) {
+        char ch[2] = {*c, 0};
+        dl->AddText(f, size, p, col, ch);
+        p.x += f->CalcTextSizeA(size, FLT_MAX, 0, ch).x + spacing;
+    }
+}
+
+float spacedWidth(const char* text, float spacing) {
+    ImFont* f = ImGui::GetFont();
+    float w = 0;
+    for (const char* c = text; *c; c++) {
+        char ch[2] = {*c, 0};
+        w += f->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0, ch).x + spacing;
+    }
+    return w - spacing;
+}
+
+// Orange letter-spaced section label.
+void sectionLabel(const char* text) {
+    ImGui::PushFont(g_small);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    spacedText(ImGui::GetWindowDrawList(), p, kOrange, text, S(2.2f));
+    ImGui::Dummy(ImVec2(spacedWidth(text, S(2.2f)), ImGui::GetFontSize()));
+    ImGui::PopFont();
+}
+
+// Pill badge, right-aligned when 'right' > 0 (x of its right edge).
+float badge(ImVec2 at, const char* text, ImU32 bg, ImU32 fg) {
+    ImGui::PushFont(g_small);
+    float w = spacedWidth(text, S(1.6f)) + S(28), h = ImGui::GetFontSize() + S(12);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), bg, h * 0.5f);
+    spacedText(dl, ImVec2(at.x + S(14), at.y + S(6)), fg, text, S(1.6f));
+    ImGui::PopFont();
+    return w;
+}
+
+float badgeWidth(const char* text) {
+    ImGui::PushFont(g_small);
+    float w = spacedWidth(text, S(1.6f)) + S(28);
+    ImGui::PopFont();
+    return w;
+}
+
+// Rounded card behind a group: call beginCard, draw content, endCard.
+struct CardScope {
+    ImVec2 start;
+    float width;
+};
+CardScope beginCard(float width) {
+    CardScope c{ImGui::GetCursorScreenPos(), width};
+    ImGui::GetWindowDrawList()->ChannelsSplit(2);
+    ImGui::GetWindowDrawList()->ChannelsSetCurrent(1);
+    ImGui::SetCursorScreenPos(ImVec2(c.start.x + S(26), c.start.y + S(24)));
+    ImGui::BeginGroup();
+    ImGui::PushItemWidth(width - S(52));
+    // Wrap text at the card's inner edge (wrap positions are relative to the window).
+    ImGui::PushTextWrapPos(c.start.x + width - S(26) - ImGui::GetWindowPos().x + ImGui::GetScrollX());
+    return c;
+}
+void endCard(const CardScope& c, ImU32 fill = kCard) {
+    ImGui::PopTextWrapPos();
+    ImGui::PopItemWidth();
+    ImGui::EndGroup();
+    ImVec2 end = ImGui::GetItemRectMax();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->ChannelsSetCurrent(0);
+    ImVec2 max(c.start.x + c.width, end.y + S(24));
+    dl->AddRectFilled(ImVec2(c.start.x + S(1), c.start.y + S(3)), ImVec2(max.x + S(1), max.y + S(3)),
+                      rgb(60, 90, 70, 28), S(22));  // soft shadow
+    dl->AddRectFilled(c.start, max, fill, S(22));
+    dl->AddRect(c.start, max, kCardEdge, S(22));
+    dl->ChannelsMerge();
+    ImGui::SetCursorScreenPos(ImVec2(c.start.x, max.y + S(18)));
+    ImGui::Dummy(ImVec2(c.width, 0));
+}
+
+// iOS-style switch. Returns true when clicked.
+bool toggle(const char* id, bool on, bool enabled = true) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = S(52), h = S(28);
+    ImGui::InvisibleButton(id, ImVec2(w, h));
+    bool clicked = enabled && ImGui::IsItemClicked();
+    bool hover = enabled && ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImU32 track = !enabled ? kGrey : on ? (hover ? rgb(62, 96, 76) : kPine) : (hover ? rgb(200, 206, 198) : kGrey);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), track, h * 0.5f);
+    float kx = on ? p.x + w - h * 0.5f : p.x + h * 0.5f;
+    dl->AddCircleFilled(ImVec2(kx, p.y + h * 0.5f), h * 0.5f - S(3), enabled ? rgb(255, 255, 255) : rgb(240, 240, 236));
+    return clicked;
+}
+
+// One settings row: title + description on the left, a switch on the right.
+bool switchRow(const char* id, const char* title, const char* desc, bool on, bool enabled, float width) {
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    ImGui::PushTextWrapPos(start.x + width - S(90));
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+    ImGui::TextUnformatted(desc);
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    ImVec2 after = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(start.x + width - S(56), start.y + S(6)));
+    bool clicked = toggle(id, on, enabled);
+    ImGui::SetCursorScreenPos(after);
+    return clicked;
+}
+
+void divider(float width) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(width, S(8)));
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + S(4)), ImVec2(p.x + width, p.y + S(4)), kCardEdge, S(1));
+    ImGui::Dummy(ImVec2(width, S(6)));
+}
+
+void softText(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+}
+
+// Segmented pill control; returns the new index.
+int segmented(const char* id, const char* const* items, int count, int current) {
+    ImGui::PushID(id);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = S(38), pad = S(4);
+    float itemW = S(150);
+    dl->AddRectFilled(p, ImVec2(p.x + itemW * count + pad * 2, p.y + h), kGrey, h * 0.5f);
+    int result = current;
+    for (int i = 0; i < count; i++) {
+        ImVec2 a(p.x + pad + itemW * i, p.y + pad);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("seg", ImVec2(itemW, h - pad * 2))) result = i;
+        bool hover = ImGui::IsItemHovered();
+        ImGui::PopID();
+        if (i == current)
+            dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), kPine, (h - pad * 2) * 0.5f);
+        else if (hover)
+            dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), rgb(210, 216, 206), (h - pad * 2) * 0.5f);
+        ImGui::PushFont(g_bodyBold);
+        ImVec2 ts = ImGui::CalcTextSize(items[i]);
+        dl->AddText(ImVec2(a.x + (itemW - ts.x) * 0.5f, a.y + (h - pad * 2 - ts.y) * 0.5f),
+                    i == current ? kPineText : kInk, items[i]);
+        ImGui::PopFont();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
+    ImGui::Dummy(ImVec2(itemW * count + pad * 2, S(4)));
+    ImGui::PopID();
+    return result;
+}
+
+// ------------------------------------------------------------------ app state
+enum class Page { kHome, kFoveation };
+
+struct App {
+    Page page = Page::kHome;
+    Config cfg;
+    std::string originalText;  // oxring.ini as it was when the app opened, for Undo
+    bool changed = false;      // anything written since then
+    uint64_t iniTime = 0;  // mtime after our last read or write
+    bool pending = false;  // edits not yet written
+    double lastWrite = 0;
+    std::string status = "Config matches disk.";
+    std::string statusTitle = "All changes saved";
+    LayerReg reg;
+    bool dcs = false;
+    LogState log;
+    double lastPoll = -10;
+
+    // Mask preview.
+    ID3D11Device* device = nullptr;
+    ComPtr<ID3D11Texture2D> previewTex;
+    ComPtr<ID3D11ShaderResourceView> previewSrv;
+    int previewW = 0, previewH = 0;
+    std::string previewKey;
+    float share[2][3] = {};
+};
+
+double now() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+void loadFromDisk(App& a) {
+    a.cfg = loadConfig();
+    a.iniTime = fileTime(iniPath());
+    a.pending = false;
+}
+
+const char* maskSection(const Config& c) { return c.vrsMask == VrsMask::kBinocular ? "mask.binocular" : "mask.radial"; }
+
+// Writes the keys this app edits. Only keys whose value differs from the
+// file are rewritten, so the user's layout and comments stay.
+void writeIni(App& a) {
+    Config disk = loadConfig();
+    const Config& c = a.cfg;
+    if (c.vrs != disk.vrs) writeKey(L"oxring", L"vrs", c.vrs ? "1" : "0");
+    if (c.vrsMask != disk.vrsMask) {
+        writeKey(L"oxring", L"vrs_mask", toString(c.vrsMask));
+        disk = loadConfig();  // now holds the selected mask's section
+    }
+    std::wstring sec = widen(maskSection(c));
+    auto put = [&](const wchar_t* key, float v, float old) {
+        if (std::fabs(v - old) > 1e-4f) writeKey(sec.c_str(), key, fmt("%.2f", v));
+    };
+    put(L"inner", c.vrsInner, disk.vrsInner);
+    put(L"outer", c.vrsOuter, disk.vrsOuter);
+    put(L"center_y", c.vrsCenterY, disk.vrsCenterY);
+    if (c.vrsMask == VrsMask::kBinocular)
+        put(L"near", c.vrsNear, disk.vrsNear);
+    else
+        put(L"center_x", c.vrsCenterX, disk.vrsCenterX);
+    if (c.vrsMid != disk.vrsMid) writeKey(sec.c_str(), L"mid_rate", toString(c.vrsMid));
+    if (c.vrsFar != disk.vrsFar) writeKey(sec.c_str(), L"far_rate", toString(c.vrsFar));
+    a.iniTime = fileTime(iniPath());
+    a.pending = false;
+    a.changed = true;
+    a.lastWrite = now();
+    a.statusTitle = "Applied live";
+    a.status = "Saved to oxring.ini; a running DCS picks it up within a moment.";
+}
+
+// Switching mask: load that mask's own settings from the file.
+void selectMask(App& a, VrsMask m) {
+    if (a.pending) writeIni(a);
+    a.cfg.vrsMask = m;
+    writeKey(L"oxring", L"vrs_mask", toString(m));
+    a.cfg = loadConfig();
+    a.iniTime = fileTime(iniPath());
+    a.changed = true;
+    a.statusTitle = "Applied live";
+    a.status = std::string("Switched to the ") + toString(m) + " mask, with its own saved settings.";
+}
+
+void poll(App& a) {
+    double t = now();
+    // Throttled live writes: at most ~6 per second while dragging.
+    if (a.pending && (t - a.lastWrite > 0.16 || !ImGui::IsMouseDown(0))) writeIni(a);
+    if (t - a.lastPoll < 1.0) return;
+    a.lastPoll = t;
+    uint64_t ft = fileTime(iniPath());
+    if (ft != a.iniTime && !a.pending) {
+        loadFromDisk(a);
+        a.statusTitle = "Reloaded";
+        a.status = "oxring.ini changed on disk; showing its values.";
+    }
+    a.reg = readLayerReg();
+    a.dcs = dcsRunning();
+    a.log = readLog();
+}
+
+// ------------------------------------------------------------------ preview
+void updatePreview(App& a) {
+    int eyeW = a.log.eyeW > 0 ? a.log.eyeW : 2560, eyeH = a.log.eyeH > 0 ? a.log.eyeH : 2516;
+    MaskGeometry geo;
+    // Quest 3 through Virtual Desktop, from a real log, until this machine's log has them.
+    const float q3[2][4] = {{-1.147f, 0.699f, 0.744f, -1.100f}, {-0.699f, 1.147f, 0.744f, -1.100f}};
+    const float(*tan)[4] = a.log.haveTan ? a.log.tan : q3;
+    memcpy(geo.tan, tan, sizeof(geo.tan));
+    geo.ipd = a.log.haveTan ? a.log.ipd : 0.063f;
+    geo.haveTan = true;
+    for (int e = 0; e < 2; e++) {
+        const float* t = geo.tan[e];
+        geo.cx[e] = -t[0] / (t[1] - t[0]);
+        geo.cy[e] = t[2] / (t[2] - t[3]);
+    }
+    const Config& c = a.cfg;
+    char key[256];
+    snprintf(key, sizeof(key), "%d %d %d %d %.3f %.3f %d %d %.3f %.3f %.3f %.4f %f", eyeW, eyeH, (int)c.vrsMask,
+             (int)c.vrs, c.vrsInner, c.vrsOuter, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterX, c.vrsCenterY, c.vrsNear,
+             geo.ipd, geo.tan[0][0]);
+    if (key == a.previewKey && a.previewSrv) return;
+    a.previewKey = key;
+    int w = eyeW * 2, h = eyeH;
+    int tw = (w + kTile - 1) / kTile, th = (h + kTile - 1) / kTile;
+    std::vector<uint8_t> px;
+    buildMask(c, geo, px, tw, th, w, h, kMaskPair);
+    int split = (eyeW + kTile - 1) / kTile;
+    for (int e = 0; e < 2; e++) {
+        double n[3] = {}, total = 0;
+        for (int y = 0; y < th; y++)
+            for (int x = e ? split : 0; x < (e ? tw : split); x++) {
+                uint8_t r = px[(size_t)y * tw + x];
+                n[r == k1x1 ? 0 : (r == k2x1 || r == k1x2) ? 1 : 2]++;
+                total++;
+            }
+        for (int i = 0; i < 3; i++) a.share[e][i] = total ? float(100 * n[i] / total) : 0;
+    }
+    std::vector<uint32_t> rgba((size_t)tw * th);
+    for (size_t i = 0; i < px.size(); i++) {
+        ImU32 col = kRateColour[px[i] < 7 ? px[i] : 6];
+        int x = int(i % tw);
+        if (x == split - 1 || x == split) col = rgb(250, 248, 240);  // gap between the eyes
+        rgba[i] = col;  // ImU32 is ABGR = RGBA bytes in memory
+    }
+    if (!a.previewTex || a.previewW != tw || a.previewH != th) {
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = tw;
+        d.Height = th;
+        d.MipLevels = 1;
+        d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        a.previewTex.Reset();
+        a.previewSrv.Reset();
+        if (FAILED(a.device->CreateTexture2D(&d, nullptr, &a.previewTex))) return;
+        a.device->CreateShaderResourceView(a.previewTex.Get(), nullptr, &a.previewSrv);
+        a.previewW = tw;
+        a.previewH = th;
+    }
+    ComPtr<ID3D11DeviceContext> ctx;
+    a.device->GetImmediateContext(&ctx);
+    ctx->UpdateSubresource(a.previewTex.Get(), 0, nullptr, rgba.data(), tw * 4, 0);
+}
+
+// ------------------------------------------------------------------ pages
+void pageHome(App& a, float width) {
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("oxring");
+    ImGui::PopFont();
+    softText("Foveated rendering for DCS in VR. The middle of each eye is drawn at full detail and the edges, "
+             "which the lenses blur anyway, at a lower shading rate. That frees up GPU time for a higher "
+             "resolution or a steadier frame rate.");
+    ImGui::Dummy(ImVec2(0, S(10)));
+
+    CardScope c = beginCard(width);
+    float inner = width - S(52);
+    {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        sectionLabel("STATUS");
+        // Badges on the right.
+        const char* b1 = !a.reg.found ? "NOT INSTALLED" : a.reg.enabled ? "LAYER ENABLED" : "LAYER DISABLED";
+        const char* b2 = !a.dcs ? "DCS NOT RUNNING" : (a.log.fresh && a.log.attached) ? "ACTIVE IN DCS" : "DCS RUNNING";
+        float x = p.x + inner;
+        x -= badgeWidth(b2);
+        badge(ImVec2(x, p.y - S(6)), b2, a.dcs && a.log.fresh && a.log.attached ? kMint : kGrey,
+              a.dcs && a.log.fresh && a.log.attached ? kMintText : kGreyText);
+        x -= badgeWidth(b1) + S(8);
+        badge(ImVec2(x, p.y - S(6)), b1, a.reg.enabled ? kMint : kGrey, a.reg.enabled ? kMintText : kGreyText);
+    }
+    ImGui::Dummy(ImVec2(0, S(8)));
+    if (a.dcs && a.log.fresh && a.log.attached && !a.log.stats.empty()) {
+        char line[160];
+        snprintf(line, sizeof(line), "Running in %s: %dx%d per eye, %.0f fps, %s.", a.log.app.c_str(), a.log.eyeW,
+                 a.log.eyeH, a.log.fps, a.log.vrsOn ? "VRS on" : "VRS off");
+        ImGui::TextWrapped("%s", line);
+    } else if (a.dcs) {
+        ImGui::TextWrapped("DCS is running. %s", a.reg.enabled ? "If oxring was enabled before DCS started, its status "
+                                                                 "shows here once you are in the cockpit."
+                                                               : "oxring is disabled, so it is not loaded.");
+    } else {
+        ImGui::TextWrapped("%s", !a.reg.found    ? "oxring is not installed yet. Run scripts\\install.ps1 once."
+                                 : a.reg.enabled ? "Ready for the next time you start DCS."
+                                                 : "The layer is off, so DCS will start without oxring.");
+    }
+    divider(inner);
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (switchRow("##layer", "OpenXR layer",
+                  a.reg.found ? "Loads oxring into DCS. Takes effect the next time DCS starts."
+                              : "Not installed: run scripts\\install.ps1 once, then switch it here.",
+                  a.reg.enabled, a.reg.found, inner)) {
+        if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
+        a.statusTitle = "Layer setting saved";
+        a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
+    }
+    ImGui::Dummy(ImVec2(0, S(10)));
+    if (switchRow("##vrs", "Foveated rendering (VRS)",
+                  "Turns the lower shading rate at the edges on or off. Applies live, also mid-flight, so you can "
+                  "compare.",
+                  a.cfg.vrs, true, inner)) {
+        a.cfg.vrs = !a.cfg.vrs;
+        writeIni(a);
+    }
+    endCard(c);
+
+    CardScope c2 = beginCard(width);
+    sectionLabel("GOOD TO KNOW");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    softText("NVIDIA GPUs only (RTX 20 series or newer). Everything you change here is written to oxring.ini, "
+             "where the other, less common options live too. The mask shape is on the Foveation page.");
+    endCard(c2, kWell);
+}
+
+const VrsRing kRates[] = {VrsRing::k1x1, VrsRing::k1x2, VrsRing::k2x1, VrsRing::k2x2, VrsRing::kRadial,
+                          VrsRing::k4x4};
+const char* kRateNames[] = {"1x1  full", "1x2  half vertical", "2x1  half horizontal", "2x2  quarter",
+                            "radial  by direction", "4x4  sixteenth"};
+
+bool rateCombo(const char* label, VrsRing& r, bool binocular) {
+    int n = binocular ? 5 : 6;  // binocular caps at 2x
+    int cur = 0;
+    for (int i = 0; i < n; i++)
+        if (kRates[i] == r) cur = i;
+    bool changed = false;
+    if (ImGui::BeginCombo(label, kRateNames[cur])) {
+        for (int i = 0; i < n; i++)
+            if (ImGui::Selectable(kRateNames[i], i == cur)) {
+                r = kRates[i];
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+bool slider(const char* title, const char* help, const char* id, float* v, float lo, float hi, const char* f) {
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+    ImGui::TextWrapped("%s", help);
+    ImGui::PopStyleColor();
+    bool ch = ImGui::SliderFloat(id, v, lo, hi, f, ImGuiSliderFlags_AlwaysClamp);
+    ImGui::Dummy(ImVec2(0, S(8)));
+    return ch;
+}
+
+void pageFoveation(App& a, float width) {
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Foveation");
+    ImGui::PopFont();
+    softText("Where the image is drawn at full detail and how coarse it gets towards the edges. Changes apply "
+             "live while you drag, so you can tune this with the headset on.");
+    ImGui::Dummy(ImVec2(0, S(10)));
+
+    Config& c = a.cfg;
+    bool bino = c.vrsMask == VrsMask::kBinocular;
+
+    // Preview card.
+    updatePreview(a);
+    CardScope pc = beginCard(width);
+    float inner = width - S(52);
+    sectionLabel("PREVIEW");
+    ImGui::Dummy(ImVec2(0, S(6)));
+    if (a.previewSrv) {
+        float aspect = float(a.previewH) / a.previewW;
+        float w = inner, h = w * aspect;
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)a.previewSrv.Get(), p,
+                                                   ImVec2(p.x + w, p.y + h), ImVec2(0, 0), ImVec2(1, 1),
+                                                   IM_COL32_WHITE, S(14));
+        ImGui::Dummy(ImVec2(w, h));
+    }
+    ImGui::Dummy(ImVec2(0, S(6)));
+    {
+        // Legend chips + shares.
+        struct Chip {
+            ImU32 col;
+            const char* name;
+        } chips[] = {{kRateColour[0], "1x1"}, {kRateColour[2], "1x2"}, {kRateColour[1], "2x1"}, {kRateColour[3], "2x2"},
+                     {kRateColour[4], "4x2/2x4"}, {kRateColour[6], "4x4"}};
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float x = p.x;
+        for (auto& ch : chips) {
+            if (bino && (ch.col == kRateColour[4] || ch.col == kRateColour[6])) continue;
+            dl->AddRectFilled(ImVec2(x, p.y + S(4)), ImVec2(x + S(14), p.y + S(18)), ch.col, S(4));
+            dl->AddText(ImVec2(x + S(20), p.y), kInkSoft, ch.name);
+            x += S(20) + ImGui::CalcTextSize(ch.name).x + S(18);
+        }
+        ImGui::Dummy(ImVec2(inner, S(22)));
+        char line[200];
+        snprintf(line, sizeof(line), "Share of each eye: full %.0f%%, half %.0f%%, quarter or less %.0f%%.%s",
+                 a.share[0][0], a.share[0][1], a.share[0][2],
+                 a.log.haveTan ? "" : "  (Quest 3 field of view until DCS has run with oxring.)");
+        softText(line);
+    }
+    endCard(pc);
+
+    // Settings card.
+    CardScope sc = beginCard(width);
+    sectionLabel("MASK");
+    ImGui::Dummy(ImVec2(0, S(6)));
+    const char* masks[] = {"Radial", "Binocular"};
+    int sel = segmented("mask", masks, 2, bino ? 1 : 0);
+    if (sel != (bino ? 1 : 0)) {
+        selectMask(a, sel ? VrsMask::kBinocular : VrsMask::kRadial);
+        bino = sel == 1;
+    }
+    softText(bino ? "Rings by viewing direction, the same for both eyes, widened towards the nose so that a cockpit "
+                    "dial is never sharp in one eye and coarse in the other. Uses 1x1, 1x2/2x1 and 2x2."
+                  : "Rings around each eye's own centre. Simple, and the middle ring can coarsen along the direction "
+                    "away from the centre only.");
+    divider(inner);
+    bool ch = false;
+    ch |= slider("Full-detail radius", "Inside this circle everything is drawn at full rate (fraction of the half image).",
+                 "##inner", &c.vrsInner, 0.0f, 1.0f, "%.2f");
+    if (c.vrsOuter < c.vrsInner) c.vrsOuter = c.vrsInner;
+    ch |= slider("Middle ring edge", "Between the two radii the middle-ring rate applies, beyond it the outer rate.",
+                 "##outer", &c.vrsOuter, 0.0f, 1.5f, "%.2f");
+    if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("Rates");
+    ImGui::PopFont();
+    ImGui::PushItemWidth(inner * 0.5f - S(8));
+    const float rowY = ImGui::GetCursorPosY();
+    ImGui::BeginGroup();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+    ImGui::TextUnformatted("Middle ring");
+    ImGui::PopStyleColor();
+    ch |= rateCombo("##mid", c.vrsMid, bino);
+    ImGui::EndGroup();
+    // Second column at the same top; not SameLine, which would align the label to the combo's text.
+    const float rowEndY = ImGui::GetCursorPosY();
+    ImGui::SetCursorPos(ImVec2(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX() + S(16), rowY));
+    ImGui::BeginGroup();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+    ImGui::TextUnformatted("Outside");
+    ImGui::PopStyleColor();
+    ch |= rateCombo("##far", c.vrsFar, bino);
+    ImGui::EndGroup();
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), rowEndY));
+    ImGui::PopItemWidth();
+    ImGui::Dummy(ImVec2(0, S(10)));
+    ch |= slider("Vertical centre", "Moves the rings up (positive) or down. Slightly down suits a cockpit.", "##cy",
+                 &c.vrsCenterY, -0.3f, 0.3f, "%.2f");
+    if (bino)
+        ch |= slider("Nearest matched distance", "Anything at least this far away (metres) gets the same rate in both "
+                                                 "eyes. Smaller widens the sharp area towards the nose.",
+                     "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m");
+    else
+        ch |= slider("Horizontal centre", "Moves both rings towards the nose (positive) or outwards.", "##cx",
+                     &c.vrsCenterX, -0.3f, 0.3f, "%.2f");
+    if (ch) a.pending = true;
+    endCard(sc);
+}
+
+// ------------------------------------------------------------------ frame
+void navItem(App& a, const char* label, Page page, float width) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = S(40);
+    ImGui::PushID(label);
+    bool clicked = ImGui::InvisibleButton("nav", ImVec2(width, h));
+    bool hover = ImGui::IsItemHovered();
+    ImGui::PopID();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    bool cur = a.page == page;
+    if (cur)
+        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), kPine, S(12));
+    else if (hover)
+        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), rgb(222, 226, 214), S(12));
+    ImGui::PushFont(g_bodyBold);
+    dl->AddText(ImVec2(p.x + S(16), p.y + (h - ImGui::GetFontSize()) * 0.5f), cur ? kPineText : kInk, label);
+    ImGui::PopFont();
+    if (clicked) a.page = page;
+}
+
+void drawFrame(App& a) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::Begin("root", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                     ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    bg->AddRectFilledMultiColor(ImVec2(0, 0), io.DisplaySize, kSageTop, kSageTop, kSageBottom, kSageBottom);
+
+    // Left navigation.
+    float navW = S(220);
+    bg->AddRectFilled(ImVec2(0, 0), ImVec2(navW, io.DisplaySize.y), kNavBg);
+    ImGui::SetCursorPos(ImVec2(S(18), S(22)));
+    ImGui::BeginGroup();
+    sectionLabel("OXRING");
+    ImGui::Dummy(ImVec2(0, S(6)));
+    navItem(a, "Home", Page::kHome, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Foveation", Page::kFoveation, navW - S(36));
+    ImGui::EndGroup();
+    {
+        ImGui::PushFont(g_small);
+        ImGui::SetCursorPos(ImVec2(S(18), io.DisplaySize.y - S(92)));
+        ImGui::PushTextWrapPos(navW - S(18));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+        ImGui::TextWrapped("Changes apply live. Less common options are in oxring.ini.");
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+        ImGui::SetCursorPos(ImVec2(S(18), io.DisplaySize.y - S(40)));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted("oxring");
+        ImGui::PopFont();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+        ImGui::TextUnformatted("v" OXRING_VERSION);
+        ImGui::PopStyleColor();
+    }
+
+    // Content, scrollable, above the bottom bar.
+    float barH = S(96);
+    float contentX = navW + S(28), contentW = io.DisplaySize.x - contentX - S(28);
+    ImGui::SetCursorPos(ImVec2(contentX, S(24)));
+    ImGui::BeginChild("content", ImVec2(contentW + S(12), io.DisplaySize.y - barH - S(36)), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoBackground);
+    float w = contentW - S(4);
+    if (a.page == Page::kHome)
+        pageHome(a, w);
+    else
+        pageFoveation(a, w);
+    ImGui::Dummy(ImVec2(0, S(8)));
+    ImGui::EndChild();
+
+    // Bottom bar.
+    ImVec2 b0(contentX, io.DisplaySize.y - barH);
+    ImVec2 b1(contentX + contentW, io.DisplaySize.y - S(18));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(b0.x + S(1), b0.y + S(3)), ImVec2(b1.x + S(1), b1.y + S(3)), rgb(60, 90, 70, 28), S(22));
+    dl->AddRectFilled(b0, b1, kCard, S(22));
+    dl->AddRect(b0, b1, kCardEdge, S(22));
+    ImGui::SetCursorScreenPos(ImVec2(b0.x + S(24), b0.y + S(16)));
+    ImGui::BeginGroup();
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted(a.statusTitle.c_str());
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+    ImGui::TextUnformatted(a.status.c_str());
+    ImGui::PopStyleColor();
+    ImGui::EndGroup();
+    bool changed = a.changed && !a.originalText.empty();
+    const char* label = "Undo my changes";
+    ImGui::PushFont(g_bodyBold);
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    ImVec2 bp(b1.x - S(24) - ts.x - S(48), b0.y + (b1.y - b0.y - S(48)) * 0.5f);
+    ImGui::SetCursorScreenPos(bp);
+    ImGui::InvisibleButton("undo", ImVec2(ts.x + S(48), S(48)));
+    bool hov = changed && ImGui::IsItemHovered();
+    dl->AddRectFilled(bp, ImVec2(bp.x + ts.x + S(48), bp.y + S(48)), changed ? (hov ? kPeachHot : kPeach) : kGrey,
+                      S(14));
+    dl->AddText(ImVec2(bp.x + S(24), bp.y + (S(48) - ts.y) * 0.5f), changed ? rgb(255, 255, 255) : kGreyText, label);
+    ImGui::PopFont();
+    if (changed && ImGui::IsItemClicked()) {
+        // Put the file back byte for byte, comments and all.
+        HANDLE h = CreateFileW(iniPath().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD wrote = 0;
+            WriteFile(h, a.originalText.data(), (DWORD)a.originalText.size(), &wrote, nullptr);
+            CloseHandle(h);
+            loadFromDisk(a);
+            a.changed = false;
+            a.statusTitle = "Undone";
+            a.status = "oxring.ini is back to how it was when this window opened.";
+        }
+    }
+    ImGui::End();
+}
+
+// ------------------------------------------------------------------ style
+void applyStyle() {
+    ImGuiStyle& st = ImGui::GetStyle();
+    st.WindowRounding = 0;
+    st.FrameRounding = 12;
+    st.GrabRounding = 12;
+    st.PopupRounding = 12;
+    st.ChildRounding = 0;
+    st.FramePadding = ImVec2(14, 9);
+    st.ItemSpacing = ImVec2(10, 8);
+    st.GrabMinSize = 22;
+    st.ScrollbarSize = 10;
+    st.ScrollbarRounding = 8;
+    st.PopupBorderSize = 1;
+    st.WindowPadding = ImVec2(0, 0);
+    ImVec4* c = st.Colors;
+    c[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(kInk);
+    c[ImGuiCol_TextDisabled] = ImGui::ColorConvertU32ToFloat4(kGreyText);
+    c[ImGuiCol_FrameBg] = rgbv(255, 255, 252);
+    c[ImGuiCol_FrameBgHovered] = rgbv(244, 246, 238);
+    c[ImGuiCol_FrameBgActive] = rgbv(236, 240, 230);
+    c[ImGuiCol_SliderGrab] = ImGui::ColorConvertU32ToFloat4(kPine);
+    c[ImGuiCol_SliderGrabActive] = ImGui::ColorConvertU32ToFloat4(kOrange);
+    c[ImGuiCol_PopupBg] = rgbv(252, 250, 244);
+    c[ImGuiCol_Border] = ImGui::ColorConvertU32ToFloat4(kCardEdge);
+    c[ImGuiCol_Header] = rgbv(218, 238, 226);
+    c[ImGuiCol_HeaderHovered] = rgbv(226, 240, 230);
+    c[ImGuiCol_HeaderActive] = rgbv(206, 230, 216);
+    c[ImGuiCol_Button] = rgbv(255, 255, 252);
+    c[ImGuiCol_ButtonHovered] = rgbv(244, 246, 238);
+    c[ImGuiCol_ButtonActive] = rgbv(236, 240, 230);
+    c[ImGuiCol_ScrollbarBg] = rgbv(0, 0, 0, 0);
+    c[ImGuiCol_ScrollbarGrab] = rgbv(120, 140, 128, 140);
+    c[ImGuiCol_ScrollbarGrabHovered] = rgbv(100, 120, 108, 180);
+    c[ImGuiCol_ScrollbarGrabActive] = rgbv(80, 100, 88, 200);
+    st.FrameBorderSize = 1;
+}
+
+void loadFonts(float scale) {
+    ImGuiIO& io = ImGui::GetIO();
+    io.Fonts->Clear();
+    const char* regular = "C:\\Windows\\Fonts\\segoeui.ttf";
+    const char* semibold = "C:\\Windows\\Fonts\\seguisb.ttf";
+    g_body = io.Fonts->AddFontFromFileTTF(regular, 17.0f * scale);
+    if (!g_body) g_body = io.Fonts->AddFontDefault();
+    g_bodyBold = io.Fonts->AddFontFromFileTTF(semibold, 17.0f * scale);
+    if (!g_bodyBold) g_bodyBold = g_body;
+    g_title = io.Fonts->AddFontFromFileTTF(semibold, 30.0f * scale);
+    if (!g_title) g_title = g_body;
+    g_small = io.Fonts->AddFontFromFileTTF(semibold, 13.0f * scale);
+    if (!g_small) g_small = g_body;
+    io.FontDefault = g_body;
+}
+
+// ------------------------------------------------------------------ D3D
+ComPtr<ID3D11Device> g_device;
+ComPtr<ID3D11DeviceContext> g_ctx;
+ComPtr<IDXGISwapChain> g_swap;
+ComPtr<ID3D11RenderTargetView> g_rtv;
+UINT g_resizeW = 0, g_resizeH = 0;
+
+void createRtv() {
+    ComPtr<ID3D11Texture2D> back;
+    g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    g_device->CreateRenderTargetView(back.Get(), nullptr, &g_rtv);
+}
+
+LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return true;
+    switch (msg) {
+        case WM_SIZE:
+            if (wp != SIZE_MINIMIZED) {
+                g_resizeW = LOWORD(lp);
+                g_resizeH = HIWORD(lp);
+            }
+            return 0;
+        case WM_GETMINMAXINFO: {
+            auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
+            mm->ptMinTrackSize.x = (LONG)S(860);
+            mm->ptMinTrackSize.y = (LONG)S(600);
+            return 0;
+        }
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool savePng(ID3D11Texture2D* tex, const std::wstring& path) {
+    D3D11_TEXTURE2D_DESC d;
+    tex->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    d.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> st;
+    if (FAILED(g_device->CreateTexture2D(&d, nullptr, &st))) return false;
+    g_ctx->CopyResource(st.Get(), tex);
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(g_ctx->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    std::vector<uint8_t> bgra((size_t)d.Width * d.Height * 4);
+    for (UINT y = 0; y < d.Height; y++) {
+        const uint8_t* s = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
+        uint8_t* o = &bgra[(size_t)y * d.Width * 4];
+        for (UINT x = 0; x < d.Width; x++) {  // RGBA -> BGRA
+            o[4 * x] = s[4 * x + 2];
+            o[4 * x + 1] = s[4 * x + 1];
+            o[4 * x + 2] = s[4 * x];
+            o[4 * x + 3] = 255;
+        }
+    }
+    g_ctx->Unmap(st.Get(), 0);
+    ComPtr<IWICImagingFactory> f;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> enc;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f));
+    if (SUCCEEDED(hr)) hr = f->CreateStream(&stream);
+    if (SUCCEEDED(hr)) hr = stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE);
+    if (SUCCEEDED(hr)) hr = f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc);
+    if (SUCCEEDED(hr)) hr = enc->Initialize(stream.Get(), WICBitmapEncoderNoCache);
+    if (SUCCEEDED(hr)) hr = enc->CreateNewFrame(&frame, nullptr);
+    if (SUCCEEDED(hr)) hr = frame->Initialize(nullptr);
+    if (SUCCEEDED(hr)) hr = frame->SetSize(d.Width, d.Height);
+    WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
+    if (SUCCEEDED(hr)) hr = frame->SetPixelFormat(&pf);
+    if (SUCCEEDED(hr)) hr = frame->WritePixels(d.Height, d.Width * 4, (UINT)bgra.size(), bgra.data());
+    if (SUCCEEDED(hr)) hr = frame->Commit();
+    if (SUCCEEDED(hr)) hr = enc->Commit();
+    return SUCCEEDED(hr);
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::wstring screenshot;
+    Page startPage = Page::kHome;
+    float scroll = 0;            // --scroll n: mouse-wheel notches down, before the clicks
+    std::vector<ImVec2> clicks;  // --click x,y (client pixels), replayed before a --screenshot; for tests
+    for (int i = 1; i < argc; i++) {
+        float cx, cy;
+        if (!wcscmp(argv[i], L"--scroll") && i + 1 < argc) scroll = (float)_wtof(argv[++i]);
+        if (!wcscmp(argv[i], L"--click") && i + 1 < argc && swscanf_s(argv[++i], L"%f,%f", &cx, &cy) == 2)
+            clicks.push_back(ImVec2(cx, cy));
+        if (!wcscmp(argv[i], L"--screenshot") && i + 1 < argc) screenshot = argv[++i];
+        if (!wcscmp(argv[i], L"--page") && i + 1 < argc && !wcscmp(argv[++i], L"foveation"))
+            startPage = Page::kFoveation;
+    }
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    WNDCLASSEXW wc = {sizeof(wc), CS_CLASSDC, wndProc, 0, 0, inst, nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr,
+                      nullptr, L"oxring_ui", nullptr};
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    RegisterClassExW(&wc);
+    UINT dpi = GetDpiForSystem();
+    g_scale = dpi / 96.0f;
+    HWND hwnd = CreateWindowW(L"oxring_ui", L"oxring", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                              (int)S(1000), (int)S(860), nullptr, nullptr, inst, nullptr);
+    g_scale = GetDpiForWindow(hwnd) / 96.0f;
+
+    DXGI_SWAP_CHAIN_DESC sd = {};
+    sd.BufferCount = 2;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = hwnd;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    D3D_FEATURE_LEVEL fl;
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+    if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
+                                             D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &fl, &g_ctx)) &&
+        FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 1, D3D11_SDK_VERSION,
+                                             &sd, &g_swap, &g_device, &fl, &g_ctx))) {
+        MessageBoxW(nullptr, L"Could not start Direct3D 11.", L"oxring", MB_ICONERROR);
+        return 1;
+    }
+    createRtv();
+    ShowWindow(hwnd, screenshot.empty() ? show : SW_SHOWNOACTIVATE);
+    UpdateWindow(hwnd);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    applyStyle();
+    ImGui::GetStyle().ScaleAllSizes(g_scale);
+    loadFonts(g_scale);
+    ImGui_ImplWin32_Init(hwnd);
+    ImGui_ImplDX11_Init(g_device.Get(), g_ctx.Get());
+
+    App app;
+    app.device = g_device.Get();
+    app.page = startPage;
+    loadFromDisk(app);
+    app.originalText = readShared(iniPath(), 1u << 20);
+    poll(app);
+
+    int frames = 0;
+    bool done = false;
+    while (!done) {
+        MSG msg;
+        // Idle: wait for input, but wake up twice a second to refresh the status.
+        if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE, app.pending ? 16 : 500, QS_ALLINPUT);
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            if (msg.message == WM_QUIT) done = true;
+        }
+        if (done) break;
+        if (g_resizeW) {
+            g_rtv.Reset();
+            g_swap->ResizeBuffers(0, g_resizeW, g_resizeH, DXGI_FORMAT_UNKNOWN, 0);
+            g_resizeW = g_resizeH = 0;
+            createRtv();
+        }
+        poll(app);
+        ImGui_ImplDX11_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        if (!screenshot.empty() && scroll != 0 && frames == 1) {
+            ImGui::GetIO().AddMousePosEvent(S(700), S(400));
+            ImGui::GetIO().AddMouseWheelEvent(0, -scroll);
+        }
+        const int f = frames - 4;  // after a few frames, so that the windows exist and the scroll is done
+        if (!screenshot.empty() && f >= 0 && f / 3 < (int)clicks.size()) {
+            // One click every three frames: move, press, release.
+            ImGuiIO& io = ImGui::GetIO();
+            const ImVec2 c = clicks[f / 3];
+            if (f % 3 == 0) io.AddMousePosEvent(c.x, c.y);
+            else io.AddMouseButtonEvent(0, f % 3 == 1);
+        }
+        ImGui::NewFrame();
+        drawFrame(app);
+        ImGui::Render();
+        const float clear[4] = {0.75f, 0.82f, 0.77f, 1.0f};
+        g_ctx->OMSetRenderTargets(1, g_rtv.GetAddressOf(), nullptr);
+        g_ctx->ClearRenderTargetView(g_rtv.Get(), clear);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        if (!screenshot.empty() && ++frames == 6 + 3 * (int)clicks.size()) {
+            ComPtr<ID3D11Texture2D> back;
+            g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
+            savePng(back.Get(), screenshot);
+            done = true;
+        }
+        g_swap->Present(1, 0);
+    }
+    if (app.pending) writeIni(app);
+
+    ImGui_ImplDX11_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext();
+    DestroyWindow(hwnd);
+    return 0;
+}

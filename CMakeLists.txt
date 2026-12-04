@@ -78,6 +78,33 @@ target_compile_definitions(oxring PRIVATE
 target_compile_options(oxring PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive-> /utf-8)
 target_link_libraries(oxring PRIVATE minhook d3d11 dxgi dxguid windowscodecs ole32 ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
 
+# --- Dear ImGui (MIT), for the settings app.
+FetchContent_Declare(imgui
+  GIT_REPOSITORY https://github.com/ocornut/imgui.git
+  GIT_TAG        v1.91.9
+  GIT_SHALLOW    TRUE
+  SOURCE_SUBDIR  do-not-add-subdirectory)
+FetchContent_MakeAvailable(imgui)
+
+# Settings app: layer and VRS on/off, mask tuning with a preview. Edits oxring.ini.
+add_executable(oxring_ui WIN32
+  src/ui/main.cpp
+  src/config.cpp
+  src/log.cpp
+  src/mask.cpp
+  ${imgui_SOURCE_DIR}/imgui.cpp
+  ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${imgui_SOURCE_DIR}/imgui_demo.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
+target_include_directories(oxring_ui PRIVATE src ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_compile_definitions(oxring_ui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS
+  OXRING_VERSION="${PROJECT_VERSION}")
+target_compile_options(oxring_ui PRIVATE /utf-8)
+target_link_libraries(oxring_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32)
+
 # Offline test: fake OpenXR runtime under the layer, real D3D11 device.
 add_executable(oxring_harness tests/harness.cpp)
 target_include_directories(oxring_harness PRIVATE ${OPENXR_INCLUDE_DIR})

@@ -13,4 +13,4 @@ cd /d "%~dp0"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
 cmake --build build || exit /b 1
 echo.
-echo Built: %~dp0build\oxring.dll and oxring.json
+echo Built: %~dp0build\oxring.dll, oxring.json and oxring_ui.exe

@@ -115,7 +115,9 @@ are fetched at configure time: OpenXR headers (KhronosGroup/OpenXR-SDK
 build.bat
 ```
 
-Output: `build\oxring.dll`, `build\oxring.json`, `build\oxring_harness.exe`.
+Output: `build\oxring.dll`, `build\oxring.json`, `build\oxring_ui.exe` (settings
+app), `build\oxring_harness.exe`. The settings app also fetches Dear ImGui
+(ocornut/imgui v1.91.9, MIT).
 
 ## Testing without a headset
 
@@ -159,6 +161,31 @@ the loader never loads the DLL. `vrs=0` in the ini keeps it loaded but idle
 (two atomic loads per render-target bind), for live A/B comparison.
 
 After a rebuild, run `install.ps1` again to copy the new DLL (DCS must be closed).
+
+## Settings app
+
+`build\oxring_ui.exe` is a small window for the everyday switches; everything
+else stays in the ini.
+
+- **Home:** status (installed, layer on/off, DCS running, and while DCS runs
+  the per-eye size, fps and VRS state from the log), the **OpenXR layer**
+  switch (the registry value above; takes effect the next time DCS starts) and
+  the **Foveated rendering** switch (`vrs=` in the ini; live).
+- **Foveation:** a preview of both eyes' masks with the share of each rate,
+  the Radial/Binocular choice (`vrs_mask`) and sliders for the selected mask's
+  section (radii, rates, vertical centre, and `near` or `center_x`). It uses
+  your headset's field of view from the log once DCS has run with oxring,
+  Quest 3 values until then.
+
+Every change is written to the ini straight away (only the keys that changed,
+comments are kept), so the layer picks it up live. **Undo my changes** puts the
+ini back the way it was when the app started; it does not touch the layer
+switch. If you edit the ini by hand while the app is open, the app reloads it.
+
+For tests, `OXRING_CONFIG`, `OXRING_LOG` and `OXRING_UI_REGKEY` (a key under
+HKCU instead of the OpenXR one) point it elsewhere, and
+`--page foveation --screenshot out.png [--scroll n] [--click x,y ...]` renders,
+clicks and saves the window, then exits.
 
 ## Settings
 
