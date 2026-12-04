@@ -1,5 +1,6 @@
 #include "vrs.h"
 #include "dump.h"
+#include "mask.h"
 
 #include <windows.h>
 
@@ -18,6 +19,11 @@ extern "C" size_t oxring_vtbl_OMSetRenderTargets(void);
 extern "C" size_t oxring_vtbl_OMSetRenderTargetsAndUnorderedAccessViews(void);
 
 namespace oxring {
+
+static_assert(int(Vrs::k1x1) == int(k1x1) && int(Vrs::k2x1) == int(k2x1) && int(Vrs::k1x2) == int(k1x2) &&
+                  int(Vrs::k2x2) == int(k2x2) && int(Vrs::k4x4) == int(k4x4),
+              "mask rates and Vrs rates must match");
+static_assert(int(Vrs::kPair) == int(kMaskPair) && int(Vrs::kLeft) == int(kMaskLeft), "mask kinds must match");
 namespace {
 
 using Microsoft::WRL::ComPtr;
@@ -146,27 +152,6 @@ const NV_PIXEL_SHADING_RATE kNvRates[Vrs::kRateCount] = {
     NV_PIXEL_X1_PER_2X2_RASTER_PIXELS, NV_PIXEL_X1_PER_4X2_RASTER_PIXELS, NV_PIXEL_X1_PER_2X4_RASTER_PIXELS,
     NV_PIXEL_X1_PER_4X4_RASTER_PIXELS,
 };
-
-// Picks the rate for one ring. 'mode' is a VrsRing value; dx, dy are the
-// tile's offset from the eye centre in half-image units.
-uint8_t ringRate(VrsRing mode, float dx, float dy, bool coarse) {
-    switch (mode) {
-        case VrsRing::k1x1: return Vrs::k1x1;
-        case VrsRing::k1x2: return Vrs::k1x2;
-        case VrsRing::k2x1: return Vrs::k2x1;
-        case VrsRing::k2x2: return Vrs::k2x2;
-        case VrsRing::k4x4: return Vrs::k4x4;
-        case VrsRing::kRadial:
-        default: {
-            // Coarsen along the radial direction only: horizontally at the left/right
-            // edges, vertically at the top/bottom, both on the diagonals.
-            float ax = std::abs(dx), ay = std::abs(dy);
-            if (ax >= 2.0f * ay) return coarse ? Vrs::k4x2 : Vrs::k2x1;
-            if (ay >= 2.0f * ax) return coarse ? Vrs::k2x4 : Vrs::k1x2;
-            return coarse ? Vrs::k4x4 : Vrs::k2x2;
-        }
-    }
-}
 
 }  // namespace
 
@@ -370,89 +355,6 @@ int Vrs::eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how) {
     return m_lastEye;
 }
 
-void Vrs::fillRadial(std::vector<uint8_t>& px, int tw, int th, int w, int h, int kind) {
-    const bool doubleWide = kind == kPair;
-    const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
-    int eyeW = doubleWide ? w / 2 : w;
-    // Eye centres from the FOV plus the user's offsets: vrs_center_x moves both
-    // towards the nose (mirrored per eye), vrs_center_y moves both up.
-    float ecx[2], ecy[2];
-    for (int e = 0; e < 2; e++) {
-        ecx[e] = m_cx[e] + (e == 0 ? 1.0f : -1.0f) * m_cfg.vrsCenterX;
-        ecy[e] = m_cy[e] - m_cfg.vrsCenterY;
-    }
-
-    for (int ty = 0; ty < th; ty++)
-        for (int tx = 0; tx < tw; tx++) {
-            float x = (tx + 0.5f) * T, y = (ty + 0.5f) * T;
-            float cx, cy;
-            int eye = doubleWide ? (x >= eyeW ? 1 : 0) : kind;
-            if (doubleWide) x -= eye * eyeW;
-            cx = ecx[eye] * eyeW;
-            cy = ecy[eye] * h;
-            float dx = (x - cx) / (0.5f * eyeW), dy = (y - cy) / (0.5f * h);
-            float r = std::sqrt(dx * dx + dy * dy);
-            uint8_t rate = k1x1;
-            if (r >= m_cfg.vrsOuter)
-                rate = ringRate(m_cfg.vrsFar, dx, dy, true);
-            else if (r >= m_cfg.vrsInner)
-                rate = ringRate(m_cfg.vrsMid, dx, dy, false);
-            px[(size_t)ty * tw + tx] = rate;
-        }
-}
-
-// vrs_mask=binocular. Everything is in viewing-direction space (tangents of the
-// angle from straight ahead, from the FOV VD reports), so the rings are the same
-// directions for both eyes, not the same image positions. Each eye's 1x1 and mid
-// regions are then stretched towards the nose by the parallax of an object at
-// vrs_near: such an object appears (ipd/2)/near further towards the nose in each
-// eye than from the point between the eyes, so anything at least that far away
-// gets the same rate in both eyes. Only 1x1, 2x1/1x2 and 2x2 are used.
-void Vrs::fillBinocular(std::vector<uint8_t>& px, int tw, int th, int w, int h, int kind) {
-    const bool doubleWide = kind == kPair;
-    const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
-    int eyeW = doubleWide ? w / 2 : w;
-    // Ring units: the average half-FOV in tangents, the same for both eyes.
-    float hx = 0.25f * ((m_tan[0][1] - m_tan[0][0]) + (m_tan[1][1] - m_tan[1][0]));
-    float hy = 0.25f * ((m_tan[0][2] - m_tan[0][3]) + (m_tan[1][2] - m_tan[1][3]));
-    if (hx <= 0.0f || hy <= 0.0f) return;
-    float cyT = m_cfg.vrsCenterY * 2.0f * hy;  // vrs_center_y: up, as a fraction of the image height
-    float margin = 0.5f * m_ipd / m_cfg.vrsNear;
-    auto cap = [](uint8_t r) -> uint8_t {
-        switch (r) {
-            case k4x2: return k2x1;
-            case k2x4: return k1x2;
-            case k4x4: return k2x2;
-            default: return r;
-        }
-    };
-    if (!m_loggedBinocular) {
-        m_loggedBinocular = true;
-        logf("vrs: binocular mask, half-FOV %.3f x %.3f (tan), nose margin %.3f (tan) for %.2f m", hx, hy, margin,
-             m_cfg.vrsNear);
-    }
-    for (int ty = 0; ty < th; ty++)
-        for (int tx = 0; tx < tw; tx++) {
-            float x = (tx + 0.5f) * T, y = (ty + 0.5f) * T;
-            int eye = doubleWide ? (x >= eyeW ? 1 : 0) : kind;
-            if (doubleWide) x -= eye * eyeW;
-            const float* t = m_tan[eye];
-            float dirX = t[0] + (x / eyeW) * (t[1] - t[0]);
-            float dirY = t[2] - (y / h) * (t[2] - t[3]);
-            float s = eye == 0 ? 1.0f : -1.0f;  // +: towards the nose
-            float a = s * dirX;
-            a -= std::clamp(a, 0.0f, margin);
-            float dx = s * a / hx, dy = (dirY - cyT) / hy;
-            float r = std::sqrt(dx * dx + dy * dy);
-            uint8_t rate = k1x1;
-            if (r >= m_cfg.vrsOuter)
-                rate = cap(ringRate(m_cfg.vrsFar, dx, dy, false));
-            else if (r >= m_cfg.vrsInner)
-                rate = cap(ringRate(m_cfg.vrsMid, dx, dy, false));
-            px[(size_t)ty * tw + tx] = rate;
-        }
-}
-
 // Logs the share of each rate per eye and saves the mask as a PNG next to the
 // log, so a mask can be checked without the headset.
 void Vrs::reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind) {
@@ -484,10 +386,17 @@ void Vrs::fill(Mask& m, int w, int h, int kind) {
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int tw = (w + T - 1) / T, th = (h + T - 1) / T;
     std::vector<uint8_t> px((size_t)tw * th);
-    if (m_cfg.vrsMask == VrsMask::kBinocular && m_haveGeometry)
-        fillBinocular(px, tw, th, w, h, kind);
-    else
-        fillRadial(px, tw, th, w, h, kind);
+    MaskGeometry geo;
+    memcpy(geo.cx, m_cx, sizeof(geo.cx));
+    memcpy(geo.cy, m_cy, sizeof(geo.cy));
+    memcpy(geo.tan, m_tan, sizeof(geo.tan));
+    geo.ipd = m_ipd;
+    geo.haveTan = m_haveGeometry;
+    buildMask(m_cfg, geo, px, tw, th, w, h, kind);
+    if (m_cfg.vrsMask == VrsMask::kBinocular && m_haveGeometry && !m_loggedBinocular) {
+        m_loggedBinocular = true;
+        logf("vrs: binocular mask, nose margin %.3f (tan) for %.2f m", 0.5f * m_ipd / m_cfg.vrsNear, m_cfg.vrsNear);
+    }
     reportMask(px, tw, th, w, kind);
 
     if (!m.tex) {

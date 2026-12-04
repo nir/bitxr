@@ -26,7 +26,7 @@ vrs=1
 ; Which mask to use: radial or binocular. Each one's settings live in its own
 ; section at the end of this file ([mask.radial], [mask.binocular]), so each
 ; keeps its tuning when you switch between them, live.
-vrs_mask=radial
+vrs_mask=binocular
 
 ; 1 = only passes with a depth buffer (the 3D scene). 0 = any eye-size pass,
 ; which may include post-processing and make text/HUD blockier at the edges.
@@ -78,7 +78,7 @@ vrs_debug_alpha=0.05
 ; When DCS renders at or below that size, nothing happens. Live.
 downsample=0
 ; Target size as a fraction of the recommended size (0.25 to 1).
-downsample_scale=0.667
+downsample_scale=1.0
 
 ; Set to 1 (or any new value) while flying to save one frame of the left eye
 ; as PNG next to the log: DCS's image and, with downsampling on, the
@@ -119,7 +119,7 @@ inner=0.40
 outer=0.60
 mid_rate=1x2
 far_rate=2x2
-center_y=-0.08
+center_y=-0.125
 ; Nearest distance (metres) that matches in both eyes. Cockpit dials are
 ; around 0.35-0.8 m; smaller = more full-rate area towards the nose.
 near=0.35

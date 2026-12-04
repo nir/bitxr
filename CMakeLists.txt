@@ -64,6 +64,7 @@ add_library(oxring SHARED
   src/config.cpp
   src/log.cpp
   src/vrs.cpp
+  src/mask.cpp
   src/vrs_timing.cpp
   src/dump.cpp
   src/d3d11_offsets.c

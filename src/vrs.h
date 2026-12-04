@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "config.h"
+#include "mask.h"
 
 struct ID3D11NvShadingRateResourceView_V1;
 
@@ -118,8 +119,6 @@ private:
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only
     void fill(Mask& m, int w, int h, int kind);
     void reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind);
-    void fillRadial(std::vector<uint8_t>& px, int tw, int th, int w, int h, int kind);
-    void fillBinocular(std::vector<uint8_t>& px, int tw, int th, int w, int h, int kind);
     int eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how);  // m_mutex held
     void setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv);
     void releaseMasks();
