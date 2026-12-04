@@ -15,6 +15,8 @@ uint8_t ringRate(VrsRing mode, float dx, float dy, bool coarse) {
         case VrsRing::k2x1: return k2x1;
         case VrsRing::k2x2: return k2x2;
         case VrsRing::k4x4: return k4x4;
+        case VrsRing::k4x2: return k4x2;
+        case VrsRing::k2x4: return k2x4;
         case VrsRing::kRadial:
         default: {
             // Coarsen along the radial direction only: horizontally at the left/right
@@ -65,7 +67,9 @@ void fillRadial(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t>& 
 // regions are then stretched towards the nose by the parallax of an object at
 // vrs_near: such an object appears (ipd/2)/near further towards the nose in each
 // eye than from the point between the eyes, so anything at least that far away
-// gets the same rate in both eyes. Only 1x1, 2x1/1x2 and 2x2 are used.
+// gets the same rate in both eyes. Any rate works in either ring; radial gives
+// 2x1/1x2/2x2 in the middle ring and 4x2/2x4/4x4 in the far ring, as for the
+// radial mask.
 void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t>& px, int tw, int th, int w, int h,
                    int kind) {
     const bool doubleWide = kind == kMaskPair;
@@ -77,14 +81,6 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
     if (hx <= 0.0f || hy <= 0.0f) return;
     float cyT = cfg.vrsCenterY * 2.0f * hy;  // vrs_center_y: up, as a fraction of the image height
     float margin = 0.5f * g.ipd / cfg.vrsNear;
-    auto cap = [](uint8_t r) -> uint8_t {
-        switch (r) {
-            case k4x2: return k2x1;
-            case k2x4: return k1x2;
-            case k4x4: return k2x2;
-            default: return r;
-        }
-    };
     for (int ty = 0; ty < th; ty++)
         for (int tx = 0; tx < tw; tx++) {
             float x = (tx + 0.5f) * T, y = (ty + 0.5f) * T;
@@ -100,9 +96,9 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
             float r = std::sqrt(dx * dx + dy * dy);
             uint8_t rate = k1x1;
             if (r >= cfg.vrsOuter)
-                rate = cap(ringRate(cfg.vrsFar, dx, dy, false));
+                rate = ringRate(cfg.vrsFar, dx, dy, true);
             else if (r >= cfg.vrsInner)
-                rate = cap(ringRate(cfg.vrsMid, dx, dy, false));
+                rate = ringRate(cfg.vrsMid, dx, dy, false);
             px[(size_t)ty * tw + tx] = rate;
         }
 }

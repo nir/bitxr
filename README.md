@@ -66,8 +66,8 @@ for both eyes, and each eye's full-rate and mid regions are stretched towards
 the nose by the parallax of an object at `near` metres: (IPD/2)/near, with
 the IPD taken from the eye positions VD reports. A cockpit dial at least that
 far away then gets the same rate in both eyes, instead of 1x1 in one eye and
-2x2 in the other. This mask uses only 1x1, 2x1/1x2 and 2x2 (4x rates are capped
-to 2x), and `center_x` is not used (`center_y` is). Its
+2x2 in the other. Any rate works in either ring (e.g. `far_rate=4x4` or `2x4`
+for more savings at the edges), and `center_x` is not used (`center_y` is). Its
 defaults differ: a tighter `outer=0.60` and a single mid rate of `1x2`
 (full horizontal, half vertical resolution) all round, so the whole ring is one
 rate and the pattern doesn't change with direction.
@@ -221,7 +221,7 @@ Each mask has its own section, so it keeps its tuning when you switch
 | Key | `[mask.radial]` | `[mask.binocular]` | Meaning |
 |---|---|---|---|
 | `inner`, `outer` | `0.40`, `0.75` | `0.40`, `0.60` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
-| `mid_rate`, `far_rate` | `radial`, `2x2` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4; binocular caps at 2x). |
+| `mid_rate`, `far_rate` | `radial`, `2x2` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2`, `4x2`, `2x4` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `center_x` | `-0.05` | n/a | Shift the eye centres towards the nose, as a fraction of the image (mirrored per eye; negative = outwards). |
 | `center_y` | `-0.125` | `-0.125` | Shift up, as a fraction of the image (negative = down). |
 | `near` | n/a | `0.35` | Nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |

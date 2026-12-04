@@ -55,6 +55,8 @@ VrsRing parseRing(const std::string& s, VrsRing def) {
     if (v == "2x1") return VrsRing::k2x1;
     if (v == "2x2") return VrsRing::k2x2;
     if (v == "4x4") return VrsRing::k4x4;
+    if (v == "4x2") return VrsRing::k4x2;
+    if (v == "2x4") return VrsRing::k2x4;
     logf("config: unknown rate \"%s\", using default", v.c_str());
     return def;
 }
@@ -67,6 +69,8 @@ const char* toString(VrsRing r) {
         case VrsRing::k2x1: return "2x1";
         case VrsRing::k2x2: return "2x2";
         case VrsRing::k4x4: return "4x4";
+        case VrsRing::k4x2: return "4x2";
+        case VrsRing::k2x4: return "2x4";
     }
     return "?";
 }

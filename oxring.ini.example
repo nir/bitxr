@@ -90,7 +90,7 @@ dump_frame=0
 ; 1 = the edge straight left/right or up/down of it; corners are ~1.4).
 ; Inside inner: full rate. Between inner and outer: mid_rate. Beyond: far_rate.
 ; Rates: 1x1 (full), radial, 1x2 (full horizontal, half vertical), 2x1, 2x2,
-; 4x4. radial = coarsen along the direction away from the centre only: 2x1 at
+; 4x2, 2x4, 4x4. radial = coarsen along the direction away from the centre only: 2x1 at
 ; the left/right, 1x2 at the top/bottom, 2x2 on the diagonals (as far_rate:
 ; 4x2 / 2x4 / 4x4).
 ; Every time a mask is rebuilt, the log gets the share of each rate per eye,
@@ -114,7 +114,7 @@ center_y=-0.125
 ; Rings by viewing direction, the same for both eyes, with each eye's full-rate
 ; and mid regions stretched towards the nose so that anything at least 'near'
 ; metres away gets the same rate in both eyes (no "bad eye" on cockpit dials).
-; Rates are capped at 2x (1x1, 2x1/1x2, 2x2). No center_x.
+; Any rate (e.g. far_rate=4x4 or 2x4 for more savings at the edges). No center_x.
 inner=0.40
 outer=0.60
 mid_rate=1x2

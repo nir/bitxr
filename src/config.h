@@ -6,7 +6,7 @@ namespace oxring {
 
 // Shading rate used in a VRS ring.
 // 1x2 = full rate horizontally, half vertically (one shade per 1 wide x 2 tall).
-enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4 };
+enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4, k4x2, k2x4 };
 
 // Shape of the VRS mask.
 //   radial:    rings around each eye's own centre (per eye).
