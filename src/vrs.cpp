@@ -529,6 +529,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     bool doubleWide = false, want = false;
     DXGI_FORMAT fmt0 = DXGI_FORMAT_UNKNOWN;
     ComPtr<ID3D11Texture2D> tex;
+    char slices[48] = "";  // texture-array views (trace/timing only; they don't get VRS)
     if ((eyeW > 0 || tracing || timing) && n >= 1 && rtvs && rtvs[0]) {
         D3D11_RENDER_TARGET_VIEW_DESC rd;
         rtvs[0]->GetDesc(&rd);
@@ -548,6 +549,38 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
                 else if (eyeW > 0 && h == eyeH && w == 2 * eyeW)
                     want = doubleWide = true;
             }
+        } else if ((tracing || timing) && (rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DARRAY ||
+                                           rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY)) {
+            ComPtr<ID3D11Resource> res;
+            rtvs[0]->GetResource(&res);
+            ComPtr<ID3D11Texture2D> arr;
+            if (SUCCEEDED(res.As(&arr))) {
+                D3D11_TEXTURE2D_DESC td;
+                arr->GetDesc(&td);
+                w = (int)td.Width;
+                h = (int)td.Height;
+                samples = (int)td.SampleDesc.Count;
+                bool ms = rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY;
+                UINT first = ms ? rd.Texture2DMSArray.FirstArraySlice : rd.Texture2DArray.FirstArraySlice;
+                UINT count = ms ? rd.Texture2DMSArray.ArraySize : rd.Texture2DArray.ArraySize;
+                snprintf(slices, sizeof(slices), " array slice %u+%u of %u", first, count, td.ArraySize);
+            }
+        } else if (tracing || timing) {
+            snprintf(slices, sizeof(slices), " view dim %d", (int)rd.ViewDimension);
+        }
+    }
+    // No colour target (depth-only pass): show the depth buffer's size instead.
+    if ((tracing || timing) && w == 0 && dsv) {
+        ComPtr<ID3D11Resource> res;
+        dsv->GetResource(&res);
+        ComPtr<ID3D11Texture2D> dt;
+        if (SUCCEEDED(res.As(&dt))) {
+            D3D11_TEXTURE2D_DESC td;
+            dt->GetDesc(&td);
+            w = (int)td.Width;
+            h = (int)td.Height;
+            samples = (int)td.SampleDesc.Count;
+            if (!slices[0] && td.ArraySize > 1) snprintf(slices, sizeof(slices), " depth array of %u", td.ArraySize);
         }
     }
 
@@ -601,8 +634,8 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         }
         if (timing) {
             char key[256];
-            snprintf(key, sizeof(key), "%s%dx%d x%d [%s] depth=[%s]%s%s", doubleWide ? "pair " : want ? "eye " : "",
-                     w, h, samples, fmts, depth, names, on ? " VRS" : want ? " full rate" : "");
+            snprintf(key, sizeof(key), "%s%dx%d x%d%s [%s] depth=[%s]%s%s", doubleWide ? "pair " : want ? "eye " : "",
+                     w, h, samples, slices, fmts, depth, names, on ? " VRS" : want ? " full rate" : "");
             stampBind(ctx, key);
         }
     }
@@ -611,8 +644,8 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         int eyeIdx = want ? ++m_eyeBindIdx : 0;
         char eyeIdxStr[16] = "-";
         if (want) snprintf(eyeIdxStr, sizeof(eyeIdxStr), "%d", eyeIdx);
-        logf("trace f%d #%d eye#%s: %dx%d x%d rt=%u [%s] depth=[%s]%s tex %p ctx %p (%s) -> %s%s%s", m_traceFrame,
-             idx, eyeIdxStr, w, h, samples, n, fmts, depth, names, (void*)tex.Get(), (void*)ctx,
+        logf("trace f%d #%d eye#%s: %dx%d x%d%s rt=%u [%s] depth=[%s]%s tex %p ctx %p (%s) -> %s%s%s", m_traceFrame,
+             idx, eyeIdxStr, w, h, samples, slices, n, fmts, depth, names, (void*)tex.Get(), (void*)ctx,
              ctx->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED ? "deferred" : "immediate", decision, on ? ", " : "",
              eyeName);
         (void)fmt0;

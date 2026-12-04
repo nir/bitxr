@@ -160,7 +160,8 @@ private:
     size_t m_queries = 0;
     std::vector<PassType> m_types;
     std::unordered_map<std::string, int> m_typeIdx;
-    std::unordered_map<ID3D11DeviceContext*, bool> m_timedCtx;  // context -> deferred
+    std::unordered_map<ID3D11DeviceContext*, int> m_timedCtx;  // context -> kImmediate/kDeferred/kForeign
+    enum { kImmediate, kDeferred, kForeign };
     uint64_t m_tFrames = 0, m_tDropped = 0, m_tUnclosed = 0, m_tSkipped = 0;
     double m_tSum = 0, m_tMin = 1e30, m_tMax = 0;
     unsigned long long m_tWindowStart = 0;

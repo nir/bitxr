@@ -33,6 +33,22 @@ constexpr double kMaxGapMs = 1000.0;  // longer gaps are not a pass (e.g. a cont
 
 void Vrs::stampBind(ID3D11DeviceContext* ctx, const char* key) {
     if (!m_cur.disjoint) return;
+    auto known = m_timedCtx.find(ctx);
+    if (known == m_timedCtx.end()) {
+        // Other devices in the process (e.g. Virtual Desktop's mirror window)
+        // render on their own clock and can't use this device's queries.
+        ComPtr<ID3D11Device> dev;
+        ctx->GetDevice(&dev);
+        int kind = dev.Get() != m_device.Get()                          ? kForeign
+                   : ctx->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED ? kDeferred
+                                                                     : kImmediate;
+        known = m_timedCtx.emplace(ctx, kind).first;
+        logf("timing: context %p: %s", (void*)ctx,
+             kind == kForeign    ? "another D3D11 device (not the one the app gave OpenXR), not timed"
+             : kind == kDeferred ? "the app's device, deferred"
+                                 : "the app's device, immediate");
+    }
+    if (known->second == kForeign) return;
     if (m_cur.stamps.size() >= kMaxStampsPerFrame) {
         m_tSkipped++;
         return;
@@ -48,11 +64,6 @@ void Vrs::stampBind(ID3D11DeviceContext* ctx, const char* key) {
             return;
         }
         m_queries++;
-    }
-    if (!m_timedCtx.count(ctx)) {
-        bool deferred = ctx->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED;
-        m_timedCtx[ctx] = deferred;
-        logf("timing: app renders on context %p (%s)", (void*)ctx, deferred ? "deferred" : "immediate");
     }
     int k;
     if (auto it = m_typeIdx.find(key); it != m_typeIdx.end()) {
@@ -179,7 +190,7 @@ void Vrs::collectTiming(ID3D11DeviceContext* imm, bool) {
             }
             for (auto& [c, j] : prev) {
                 auto it = m_timedCtx.find(c);
-                if (it != m_timedCtx.end() && !it->second)
+                if (it != m_timedCtx.end() && it->second == kImmediate)
                     close(j, tEnd);  // immediate context: ends at xrEndFrame
                 else
                     m_tUnclosed++;  // last pass of a deferred context: no end stamp
@@ -207,15 +218,19 @@ void Vrs::collectTiming(ID3D11DeviceContext* imm, bool) {
 
 void Vrs::logTiming(double seconds) {
     int deferred = 0;
-    for (auto& [c, d] : m_timedCtx) deferred += d;
+    int timed = 0;
+    for (auto& [c, k] : m_timedCtx) {
+        deferred += k == kDeferred;
+        timed += k != kForeign;
+    }
     const double frames = double(m_tFrames);
     if (!m_tFrames) {
         logf("timing %.1fs: no frames timed yet (%llu dropped)", seconds, (unsigned long long)m_tDropped);
     } else {
         logf("timing %.1fs: %llu frames (%llu dropped); GPU time between binds per frame avg/min/max "
-             "%.2f/%.2f/%.2f ms; %zu context(s), %d deferred%s",
+             "%.2f/%.2f/%.2f ms; %d context(s), %d deferred%s",
              seconds, (unsigned long long)m_tFrames, (unsigned long long)m_tDropped, m_tSum / frames, m_tMin, m_tMax,
-             m_timedCtx.size(), deferred, deferred ? " (their last pass per frame is not timed)" : "");
+             timed, deferred, deferred ? " (their last pass per frame is not timed)" : "");
         if (m_tUnclosed || m_tSkipped)
             logf("timing: %llu passes not timed (no end stamp), %llu binds not stamped or lost",
                  (unsigned long long)m_tUnclosed, (unsigned long long)m_tSkipped);
