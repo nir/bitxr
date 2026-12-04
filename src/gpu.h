@@ -46,9 +46,10 @@ public:
     void end();
 
     // Alpha-blends a tint by VRS rate (from an R8_UINT mask with one texel per
-    // 16x16 tile) over dstRect of one slice of dst, in place.
+    // 16x16 tile) over dstRect of one slice of dst, in place. alpha = tint
+    // opacity for the 2x rates (4x rates get a little more).
     void overlay(ID3D11ShaderResourceView* mask, ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice,
-                 const Rect& dstRect);
+                 const Rect& dstRect, float alpha);
 
     // Whole-frame GPU timing. Call from xrBeginFrame and from xrEndFrame; no-ops
     // while timing is off. Results are collected a few frames later without
@@ -79,7 +80,7 @@ private:
         float srcRect[4];
         float dstRect[4];
         float srcTexSize[2];
-        float sharpness;
+        float alpha;
         float pad;
     };
     ID3D11RenderTargetView* rtvFor(ID3D11Texture2D* tex, DXGI_FORMAT fmt, UINT slice);

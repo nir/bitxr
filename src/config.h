@@ -27,6 +27,8 @@ struct Config {
     bool vrsRequireDepth = true;
     // Tint the image sent to the runtime by shading rate.
     bool vrsDebug = false;
+    // Opacity of that tint (2x rates; 4x rates get 1.25-1.5x this).
+    float vrsDebugAlpha = 0.12f;
 };
 
 const char* toString(VrsRing r);

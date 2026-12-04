@@ -43,3 +43,7 @@ vrs_require_depth=1
 ; 1 = tint the image sent to VD by rate: clear 1x1, blue 2x1, green 1x2,
 ; yellow 2x2, orange 4x2/2x4, red 4x4. For tuning the rings in the headset.
 vrs_debug=0
+
+; Opacity of that tint, 0.01 to 1 (2x rates; 4x rates get a bit more).
+; Low values just show where the regions are.
+vrs_debug_alpha=0.12

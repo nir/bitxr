@@ -241,7 +241,8 @@ void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
     Vrs::get().disableOn(s.gpu.context());
     s.gpu.begin();
     for (uint32_t slice = 0; slice < sc.info.arraySize; slice++)
-        s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h});
+        s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h},
+                      g.cfg.vrsDebugAlpha);
     s.gpu.end();
     Vrs::get().invalidate(s.gpu.context());
 }
@@ -283,8 +284,9 @@ void applyLiveConfig(const Config& n) {
         }
     }
     logf("config: live now stats_interval_sec=%.1f", c.statsIntervalSec);
-    logf("config: live now vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d", c.vrs,
-         c.vrsInner, c.vrsOuter, toString(c.vrsMid), toString(c.vrsFar), c.vrsRequireDepth, c.vrsDebug);
+    logf("config: live now vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d debug_alpha=%.2f",
+         c.vrs, c.vrsInner, c.vrsOuter, toString(c.vrsMid), toString(c.vrsFar), c.vrsRequireDepth, c.vrsDebug,
+         c.vrsDebugAlpha);
 }
 
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {

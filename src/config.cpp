@@ -80,6 +80,7 @@ Config loadConfig() {
     cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
+    cfg.vrsDebugAlpha = (float)atof(readString(file, L"vrs_debug_alpha", "0.12").c_str());
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -95,10 +96,12 @@ Config loadConfig() {
     cfg.statsIntervalSec = std::max(cfg.statsIntervalSec, 0.0f);
     cfg.vrsInner = std::clamp(cfg.vrsInner, 0.0f, 3.0f);
     cfg.vrsOuter = std::clamp(cfg.vrsOuter, cfg.vrsInner, 3.0f);
+    cfg.vrsDebugAlpha = std::clamp(cfg.vrsDebugAlpha, 0.01f, 1.0f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
-    logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d", cfg.vrs,
-         cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsDebug);
+    logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d debug_alpha=%.2f",
+         cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsDebug,
+         cfg.vrsDebugAlpha);
     return cfg;
 }
 
