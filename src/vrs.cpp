@@ -250,6 +250,7 @@ void Vrs::configure(const Config& cfg) {
     }
     m_cycleSec = cfg.vrsCycleSec;
     m_cycling.store(cfg.vrsCycle);
+    m_skipping.store(!cfg.vrsSkip.empty());
     if (shape) m_version++;
 }
 
@@ -729,8 +730,9 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
 
     // Everything about this bind that could tell passes apart.
     const bool cycling = m_cycling.load(std::memory_order_relaxed);
+    const bool skipping = m_skipping.load(std::memory_order_relaxed);
     char fmts[160] = "", depth[32] = "none", names[160] = "";
-    if (tracing || timing || (cycling && want)) {  // names: trace/timing only
+    if (tracing || timing || ((cycling || skipping) && want)) {  // names: trace/timing only
         char rn[64] = "", dn[64] = "";
         debugName(n && rtvs ? rtvs[0] : nullptr, rn, sizeof(rn));
         debugName(dsv, dn, sizeof(dn));
@@ -780,10 +782,21 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         eyeName = kind == kPair ? "side-by-side" : kind == kLeft ? "left eye" : "right eye";
         Mask* m = findMask(w, h, kind);
         bool skip = false;
-        if (cycling) {  // only the pass type whose turn it is
-            char key[256];
+        char key[256] = "";
+        if (cycling || skipping)
             snprintf(key, sizeof(key), "%s%s x%d [%s] depth=[%s]", doubleWide ? "pair" : "eye", slices[0] ? " array" : "",
                      samples, fmts, depth);
+        if (skipping) {  // vrs_skip: never these pass types
+            std::string k = key;
+            for (auto& c : k) c = (char)std::tolower((unsigned char)c);
+            for (auto& pat : m_cfg.vrsSkip)
+                if (k.find(pat) != std::string::npos) {
+                    skip = true;
+                    decision = "off (vrs_skip)";
+                    break;
+                }
+        }
+        if (cycling && !skip) {  // only the pass type whose turn it is
             size_t i = 0;
             while (i < m_cycleKeys.size() && m_cycleKeys[i] != key) i++;
             if (i == m_cycleKeys.size()) {

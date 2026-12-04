@@ -74,6 +74,12 @@ public:
 
     // vrs_cycle: the step shown now (0 = VRS on no pass, n = only on pass type
     // n), or -1 when not cycling. For the overlay's digits.
+    // Where eye 'eye' looks straight ahead, in [0,1] image coordinates.
+    void eyeCenter(int eye, float& cx, float& cy) {
+        std::lock_guard lock(m_mutex);
+        cx = m_cx[eye & 1];
+        cy = m_cy[eye & 1];
+    }
     int cycleStep() const { return m_cycling.load(std::memory_order_relaxed) ? m_cycleStep.load() : -1; }
 
     bool supported() const { return m_supported; }
@@ -153,6 +159,7 @@ private:
     // vrs_cycle: pass types (by formats) that qualified for VRS, in the order
     // first seen; VRS goes only on the one whose number is m_cycleStep.
     std::atomic<bool> m_cycling{false};
+    std::atomic<bool> m_skipping{false};  // vrs_skip is not empty
     std::atomic<int> m_cycleStep{0};
     std::vector<std::string> m_cycleKeys;
     std::vector<int> m_cycleCount, m_cycleLast;  // binds this frame / last frame, per type

@@ -880,8 +880,12 @@ int main(int argc, char** argv) {
                     int rw, rh;
                     auto img = readback(scImages[0][idx], 0, rw, rh);
                     int yellow = 0;
-                    for (int y = (int)(sh * 0.25); y < (int)(sh * 0.35); y += 2)
-                        for (int x = (int)(sw * 0.45); x < (int)(sw * 0.55); x += 2) {
+                    // Left eye looks straight ahead at x = l/(l+r), y = u/(u+d) of the
+                    // image; the number sits 0.2 of the height above that.
+                    const double tl = std::tan(0.95), tr = std::tan(0.80), tu = std::tan(0.85), td = std::tan(0.90);
+                    const int dx = (int)(sw * tl / (tl + tr)), dy = (int)(sh * (tu / (tu + td) - 0.2));
+                    for (int y = dy - (int)sh / 20; y < dy + (int)sh / 20; y += 2)
+                        for (int x = dx - (int)sw / 20; x < dx + (int)sw / 20; x += 2) {
                             uint32_t p = img[(size_t)y * sw + x];
                             yellow += (p & 0xff) > 200 && ((p >> 8) & 0xff) > 180 && ((p >> 16) & 0xff) < 60;
                         }
@@ -896,6 +900,31 @@ int main(int argc, char** argv) {
             CHECK(seen[0] > 0 && seen[1] > 0 && seen[2] > 0, "vrs_cycle: did not see every step");
             CHECK(seen[3] == 0, "vrs_cycle: two pass types had VRS at once");
             CHECK(digitSeen, "vrs_cycle: no yellow step number in the image");
+
+            // vrs_skip: pass B's formats are skipped, pass A still gets VRS.
+            writeIni(0, 0, false, "vrs_skip=depth=[d32f]\n");
+            for (int i = 0; i < 12; i++) {
+                Sleep(100);
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                xrEndFrame(session, &fei);
+            }
+            {
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+                double ah, av, bh, bv;
+                px = drawPass(true);
+                sameness(px, 0, 0, 64, ah, av);
+                auto pb = drawB();
+                sameness(pb, 0, 0, 64, bh, bv);
+                printf("vrs_skip=depth=[d32f]: pass A corner %.2f/%.2f (expect 1/1), pass B %.2f/%.2f (expect 0/0)\n", ah,
+                       av, bh, bv);
+                CHECK(ah > 0.95 && av > 0.95, "vrs_skip: pass A lost VRS");
+                CHECK(bh < 0.05 && bv < 0.05, "vrs_skip: skipped pass still has VRS");
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                xrEndFrame(session, &fei);
+            }
             writeIni(0);
         }
 

@@ -45,6 +45,12 @@ vrs_array_targets=1
 ; rendering (small); 0 adds none.
 vrs_trace=0
 
+; Pass types that never get VRS, comma-separated, matched (ignoring case)
+; against the pass type as vrs_cycle logs it: "[colour formats] depth=[format]".
+; Default: DCS's 3-target water geometry pass, which flickers with VRS and
+; costs ~0.1 ms anyway. Empty = skip nothing.
+vrs_skip=[RG8+RG8+RG8]
+
 ; Diagnostic, live: to find which render pass shows an artefact (e.g. water
 ; flicker). 1 = VRS on only one pass type at a time, cycling: step 0 = no pass,
 ; then pass type 1, 2, ... (each distinct set of target and depth formats that

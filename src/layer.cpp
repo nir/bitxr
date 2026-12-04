@@ -292,23 +292,34 @@ void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
     if (index >= sc.images.size()) return;
     const int w = (int)sc.info.width, h = (int)sc.info.height;
     ID3D11ShaderResourceView* mask = g.cfg.vrsDebug ? Vrs::get().maskSrvForImage(sc.images[index], w, h) : nullptr;
-    int step = Vrs::get().cycleStep();
+    // vrs_cycle's number only goes on the eye images (not on other swapchains,
+    // such as a quad layer), and only once DCS has shown which eye each one is.
+    int step = sc.eye >= 0 ? Vrs::get().cycleStep() : -1;
     if (!mask && step < 0) return;
     Vrs::Bypass bypass;
     Vrs::get().disableOn(s.gpu.context());
     s.gpu.begin();
-    // vrs_cycle: the step's number, upper middle of each eye.
-    const bool pair = w > h * 3 / 2;  // side-by-side image
+    // vrs_cycle: the step's number, in the same viewing direction for both eyes
+    // (straight ahead, a bit up), so the two copies fuse into one. Each eye's
+    // straight-ahead point is off the image centre (asymmetric lens FOV).
+    const bool pair = sc.eye == 2 && sc.info.arraySize == 1;  // side-by-side
+    auto drawDigits = [&](uint32_t slice, int eye, int x0, int ew) {
+        float cx, cy;
+        Vrs::get().eyeCenter(eye, cx, cy);
+        s.gpu.digits(sc.images[index], (DXGI_FORMAT)sc.info.format, slice, x0 + (int)(cx * ew),
+                     (int)((cy - 0.2f) * h), h / 12, step);
+    };
     for (uint32_t slice = 0; slice < sc.info.arraySize; slice++) {
         if (mask)
             s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h},
                           g.cfg.vrsDebugAlpha);
-        if (step >= 0)
-            for (int e = 0; e < (pair ? 2 : 1); e++) {
-                int ew = pair ? w / 2 : w;
-                s.gpu.digits(sc.images[index], (DXGI_FORMAT)sc.info.format, slice, e * ew + ew / 2, h * 3 / 10, h / 12,
-                             step);
-            }
+        if (step < 0) continue;
+        if (pair)
+            for (int e = 0; e < 2; e++) drawDigits(slice, e, e * (w / 2), w / 2);
+        else if (sc.eye == 2)
+            drawDigits(slice, slice < 2 ? (int)slice : 1, 0, w);  // array: slice = eye
+        else
+            drawDigits(slice, sc.eye, 0, w);
     }
     s.gpu.end();
     Vrs::get().invalidate(s.gpu.context());

@@ -48,6 +48,9 @@ struct Config {
     int vrsTrace = 0;
     // Diagnostic: VRS on one pass type at a time, cycling, with its number drawn in the view.
     bool vrsCycle = false;
+    // Pass types never given VRS: substrings matched against "[colour formats]
+    // depth=[format]" (e.g. "[RG8+RG8+RG8]", DCS's water geometry pass).
+    std::vector<std::string> vrsSkip;
     float vrsCycleSec = 2.0f;
     // Tint the image sent to the runtime by shading rate.
     bool vrsDebug = false;
