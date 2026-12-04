@@ -8,7 +8,6 @@ namespace oxring {
 enum class VrsRing { k1x1, kRadial, k2x2, k4x4 };
 
 struct Config {
-    bool enabled = true;
     // Case-insensitive substrings matched against the exe file name and the
     // OpenXR applicationName. Empty list matches nothing.
     std::vector<std::string> apps = {"DCS"};

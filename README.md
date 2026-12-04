@@ -111,8 +111,11 @@ It copies the DLL and manifest to `%LOCALAPPDATA%\oxring\layer`, creates
 `%LOCALAPPDATA%\oxring\oxring.ini` from `oxring.ini.example` if missing, and
 adds the manifest under
 `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`. Undo with
-`scripts\uninstall.ps1`. To bypass without uninstalling, set `enabled=0`, or
-set the environment variable `DISABLE_XR_APILAYER_NIR_OXRING=1`.
+`scripts\uninstall.ps1`. To turn the layer off without uninstalling, set its
+registry value to 1 (that is what "disabled" means for an implicit layer), or
+set the environment variable `DISABLE_XR_APILAYER_NIR_OXRING=1`; either way
+the loader never loads the DLL. `vrs=0` in the ini keeps it loaded but idle
+(two atomic loads per render-target bind), for live A/B comparison.
 
 After a rebuild, run `install.ps1` again to copy the new DLL (DCS must be closed).
 
@@ -124,12 +127,10 @@ instance. See [oxring.ini.example](oxring.ini.example).
 The ini is also reloaded live: save it while flying and every key except
 `apps` takes effect on the next frame (`vrs=0` vs `vrs=1` for A/B comparison).
 A background thread waits on Windows folder-change notifications, so there is
-no polling; the render thread checks one atomic counter per frame. If the
-layer started with `enabled=0` it is fully detached and needs a restart.
+no polling; the render thread checks one atomic counter per frame.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `1` | `0` turns everything off. |
 | `apps` | `DCS` | Comma-separated substrings matched against exe and app name. `*` = all. |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 | `vrs` | `1` | Foveated VRS on the main eye passes. |

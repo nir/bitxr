@@ -2,9 +2,6 @@
 ; Everything except apps applies live when you save.
 
 [oxring]
-; 0 turns the layer off.
-enabled=1
-
 ; Comma-separated, case-insensitive substrings matched against the exe name
 ; (e.g. DCS.exe) and the OpenXR application name. Use * for every app.
 apps=DCS

@@ -388,7 +388,7 @@ void Vrs::invalidate(ID3D11DeviceContext* ctx) {
 void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                              ID3D11DepthStencilView* dsv) {
     if (!m_ready) return;
-    // vrs=0 (or enabled=0): two atomic loads per bind, nothing else.
+    // vrs=0: two atomic loads per bind, nothing else.
     if (!m_wanted.load(std::memory_order_relaxed) && m_ctxOn.load(std::memory_order_relaxed) == 0) return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
 

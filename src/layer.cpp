@@ -91,7 +91,7 @@ struct State {
     Config cfg;
     ConfigWatcher watcher;
     uint64_t seenConfigGen = 0;
-    bool active = false;  // app matched and enabled
+    bool active = false;  // app matched
 
     std::unordered_map<XrSession, std::unique_ptr<Session>> sessions;
     std::unordered_map<XrSwapchain, std::unique_ptr<Swapchain>> swapchains;
@@ -140,9 +140,7 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     {
         Vrs::Bypass bypass;
         vrs = Vrs::get().init(binding->device);
-        Config vrsCfg = g.cfg;
-        vrsCfg.vrs = g.cfg.vrs && g.cfg.enabled;
-        if (vrs) Vrs::get().configure(vrsCfg);
+        if (vrs) Vrs::get().configure(g.cfg);
     }
     s->gpu.setTiming(g.cfg.statsIntervalSec > 0.0f);
     QueryPerformanceCounter(&s->windowStart);
@@ -257,7 +255,7 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
             uint32_t index = sc.acquired.front();
             sc.acquired.pop_front();
             auto sit = g.sessions.find(sc.session);
-            if (g.cfg.enabled && g.cfg.vrs && g.cfg.vrsDebug && sit != g.sessions.end() && sit->second->ok)
+            if (g.cfg.vrs && g.cfg.vrsDebug && sit != g.sessions.end() && sit->second->ok)
                 drawOverlay(*sit->second, sc, index);
         }
     }
@@ -272,9 +270,7 @@ void applyLiveConfig(const Config& n) {
     std::vector<std::string> apps = c.apps;
     c = n;
     c.apps = apps;
-    Config vrsCfg = c;
-    vrsCfg.vrs = c.vrs && c.enabled;  // enabled=0 turns everything off
-    Vrs::get().configure(vrsCfg);
+    Vrs::get().configure(c);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -286,7 +282,7 @@ void applyLiveConfig(const Config& n) {
             s->windowFrames = 0;
         }
     }
-    logf("config: live now enabled=%d stats_interval_sec=%.1f", c.enabled, c.statsIntervalSec);
+    logf("config: live now stats_interval_sec=%.1f", c.statsIntervalSec);
     logf("config: live now vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d", c.vrs,
          c.vrsInner, c.vrsOuter, toString(c.vrsMid), toString(c.vrsFar), c.vrsRequireDepth, c.vrsDebug);
 }
@@ -335,7 +331,7 @@ void logStats(Session& s, double elapsed) {
     char vrs[96];
     if (!Vrs::get().supported())
         snprintf(vrs, sizeof(vrs), "vrs unavailable");
-    else if (!g.cfg.vrs || !g.cfg.enabled)
+    else if (!g.cfg.vrs)
         snprintf(vrs, sizeof(vrs), "vrs off");
     else
         snprintf(vrs, sizeof(vrs), "vrs on, %.1f passes/frame%s", vrsPasses, g.cfg.vrsDebug ? ", overlay" : "");
@@ -441,7 +437,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
 
     std::string exe = exeName();
     std::string app = info->applicationInfo.applicationName;
-    g.active = g.cfg.enabled && appMatches(g.cfg, exe, app);
+    g.active = appMatches(g.cfg, exe, app);
     if (!g.active) return res;
 
     logInit();

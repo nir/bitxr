@@ -71,7 +71,6 @@ Config loadConfig() {
         logf("config: %ls not found, using defaults", file.c_str());
     }
 
-    cfg.enabled = readString(file, L"enabled", "1") != "0";
     cfg.statsIntervalSec = (float)atof(readString(file, L"stats_interval_sec", "0").c_str());
 
     cfg.vrs = readString(file, L"vrs", "1") != "0";
@@ -97,7 +96,7 @@ Config loadConfig() {
     cfg.vrsInner = std::clamp(cfg.vrsInner, 0.0f, 3.0f);
     cfg.vrsOuter = std::clamp(cfg.vrsOuter, cfg.vrsInner, 3.0f);
 
-    logf("config: enabled=%d apps=%s stats_interval_sec=%.1f", cfg.enabled, apps.c_str(), cfg.statsIntervalSec);
+    logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
     logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d", cfg.vrs,
          cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsDebug);
     return cfg;

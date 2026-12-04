@@ -31,4 +31,4 @@ New-ItemProperty -Path $key -Name $manifest -PropertyType DWord -Value 0 -Force 
 
 Write-Host "Registered $manifest"
 Write-Host "Log: $env:LOCALAPPDATA\oxring\oxring.log"
-Write-Host "To bypass temporarily: set enabled=0 in $ini"
+Write-Host "To compare without VRS: set vrs=0 in $ini (applies live). To turn the layer off: run uninstall.ps1."
