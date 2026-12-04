@@ -5,7 +5,8 @@
 namespace oxring {
 
 // Shading rate used in a VRS ring.
-enum class VrsRing { k1x1, kRadial, k2x2, k4x4 };
+// 1x2 = full rate horizontally, half vertically (one shade per 1 wide x 2 tall).
+enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4 };
 
 // Shape of the VRS mask.
 //   radial:    rings around each eye's own centre (per eye).
@@ -41,7 +42,7 @@ struct Config {
     bool vrsArrayTargets = true;
     VrsMask vrsMask = VrsMask::kRadial;
     // binocular: closest distance (metres) that gets the same rate in both eyes.
-    float vrsNear = 0.5f;
+    float vrsNear = 0.35f;
     // When this changes to N > 0, the next N frames' render-target binds are
     // all written to the log (size, formats, depth, order, VRS decision).
     int vrsTrace = 0;

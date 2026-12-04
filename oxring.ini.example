@@ -37,7 +37,7 @@ vrs_outer=0.75
 vrs_center_x=-0.05
 vrs_center_y=-0.08
 
-; Rates: 1x1 (full), radial, 2x2, 4x4.
+; Rates: 1x1 (full), radial, 1x2 (full horizontal, half vertical), 2x1, 2x2, 4x4.
 ; radial = coarsen along the direction away from the centre only: 2x1 at
 ; the left/right, 1x2 at the top/bottom, 2x2 on the diagonals (as vrs_far_rate:
 ; 4x2 / 2x4 / 4x4).
@@ -50,12 +50,14 @@ vrs_far_rate=2x2
 ;             eye's full-rate and mid regions stretched towards the nose so
 ;             that anything at least vrs_near metres away gets the same rate
 ;             in both eyes. Uses only 1x1, 2x1/1x2 and 2x2; ignores
-;             vrs_center_x. Each rebuilt mask is logged (share per rate) and
-;             saved as mask_*.png next to the log.
+;             vrs_center_x. Its defaults: vrs_outer=0.60 and vrs_mid_rate=1x2
+;             (one rate all round); lines set above/below override them.
+;             Each rebuilt mask is logged (share per rate) and saved as
+;             mask_*.png next to the log.
 vrs_mask=radial
 ; Binocular only: nearest distance (metres) that matches in both eyes. Cockpit
-; dials are around 0.5-0.8 m; smaller = more full-rate area towards the nose.
-vrs_near=0.5
+; dials are around 0.35-0.8 m; smaller = more full-rate area towards the nose.
+vrs_near=0.35
 
 ; 1 = only passes with a depth buffer (the 3D scene). 0 = any eye-size pass,
 ; which may include post-processing and make text/HUD blockier at the edges.

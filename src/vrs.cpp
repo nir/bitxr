@@ -152,6 +152,8 @@ const NV_PIXEL_SHADING_RATE kNvRates[Vrs::kRateCount] = {
 uint8_t ringRate(VrsRing mode, float dx, float dy, bool coarse) {
     switch (mode) {
         case VrsRing::k1x1: return Vrs::k1x1;
+        case VrsRing::k1x2: return Vrs::k1x2;
+        case VrsRing::k2x1: return Vrs::k2x1;
         case VrsRing::k2x2: return Vrs::k2x2;
         case VrsRing::k4x4: return Vrs::k4x4;
         case VrsRing::kRadial:

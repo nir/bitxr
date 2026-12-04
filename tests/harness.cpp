@@ -268,7 +268,7 @@ int main(int argc, char** argv) {
         FILE* f = fopen(timingIni.c_str(), "w");
         fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
                 downMode ? 1 : 0, dump);
-        if (binocular) fprintf(f, "vrs_mask=binocular\nvrs_near=0.3\n");
+        if (binocular) fprintf(f, "vrs_mask=binocular\nvrs_near=0.35\n");
         fclose(f);
     };
     if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode) {
@@ -745,11 +745,12 @@ int main(int argc, char** argv) {
 
         // Binocular mask, switched on live. Rings are in viewing directions from
         // the FOV tangents rt_LocateViews reports; the harness gives no eye
-        // positions, so IPD falls back to 63 mm, and vrs_near=0.3 gives a nose
-        // margin of 0.0315/0.3 = 0.105 (tan). Inner ring 0.40 x the average
-        // half-FOV 1.214 = 0.486. So at 0.55 (tan) from straight ahead each eye
-        // is full rate on the nose side (0.55 - 0.105 < 0.486) but 2x1 on the
-        // temple side, mirrored per eye.
+        // positions, so IPD falls back to 63 mm, and vrs_near=0.35 gives a nose
+        // margin of 0.0315/0.35 = 0.09 (tan). Inner ring 0.40 x the average
+        // half-FOV 1.214 = 0.486, outer (binocular default 0.60) 0.728. So at
+        // 0.55 (tan) from straight ahead each eye is full rate on the nose side
+        // (0.55 - 0.09 < 0.486) but 1x2 (the binocular default mid rate) on the
+        // temple side, mirrored per eye; at 0.85 on the temple side it is 2x2.
         if (binoMode && !doubleWide) {
             writeIni(0, 0, true);
             for (int i = 0; i < 12; i++) {  // let the watcher pick it up (debounced)
@@ -772,12 +773,12 @@ int main(int argc, char** argv) {
             px = drawPass(true);  // first bind of the frame, not a swapchain image: left eye
             sameness(px, (col(0, 0.55) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
             sameness(px, (col(0, -0.55) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
-            sameness(px, 0, 0, 64, kh, kv);
-            printf("vrs binocular left: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 1/0), corner %.2f/%.2f "
-                   "(expect 1/1)\n", nh, nv, th2, tv, kh, kv);
+            sameness(px, (col(0, -0.85) - 16) & ~1, (y - 16) & ~1, 32, kh, kv);
+            printf("vrs binocular left: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 0/1), far temporal "
+                   "%.2f/%.2f (expect 1/1)\n", nh, nv, th2, tv, kh, kv);
             CHECK(nh < 0.05 && nv < 0.05, "binocular: left nasal side not full rate");
-            CHECK(th2 > 0.95 && tv < 0.05, "binocular: left temporal side not 2x1");
-            CHECK(kh > 0.95 && kv > 0.95, "binocular: left corner not 2x2");
+            CHECK(th2 < 0.05 && tv > 0.95, "binocular: left temporal side not 1x2");
+            CHECK(kh > 0.95 && kv > 0.95, "binocular: left far temporal not 2x2");
             D3D11_RENDER_TARGET_VIEW_DESC rd = {};
             rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
             rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
@@ -786,10 +787,10 @@ int main(int argc, char** argv) {
             px = drawPassTo(rightRtv.Get(), scImages[1][0], true);
             sameness(px, (col(1, -0.55) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
             sameness(px, (col(1, 0.55) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
-            printf("vrs binocular right: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 1/0)\n", nh, nv, th2,
+            printf("vrs binocular right: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 0/1)\n", nh, nv, th2,
                    tv);
             CHECK(nh < 0.05 && nv < 0.05, "binocular: right nasal side not full rate");
-            CHECK(th2 > 0.95 && tv < 0.05, "binocular: right temporal side not 2x1");
+            CHECK(th2 < 0.05 && tv > 0.95, "binocular: right temporal side not 1x2");
             std::string log;
             if (FILE* f = fopen((outDir + "\\oxring.log").c_str(), "rb")) {
                 char buf[4096];

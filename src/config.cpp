@@ -50,6 +50,8 @@ VrsRing parseRing(const std::string& s, VrsRing def) {
     std::string v = lower(trim(s));
     if (v == "1x1" || v == "full") return VrsRing::k1x1;
     if (v == "radial") return VrsRing::kRadial;
+    if (v == "1x2") return VrsRing::k1x2;
+    if (v == "2x1") return VrsRing::k2x1;
     if (v == "2x2") return VrsRing::k2x2;
     if (v == "4x4") return VrsRing::k4x4;
     logf("config: unknown rate \"%s\", using default", v.c_str());
@@ -60,6 +62,8 @@ const char* toString(VrsRing r) {
     switch (r) {
         case VrsRing::k1x1: return "1x1";
         case VrsRing::kRadial: return "radial";
+        case VrsRing::k1x2: return "1x2";
+        case VrsRing::k2x1: return "2x1";
         case VrsRing::k2x2: return "2x2";
         case VrsRing::k4x4: return "4x4";
     }
@@ -76,18 +80,21 @@ Config loadConfig() {
     cfg.statsIntervalSec = (float)atof(readString(file, L"stats_interval_sec", "0").c_str());
 
     cfg.vrs = readString(file, L"vrs", "1") != "0";
-    cfg.vrsInner = (float)atof(readString(file, L"vrs_inner", "0.40").c_str());
-    cfg.vrsOuter = (float)atof(readString(file, L"vrs_outer", "0.75").c_str());
-    cfg.vrsMid = parseRing(readString(file, L"vrs_mid_rate", "radial"), VrsRing::kRadial);
-    cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
-    cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
-    cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";
     {
         std::string m = lower(trim(readString(file, L"vrs_mask", "radial")));
         cfg.vrsMask = m == "binocular" ? VrsMask::kBinocular : VrsMask::kRadial;
         if (m != "binocular" && m != "radial") logf("config: vrs_mask=%s unknown, using radial", m.c_str());
     }
-    cfg.vrsNear = (float)atof(readString(file, L"vrs_near", "0.5").c_str());
+    // The binocular mask has its own defaults: a tighter mid ring of 1x2 only.
+    const bool bino = cfg.vrsMask == VrsMask::kBinocular;
+    cfg.vrsInner = (float)atof(readString(file, L"vrs_inner", "0.40").c_str());
+    cfg.vrsOuter = (float)atof(readString(file, L"vrs_outer", bino ? "0.60" : "0.75").c_str());
+    cfg.vrsMid = parseRing(readString(file, L"vrs_mid_rate", bino ? "1x2" : "radial"),
+                           bino ? VrsRing::k1x2 : VrsRing::kRadial);
+    cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
+    cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
+    cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";
+    cfg.vrsNear = (float)atof(readString(file, L"vrs_near", "0.35").c_str());
     cfg.vrsCenterX = (float)atof(readString(file, L"vrs_center_x", "-0.05").c_str());
     cfg.vrsCenterY = (float)atof(readString(file, L"vrs_center_y", "-0.08").c_str());
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
