@@ -48,6 +48,11 @@ vrs_far_rate=2x2
 ; which may include post-processing and make text/HUD blockier at the edges.
 vrs_require_depth=1
 
+; 1 = also passes that render into one eye-size slice of a texture array. DCS's
+; main geometry pass (5 RG8 targets) works that way and is its most expensive
+; pass. Each eye is told apart by its depth buffer. 0 = skip them.
+vrs_array_targets=1
+
 ; Diagnostics, live. 1 = log every render-target bind of the next frame, 2 =
 ; of the next 3 frames (size, formats, depth, names, VRS decision); change the
 ; value to log again. 3 = per-pass GPU timing: a timestamp at every bind,

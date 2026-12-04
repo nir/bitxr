@@ -29,6 +29,9 @@ struct Config {
     // Only apply to render targets that have a depth buffer bound (skips most
     // post-processing and UI passes).
     bool vrsRequireDepth = true;
+    // Also VRS eye-size passes that render into one slice of a texture array
+    // (DCS's main geometry pass).
+    bool vrsArrayTargets = true;
     // When this changes to N > 0, the next N frames' render-target binds are
     // all written to the log (size, formats, depth, order, VRS decision).
     int vrsTrace = 0;

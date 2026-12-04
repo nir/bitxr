@@ -215,7 +215,7 @@ void Vrs::shutdown() {
     m_timing = false;
     releaseTiming();
     m_imageEye.clear();
-    m_frameTex[0] = m_frameTex[1] = nullptr;
+    memset(m_frameKey, 0, sizeof(m_frameKey));
     releaseMasks();
     m_device.Reset();
     m_supported = false;
@@ -235,6 +235,7 @@ void Vrs::configure(const Config& cfg) {
     m_timingWanted = cfg.vrsTrace == 3;
     m_cfg = cfg;
     m_wanted.store(cfg.vrs, std::memory_order_relaxed);
+    m_arrayTargets.store(cfg.vrsArrayTargets, std::memory_order_relaxed);
     if (shape) m_version++;
 }
 
@@ -265,13 +266,13 @@ void Vrs::setImageEye(ID3D11Texture2D* image, int eye) {
 void Vrs::forgetImage(ID3D11Texture2D* image) {
     std::lock_guard lock(m_mutex);
     m_imageEye.erase(image);
-    for (auto& t : m_frameTex)
+    for (auto& t : m_frameKey[0])
         if (t == image) t = nullptr;
 }
 
 void Vrs::beginFrame() {
     std::lock_guard lock(m_mutex);
-    m_frameTex[0] = m_frameTex[1] = nullptr;
+    memset(m_frameKey, 0, sizeof(m_frameKey));
     m_bindIdx = m_eyeBindIdx = 0;
     if (m_traceLeft > 0) {
         m_traceLeft--;
@@ -286,16 +287,20 @@ void Vrs::beginFrame() {
     }
 }
 
-int Vrs::eyeOf(ID3D11Texture2D* tex, const char** how) {
+int Vrs::eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how) {
     if (auto it = m_imageEye.find(tex); it != m_imageEye.end()) {
         *how = "swapchain image";
         return m_lastEye = it->second;
     }
-    *how = "bind order";
+    // A pass's depth buffer tells the eyes apart even when both eyes reuse one
+    // colour target (DCS's geometry pass reuses its G-buffer array).
+    const void* key = depthKey ? depthKey : tex;
+    const void** seen = m_frameKey[depthKey ? 1 : 0];
+    *how = depthKey ? "depth bind order" : "bind order";
     for (int e = 0; e < 2; e++) {
-        if (m_frameTex[e] == tex) return m_lastEye = e;
-        if (!m_frameTex[e]) {
-            m_frameTex[e] = tex;
+        if (seen[e] == key) return m_lastEye = e;
+        if (!seen[e]) {
+            seen[e] = key;
             return m_lastEye = e;
         }
     }
@@ -523,6 +528,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         m_ctxOn.load(std::memory_order_relaxed) == 0)
         return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
+    const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
 
     // Is this one of the main eye passes? (No lock needed: the RT checks only.)
     int w = 0, h = 0, samples = 1;
@@ -549,8 +555,8 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
                 else if (eyeW > 0 && h == eyeH && w == 2 * eyeW)
                     want = doubleWide = true;
             }
-        } else if ((tracing || timing) && (rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DARRAY ||
-                                           rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY)) {
+        } else if (rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DARRAY ||
+                   rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY) {
             ComPtr<ID3D11Resource> res;
             rtvs[0]->GetResource(&res);
             ComPtr<ID3D11Texture2D> arr;
@@ -564,6 +570,11 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
                 UINT first = ms ? rd.Texture2DMSArray.FirstArraySlice : rd.Texture2DArray.FirstArraySlice;
                 UINT count = ms ? rd.Texture2DMSArray.ArraySize : rd.Texture2DArray.ArraySize;
                 snprintf(slices, sizeof(slices), " array slice %u+%u of %u", first, count, td.ArraySize);
+                // One slice of an eye-size array: renders like a plain eye target.
+                if (eyeW > 0 && count == 1 && w == eyeW && h == eyeH && arrayTargets) {
+                    want = true;
+                    tex = arr;
+                }
             }
         } else if (tracing || timing) {
             snprintf(slices, sizeof(slices), " view dim %d", (int)rd.ViewDimension);
@@ -594,7 +605,19 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     bool on = false;
     if (want && m_cfg.vrs && (dsv || !m_cfg.vrsRequireDepth)) {
         how = "pair";
-        int kind = doubleWide ? kPair : eyeOf(tex.Get(), &how);
+        // Depth buffer (+ array slice) of this pass, to tell the eyes apart.
+        const void* depthKey = nullptr;
+        if (dsv && !doubleWide) {
+            ComPtr<ID3D11Resource> dres;
+            dsv->GetResource(&dres);
+            D3D11_DEPTH_STENCIL_VIEW_DESC dd;
+            dsv->GetDesc(&dd);
+            UINT slice = dd.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DARRAY     ? dd.Texture2DArray.FirstArraySlice
+                         : dd.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY ? dd.Texture2DMSArray.FirstArraySlice
+                                                                                    : 0;
+            depthKey = (const char*)dres.Get() + (slice & 15);  // resources are 16-byte aligned
+        }
+        int kind = doubleWide ? kPair : eyeOf(tex.Get(), depthKey, &how);
         eyeName = kind == kPair ? "side-by-side" : kind == kLeft ? "left eye" : "right eye";
         Mask* m = findMask(w, h, kind);
         if (m && m->srrv) {

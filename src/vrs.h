@@ -103,7 +103,7 @@ private:
     Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only
     void fill(Mask& m, int w, int h, int kind);
-    int eyeOf(ID3D11Texture2D* tex, const char** how);  // m_mutex held
+    int eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how);  // m_mutex held
     void setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv);
     void releaseMasks();
     // Per-pass GPU timing (vrs_trace=3), see vrs_timing.cpp. m_mutex held.
@@ -120,6 +120,7 @@ private:
     // Fast exit for the hook: VRS switched off and no context still has it on.
     std::atomic<bool> m_wanted{false};
     std::atomic<int> m_ctxOn{0};
+    std::atomic<bool> m_arrayTargets{true};
 
     Config m_cfg;
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes
@@ -128,7 +129,9 @@ private:
 
     std::map<std::tuple<int, int, int>, Mask> m_masks;
     std::unordered_map<ID3D11Texture2D*, int> m_imageEye;  // swapchain image -> eye
-    ID3D11Texture2D* m_frameTex[2] = {};                    // eye-size targets seen this frame, in order
+    // Eye-size targets seen this frame, in bind order (first = left eye): keyed
+    // by depth buffer (+ slice) when the pass has one, else by colour texture.
+    const void* m_frameKey[2][2] = {};
     int m_lastEye = 0;
     // Frame trace (vrs_trace): frames left to trace, and per-frame counters.
     int m_traceLeft = 0;

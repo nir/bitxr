@@ -79,6 +79,7 @@ Config loadConfig() {
     cfg.vrsMid = parseRing(readString(file, L"vrs_mid_rate", "radial"), VrsRing::kRadial);
     cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
+    cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";
     cfg.vrsCenterX = (float)atof(readString(file, L"vrs_center_x", "-0.05").c_str());
     cfg.vrsCenterY = (float)atof(readString(file, L"vrs_center_y", "-0.08").c_str());
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
@@ -104,9 +105,9 @@ Config loadConfig() {
     cfg.vrsCenterY = std::clamp(cfg.vrsCenterY, -0.5f, 0.5f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
-    logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d debug=%d debug_alpha=%.2f "
+    logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
          "center_x=%.3f center_y=%.3f",
-         cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsDebug,
+         cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,
          cfg.vrsDebugAlpha, cfg.vrsCenterX, cfg.vrsCenterY);
     return cfg;
 }

@@ -574,6 +574,68 @@ int main(int argc, char** argv) {
 
         writeBmp(outDir + "\\vrs_corner.bmp", drawPass(true), sw, 0, 0, 256, 256);
 
+        // DCS-style geometry pass: both eyes render into slice 0 of one eye-size
+        // texture array, each eye with its own depth buffer. The depth buffer
+        // tells the eyes apart: the second one gets the right eye's rings.
+        {
+            XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+            xrBeginFrame(session, &fbi);  // new frame: bind order starts over
+            D3D11_TEXTURE2D_DESC ad = {};
+            ad.Width = sw;
+            ad.Height = sh;
+            ad.MipLevels = 1;
+            ad.ArraySize = 5;
+            ad.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            ad.SampleDesc.Count = 1;
+            ad.BindFlags = D3D11_BIND_RENDER_TARGET;
+            ComPtr<ID3D11Texture2D> arr, depthR;
+            g_device->CreateTexture2D(&ad, nullptr, &arr);
+            td.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+            td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+            g_device->CreateTexture2D(&td, nullptr, &depthR);
+            ComPtr<ID3D11DepthStencilView> dsvR;
+            g_device->CreateDepthStencilView(depthR.Get(), nullptr, &dsvR);
+            D3D11_RENDER_TARGET_VIEW_DESC sd = {};
+            sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            sd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+            sd.Texture2DArray.FirstArraySlice = 0;
+            sd.Texture2DArray.ArraySize = 1;
+            ComPtr<ID3D11RenderTargetView> sliceRtv;
+            g_device->CreateRenderTargetView(arr.Get(), &sd, &sliceRtv);
+            auto drawSlice = [&](ID3D11DepthStencilView* d) {
+                ID3D11RenderTargetView* r = sliceRtv.Get();
+                g_ctx->OMSetRenderTargets(1, &r, d);
+                const float black[4] = {0, 0, 0, 0};
+                g_ctx->ClearRenderTargetView(r, black);
+                g_ctx->ClearDepthStencilView(d, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+                D3D11_VIEWPORT vp = {0, 0, (float)sw, (float)sh, 0, 1};
+                g_ctx->RSSetViewports(1, &vp);
+                g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                g_ctx->IASetInputLayout(nullptr);
+                g_ctx->VSSetShader(tvs.Get(), nullptr, 0);
+                g_ctx->PSSetShader(tps.Get(), nullptr, 0);
+                g_ctx->Draw(3, 0);
+                ID3D11RenderTargetView* none = nullptr;
+                g_ctx->OMSetRenderTargets(1, &none, nullptr);
+                int rw, rh;
+                return readback(arr.Get(), 0, rw, rh);
+            };
+            const int mid = (int)(0.575 * sw * 0.5);
+            px = drawSlice(dsv.Get());  // left eye
+            sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
+            sameness(px, (ecx - mid - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
+            printf("vrs array slice, left depth: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 1/0)\n", ch,
+                   cv, mh, mv);
+            CHECK(ch < 0.05 && cv < 0.05 && mh > 0.95 && mv < 0.05, "array slice: left eye rings wrong");
+            px = drawSlice(dsvR.Get());  // right eye: other depth buffer
+            const int rcx = (int)sw - ecx;
+            sameness(px, (rcx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
+            sameness(px, (rcx + mid - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
+            printf("vrs array slice, right depth: centre %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 1/0)\n",
+                   ch, cv, mh, mv);
+            CHECK(ch < 0.05 && cv < 0.05 && mh > 0.95 && mv < 0.05, "array slice: right eye rings wrong");
+        }
+
         // Rendering straight into the right eye's swapchain image: the hook knows
         // that image is the right eye, so the rings are centred on the right eye's
         // (mirrored) centre.
