@@ -44,6 +44,8 @@ std::wstring configPath() {
     return dataDir() + L"\\oxring.ini";
 }
 
+const char* toString(VrsMask m) { return m == VrsMask::kBinocular ? "binocular" : "radial"; }
+
 VrsRing parseRing(const std::string& s, VrsRing def) {
     std::string v = lower(trim(s));
     if (v == "1x1" || v == "full") return VrsRing::k1x1;
@@ -80,6 +82,12 @@ Config loadConfig() {
     cfg.vrsFar = parseRing(readString(file, L"vrs_far_rate", "2x2"), VrsRing::k2x2);
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
     cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";
+    {
+        std::string m = lower(trim(readString(file, L"vrs_mask", "radial")));
+        cfg.vrsMask = m == "binocular" ? VrsMask::kBinocular : VrsMask::kRadial;
+        if (m != "binocular" && m != "radial") logf("config: vrs_mask=%s unknown, using radial", m.c_str());
+    }
+    cfg.vrsNear = (float)atof(readString(file, L"vrs_near", "0.5").c_str());
     cfg.vrsCenterX = (float)atof(readString(file, L"vrs_center_x", "-0.05").c_str());
     cfg.vrsCenterY = (float)atof(readString(file, L"vrs_center_y", "-0.08").c_str());
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
@@ -107,12 +115,14 @@ Config loadConfig() {
     cfg.vrsCenterX = std::clamp(cfg.vrsCenterX, -0.5f, 0.5f);
     cfg.vrsCenterY = std::clamp(cfg.vrsCenterY, -0.5f, 0.5f);
     cfg.downsampleScale = std::clamp(cfg.downsampleScale, 0.25f, 1.0f);
+    cfg.vrsNear = std::clamp(cfg.vrsNear, 0.2f, 100.0f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
     logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
          "center_x=%.3f center_y=%.3f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,
          cfg.vrsDebugAlpha, cfg.vrsCenterX, cfg.vrsCenterY);
+    logf("config: vrs_mask=%s vrs_near=%.2f", toString(cfg.vrsMask), cfg.vrsNear);
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
     return cfg;

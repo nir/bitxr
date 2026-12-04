@@ -261,13 +261,17 @@ int main(int argc, char** argv) {
     // OXRING_HARNESS_DOWNSAMPLE: same ini with downsample=1; the test also
     // switches dump_frame on once.
     const bool downMode = getenv("OXRING_HARNESS_DOWNSAMPLE") != nullptr;
-    auto writeIni = [&](int trace, int dump = 0) {
+    // OXRING_HARNESS_BINOCULAR (with OXRING_HARNESS_VRS): starts with the radial
+    // mask, then switches the ini to vrs_mask=binocular live.
+    const bool binoMode = getenv("OXRING_HARNESS_BINOCULAR") != nullptr;
+    auto writeIni = [&](int trace, int dump = 0, bool binocular = false) {
         FILE* f = fopen(timingIni.c_str(), "w");
         fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
                 downMode ? 1 : 0, dump);
+        if (binocular) fprintf(f, "vrs_mask=binocular\nvrs_near=0.3\n");
         fclose(f);
     };
-    if (getenv("OXRING_HARNESS_TIMING") || downMode) {
+    if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode) {
         writeIni(0);
         SetEnvironmentVariableA("OXRING_CONFIG", timingIni.c_str());
     }
@@ -737,6 +741,67 @@ int main(int argc, char** argv) {
                    ch, cv, mh, mv);
             CHECK(ch < 0.05 && cv < 0.05, "right eye: centre is not full rate");
             CHECK(mh > 0.95 && mv < 0.05, "right eye: mid ring is not 2x1");
+        }
+
+        // Binocular mask, switched on live. Rings are in viewing directions from
+        // the FOV tangents rt_LocateViews reports; the harness gives no eye
+        // positions, so IPD falls back to 63 mm, and vrs_near=0.3 gives a nose
+        // margin of 0.0315/0.3 = 0.105 (tan). Inner ring 0.40 x the average
+        // half-FOV 1.214 = 0.486. So at 0.55 (tan) from straight ahead each eye
+        // is full rate on the nose side (0.55 - 0.105 < 0.486) but 2x1 on the
+        // temple side, mirrored per eye.
+        if (binoMode && !doubleWide) {
+            writeIni(0, 0, true);
+            for (int i = 0; i < 12; i++) {  // let the watcher pick it up (debounced)
+                Sleep(100);
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                xrEndFrame(session, &fei);
+            }
+            XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+            xrBeginFrame(session, &fbi);
+            const double hy = 0.5 * (std::tan(0.85) + std::tan(0.90));
+            const double dirY = -0.08 * 2 * hy;  // default vrs_center_y
+            const int y = (int)((std::tan(0.85) - dirY) / (std::tan(0.85) + std::tan(0.90)) * sh);
+            auto col = [&](int eye, double t) {  // image column of direction tan t
+                double l = eye == 0 ? -std::tan(0.95) : -std::tan(0.80), r = eye == 0 ? std::tan(0.80) : std::tan(0.95);
+                return (int)((t - l) / (r - l) * sw);
+            };
+            double nh, nv, th2, tv;
+            px = drawPass(true);  // first bind of the frame, not a swapchain image: left eye
+            sameness(px, (col(0, 0.55) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
+            sameness(px, (col(0, -0.55) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
+            sameness(px, 0, 0, 64, kh, kv);
+            printf("vrs binocular left: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 1/0), corner %.2f/%.2f "
+                   "(expect 1/1)\n", nh, nv, th2, tv, kh, kv);
+            CHECK(nh < 0.05 && nv < 0.05, "binocular: left nasal side not full rate");
+            CHECK(th2 > 0.95 && tv < 0.05, "binocular: left temporal side not 2x1");
+            CHECK(kh > 0.95 && kv > 0.95, "binocular: left corner not 2x2");
+            D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+            rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            ComPtr<ID3D11RenderTargetView> rightRtv;
+            g_device->CreateRenderTargetView(scImages[1][0], &rd, &rightRtv);
+            px = drawPassTo(rightRtv.Get(), scImages[1][0], true);
+            sameness(px, (col(1, -0.55) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
+            sameness(px, (col(1, 0.55) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
+            printf("vrs binocular right: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 1/0)\n", nh, nv, th2,
+                   tv);
+            CHECK(nh < 0.05 && nv < 0.05, "binocular: right nasal side not full rate");
+            CHECK(th2 > 0.95 && tv < 0.05, "binocular: right temporal side not 2x1");
+            std::string log;
+            if (FILE* f = fopen((outDir + "\\oxring.log").c_str(), "rb")) {
+                char buf[4096];
+                size_t n;
+                while ((n = fread(buf, 1, sizeof(buf), f)) > 0) log.append(buf, n);
+                fclose(f);
+            }
+            CHECK(log.find("mask binocular L") != std::string::npos, "binocular: no mask share line in the log");
+            WIN32_FIND_DATAA fd;
+            HANDLE fh = FindFirstFileA((outDir + "\\mask_binocular_*.png").c_str(), &fd);
+            CHECK(fh != INVALID_HANDLE_VALUE, "binocular: no mask PNG");
+            if (fh != INVALID_HANDLE_VALUE) FindClose(fh);
         }
 
     // 7. Per-pass GPU timing (vrs_trace=3), switched on and off live. Each frame

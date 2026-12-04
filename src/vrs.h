@@ -11,6 +11,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <vector>
+#include <vector>
 
 #include "config.h"
 
@@ -40,6 +41,9 @@ public:
     void setEyeSize(int w, int h);
     // Projection centre of each eye in [0,1] image coordinates (from the FOV).
     void setEyeCenters(float cxL, float cyL, float cxR, float cyR);
+    // Per-eye FOV as tangents {left, right, up, down} (left/down negative) and
+    // the distance between the eyes in metres, for vrs_mask=binocular.
+    void setEyeGeometry(const float tan[2][4], float ipd);
     // Tells the hook which eye a swapchain image shows, so an app that renders
     // straight into per-eye swapchain images gets the right eye's mask.
     void setImageEye(ID3D11Texture2D* image, int eye);
@@ -103,6 +107,9 @@ private:
     Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only
     void fill(Mask& m, int w, int h, int kind);
+    void reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind);
+    void fillRadial(std::vector<uint8_t>& px, int tw, int th, int w, int h, int kind);
+    void fillBinocular(std::vector<uint8_t>& px, int tw, int th, int w, int h, int kind);
     int eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how);  // m_mutex held
     void setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv);
     void releaseMasks();
@@ -126,6 +133,10 @@ private:
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes
     std::atomic<int> m_eyeW{0}, m_eyeH{0};
     float m_cx[2] = {0.5f, 0.5f}, m_cy[2] = {0.5f, 0.5f};
+    float m_tan[2][4] = {};
+    float m_ipd = 0.063f;
+    bool m_haveGeometry = false;
+    bool m_loggedBinocular = false;
 
     std::map<std::tuple<int, int, int>, Mask> m_masks;
     std::unordered_map<ID3D11Texture2D*, int> m_imageEye;  // swapchain image -> eye

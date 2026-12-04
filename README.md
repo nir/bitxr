@@ -58,7 +58,23 @@ direction lens distortion and VD's encoder already blur most.
 
 Each eye's rings are centred on where that eye looks straight ahead, computed
 from its FOV (`xrLocateViews`; the lenses' FOV is asymmetric, so that point is
-off-centre towards the nose), plus `vrs_center_x` / `vrs_center_y`. To pick
+off-centre towards the nose), plus `vrs_center_x` / `vrs_center_y`.
+
+With `vrs_mask=binocular` the rings are instead defined by viewing direction
+(the tangent of the angle from straight ahead, from each eye's FOV), the same
+for both eyes, and each eye's full-rate and mid regions are stretched towards
+the nose by the parallax of an object at `vrs_near` metres: (IPD/2)/near, with
+the IPD taken from the eye positions VD reports. A cockpit dial at least that
+far away then gets the same rate in both eyes, instead of 1x1 in one eye and
+2x2 in the other. This mask uses only 1x1, 2x1/1x2 and 2x2 (4x rates are capped
+to 2x), and `vrs_center_x` is ignored (`vrs_center_y` still applies).
+
+Whenever a mask is (re)built, the log gets one line per eye with the share of
+the image at each rate, and a colour-coded PNG of the mask
+(`mask_<radial|binocular>_<L|R|pair>_<w>x<h>.png`, one 4x4 block per 16x16
+tile, colours as the debug tint, dark grey = 1x1) is written next to the log.
+
+To pick
 the right eye the hook needs to know which eye a render target belongs to:
 
 - a side-by-side image: left half left eye, right half right eye;
@@ -149,6 +165,8 @@ no polling; the render thread checks one atomic counter per frame.
 | `vrs` | `1` | Foveated VRS on the main eye passes. |
 | `vrs_inner`, `vrs_outer` | `0.40`, `0.75` | Ring radii as a fraction of the half-image (1 = the edge straight out from the centre). |
 | `vrs_center_x`, `vrs_center_y` | `-0.05`, `-0.08` | Shift the eye centres, as a fraction of the image: x towards the nose (mirrored per eye; negative = outwards), y up (negative = down). |
+| `vrs_mask` | `radial` | `radial`: rings around each eye's own centre. `binocular`: rings by viewing direction, stretched towards the nose so both eyes get the same rate (1x1, 2x1/1x2, 2x2 only). |
+| `vrs_near` | `0.5` | Binocular mask only: the nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
 | `vrs_mid_rate`, `vrs_far_rate` | `radial`, `2x2` | `1x1`, `radial`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |
 | `vrs_array_targets` | `1` | Also VRS eye-size passes that render into one slice of a texture array (DCS's main geometry pass). Eyes are told apart by depth buffer. |

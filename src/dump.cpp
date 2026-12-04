@@ -112,4 +112,24 @@ bool dumpPng(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* te
     return true;
 }
 
+void dumpMaskPng(const std::vector<uint8_t>& rates, int tw, int th, int scale, const std::wstring& path) {
+    // BGRA, by rate: 1x1, 2x1, 1x2, 2x2, 4x2, 2x4, 4x4.
+    static const uint8_t kColour[7][3] = {{60, 60, 60},  {255, 80, 40}, {60, 200, 60}, {40, 220, 240},
+                                          {20, 140, 255}, {20, 140, 255}, {40, 40, 230}};
+    int w = tw * scale, h = th * scale;
+    std::vector<uint8_t> bgra((size_t)w * h * 4);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t r = rates[(size_t)(y / scale) * tw + x / scale];
+            const uint8_t* c = kColour[r < 7 ? r : 6];
+            uint8_t* p = &bgra[((size_t)y * w + x) * 4];
+            bool edge = (x % scale == 0) || (y % scale == 0);  // faint tile grid
+            p[0] = edge ? c[0] * 3 / 4 : c[0];
+            p[1] = edge ? c[1] * 3 / 4 : c[1];
+            p[2] = edge ? c[2] * 3 / 4 : c[2];
+            p[3] = 255;
+        }
+    std::thread(writePng, std::move(bgra), w, h, path).detach();
+}
+
 }  // namespace oxring

@@ -374,6 +374,19 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
         fovCenter(views[0].fov, cxL, cyL);
         fovCenter(views[1].fov, cxR, cyR);
         Vrs::get().setEyeCenters(cxL, cyL, cxR, cyR);
+        float tan[2][4];
+        for (int e = 0; e < 2; e++) {
+            const XrFovf& f = views[e].fov;
+            tan[e][0] = std::tan(f.angleLeft);
+            tan[e][1] = std::tan(f.angleRight);
+            tan[e][2] = std::tan(f.angleUp);
+            tan[e][3] = std::tan(f.angleDown);
+        }
+        const XrVector3f& p0 = views[0].pose.position;
+        const XrVector3f& p1 = views[1].pose.position;
+        float ipd = std::sqrt((p1.x - p0.x) * (p1.x - p0.x) + (p1.y - p0.y) * (p1.y - p0.y) +
+                              (p1.z - p0.z) * (p1.z - p0.z));
+        Vrs::get().setEyeGeometry(tan, ipd);
     }
     return res;
 }
