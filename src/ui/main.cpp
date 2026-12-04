@@ -432,6 +432,11 @@ double now() {
 
 void loadFromDisk(App& a) {
     a.cfg = loadConfig();
+    if (a.cfg.vrsMask != VrsMask::kBinocular) {
+        // The app only offers the binocular mask: select it (its own section keeps its settings).
+        writeKey(L"oxring", L"vrs_mask", toString(VrsMask::kBinocular));
+        a.cfg = loadConfig();
+    }
     a.iniTime = fileTime(iniPath());
     a.pending = false;
 }
@@ -743,20 +748,17 @@ void foveationTop(App& a, float width) {
     endCard(pc);
 }
 
-// Mask choice, "show in VR" and the sliders: the scrolling part.
+// "Show in VR" and the sliders of the binocular mask: the scrolling part.
 void foveationControls(App& a, float width) {
     Config& c = a.cfg;
-    bool bino = c.vrsMask == VrsMask::kBinocular;
     CardScope sc = beginCard(width);
     float inner = width - S(52);
     ImVec2 row = ImGui::GetCursorScreenPos();
-    const char* masks[] = {"Radial", "Binocular"};
-    int sel = segmented("mask", masks, 2, bino ? 1 : 0);
-    if (sel != (bino ? 1 : 0)) {
-        selectMask(a, sel ? VrsMask::kBinocular : VrsMask::kRadial);
-        bino = sel == 1;
+    {
+        ImGui::SetCursorScreenPos(ImVec2(row.x, row.y + S(10)));
+        sectionLabel("BINOCULAR MASK");
     }
-    ImVec2 after = ImGui::GetCursorScreenPos();
+    ImVec2 after(row.x, row.y + S(40));
     {
         // "Show in VR" switch at the right end of the same row.
         const char* label = "Show in VR";
@@ -782,10 +784,8 @@ void foveationControls(App& a, float width) {
     // Help line: the hovered control's help, else what the mask does. Two lines tall, so nothing jumps.
     {
         const char* text = a.help ? a.help
-                           : bino ? "Rings by viewing direction, the same for both eyes, widened towards the nose so "
-                                    "that a cockpit dial is never sharp in one eye and coarse in the other."
-                                  : "Rings around each eye's own centre; the middle ring coarsens only along the "
-                                    "direction away from the centre.";
+                                  : "Rings by viewing direction, the same for both eyes, widened towards the nose so "
+                                    "that a cockpit dial is never sharp in one eye and coarse in the other.";
         ImVec2 p = ImGui::GetCursorScreenPos();
         float lineH = ImGui::GetTextLineHeightWithSpacing();
         ImGui::Dummy(ImVec2(0, S(4)));
@@ -805,15 +805,10 @@ void foveationControls(App& a, float width) {
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
     ch |= sliderRow(a, "Vertical centre", "Vertical centre: moves the rings up (positive) or down. Slightly down suits a cockpit.",
                     "##cy", &c.vrsCenterY, -0.3f, 0.3f, "%.2f", inner);
-    if (bino)
-        ch |= sliderRow(a, "Nearest matched distance",
-                        "Nearest matched distance: anything at least this far away (metres) gets the same rate in both "
-                        "eyes. Smaller widens the sharp area towards the nose.",
-                        "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
-    else
-        ch |= sliderRow(a, "Horizontal centre",
-                        "Horizontal centre: moves both rings towards the nose (positive) or outwards.", "##cx",
-                        &c.vrsCenterX, -0.3f, 0.3f, "%.2f", inner);
+    ch |= sliderRow(a, "Nearest matched distance",
+                    "Nearest matched distance: anything at least this far away (metres) gets the same rate in both "
+                    "eyes. Smaller widens the sharp area towards the nose.",
+                    "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
     if (ch) a.pending = true;
     endCard(sc);
 }

@@ -171,14 +171,14 @@ else stays in the ini.
   the per-eye size, fps and VRS state from the log), the **OpenXR layer**
   switch (the registry value above; takes effect the next time DCS starts) and
   the **Foveated rendering** switch (`vrs=` in the ini; live).
-- **Foveation:** a preview of both eyes' masks with the share of each rate,
-  which stays in view while you drag; the Radial/Binocular choice
-  (`vrs_mask`); a **Show in VR** switch (`vrs_debug`, the rate tint in the
-  headset, live); and sliders for the selected mask's section (radii, vertical
-  centre, and `near` or `center_x`). The rates stay in the ini. It uses your
-  headset's field of view from the log once DCS has run with oxring, Quest 3
-  values until then. **Reset to defaults** puts the selected mask back to
-  oxring's defaults.
+- **Foveation:** the binocular mask only (the app selects it if the ini says
+  otherwise). A preview of both eyes with the share of each rate, which stays
+  in view while you drag; a **Show in VR** switch (`vrs_debug`, the rate tint
+  in the headset, live); and sliders for `[mask.binocular]`: full-detail
+  radius, middle ring edge, vertical centre and nearest matched distance. The
+  rates stay in the ini. It uses your headset's field of view from the log
+  once DCS has run with oxring, Quest 3 values until then. **Reset to
+  defaults** puts the mask back to oxring's defaults.
 
 Every change is written to the ini straight away (only the keys that changed,
 comments are kept), so the layer picks it up live. If you edit the ini by hand
