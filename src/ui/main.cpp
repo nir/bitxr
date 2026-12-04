@@ -337,7 +337,7 @@ bool toggle(const char* id, bool on, bool enabled = true) {
 // One settings row: title + description on the left, a switch on the right.
 bool switchRow(const char* id, const char* title, const char* desc, bool on, bool enabled, float width) {
     ImVec2 start = ImGui::GetCursorScreenPos();
-    ImGui::PushTextWrapPos(start.x + width - S(90));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - S(90));
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted(title);
     ImGui::PopFont();
@@ -644,22 +644,13 @@ void pageHome(App& a, float width) {
         a.statusTitle = "Layer setting saved";
         a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
     }
-    ImGui::Dummy(ImVec2(0, S(10)));
-    if (switchRow("##vrs", "Foveated rendering (VRS)",
-                  "Turns the lower shading rate at the edges on or off. Applies live, also mid-flight, so you can "
-                  "compare.",
-                  a.cfg.vrs, true, inner)) {
-        a.cfg.vrs = !a.cfg.vrs;
-        writeIni(a);
-    }
     endCard(c);
 
-    CardScope c2 = beginCard(width);
-    sectionLabel("GOOD TO KNOW");
-    ImGui::Dummy(ImVec2(0, S(4)));
-    softText("NVIDIA GPUs only (RTX 20 series or newer). Everything you change here is written to oxring.ini, "
-             "where the other, less common options live too. The mask shape is on the Foveation page.");
-    endCard(c2, kWell);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + S(26));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - S(52));
+    softText("Needs an NVIDIA RTX 20 series or newer. Turn foveation on or off and shape it on the Foveation "
+             "page; everything is saved to oxring.ini, where the less common options live too.");
+    ImGui::PopTextWrapPos();
 }
 
 // One compact row: label on the left, slider on the right. Its help shows in
@@ -690,35 +681,56 @@ bool sliderRow(App& a, const char* title, const char* help, const char* id, floa
     return ch;
 }
 
-// Header and preview: drawn above the scrolling part, so the mask stays in
-// view while you drag a slider.
-void foveationTop(App& a, float width) {
+// Small "label + switch" pair, right-aligned at `right`; returns true when clicked.
+bool labelledSwitch(const char* id, const char* label, bool on, float right, float y, bool* hovered = nullptr) {
+    ImGui::PushFont(g_bodyBold);
+    float tw = ImGui::CalcTextSize(label).x;
+    const float sw = S(52), sh = S(28);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(right - sw - S(12) - tw, y + (sh - ImGui::GetFontSize()) * 0.5f),
+                                        kInk, label);
+    ImGui::PopFont();
+    ImVec2 back = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(right - sw, y));
+    bool clicked = toggle(id, on);
+    ImGui::SetCursorScreenPos(back);
+    if (hovered) *hovered = ImGui::IsMouseHoveringRect(ImVec2(right - sw - S(12) - tw, y), ImVec2(right, y + sh));
+    return clicked;
+}
+
+void pageFoveation(App& a, float width) {
+    Config& c = a.cfg;
+    // Title, with the live on/off switch at the far right.
+    ImVec2 t0 = ImGui::GetCursorScreenPos();
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Foveation");
+    float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    softText("Drag a slider and watch the preview. Changes apply live, also mid-flight.");
+    if (labelledSwitch("##vrs", c.vrs ? "On" : "Off", c.vrs, t0.x + width - S(26), t0.y + (titleH - S(28)) * 0.5f)) {
+        c.vrs = !c.vrs;
+        writeIni(a);
+        a.status = c.vrs ? "Foveated rendering is on (vrs=1)." : "Foveated rendering is off (vrs=0).";
+    }
+    softText("Drag a slider and watch the preview. Everything applies live, also mid-flight.");
     ImGui::Dummy(ImVec2(0, S(6)));
 
-    const Config& c = a.cfg;
-    bool bino = c.vrsMask == VrsMask::kBinocular;
     updatePreview(a);
-    CardScope pc = beginCard(width);
+    CardScope card = beginCard(width);
     float inner = width - S(52);
-    float imgW = 0;
+    ImVec2 top = ImGui::GetCursorScreenPos();
+    float imgW = 0, imgH = S(150);
     if (a.previewSrv) {
         float aspect = float(a.previewH) / a.previewW;
-        float h = std::min(inner * 0.66f * aspect, S(205)), w = h / aspect;
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)a.previewSrv.Get(), p,
-                                                   ImVec2(p.x + w, p.y + h), ImVec2(0, 0), ImVec2(1, 1),
+        imgH = std::min(inner * 0.66f * aspect, S(205));
+        imgW = imgH / aspect;
+        ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)a.previewSrv.Get(), top,
+                                                   ImVec2(top.x + imgW, top.y + imgH), ImVec2(0, 0), ImVec2(1, 1),
                                                    IM_COL32_WHITE, S(12));
-        ImGui::Dummy(ImVec2(w, h));
-        imgW = w;
-        ImGui::SameLine(0, S(22));
     }
-    // Legend and shares to the right of the picture.
-    ImGui::BeginGroup();
+    // Right of the picture: legend and shares at the top, "Show in VR" at the bottom.
     {
+        float colX = top.x + imgW + S(22), colW = inner - imgW - S(22);
+        ImGui::SetCursorScreenPos(ImVec2(colX, top.y));
+        ImGui::BeginGroup();
         struct Chip {
             ImU32 col;
             const char* name;
@@ -736,51 +748,26 @@ void foveationTop(App& a, float width) {
             dl->AddText(ImVec2(p.x + S(22), p.y), kInkSoft, ch.name);
             ImGui::Dummy(ImVec2(S(150), S(24)));
         }
-        ImGui::Dummy(ImVec2(0, S(6)));
+        ImGui::Dummy(ImVec2(0, S(4)));
         char line[200];
         snprintf(line, sizeof(line), "Per eye: %.0f%% full, %.0f%% half, %.0f%% quarter or less.%s", a.share[0][0],
                  a.share[0][1], a.share[0][2], a.log.haveTan ? "" : " Quest 3 view until DCS has run with oxring.");
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (inner - imgW - S(22)));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + colW);
         softText(line);
         ImGui::PopTextWrapPos();
-    }
-    ImGui::EndGroup();
-    endCard(pc);
-}
-
-// "Show in VR" and the sliders of the binocular mask: the scrolling part.
-void foveationControls(App& a, float width) {
-    Config& c = a.cfg;
-    CardScope sc = beginCard(width);
-    float inner = width - S(52);
-    ImVec2 row = ImGui::GetCursorScreenPos();
-    {
-        ImGui::SetCursorScreenPos(ImVec2(row.x, row.y + S(10)));
-        sectionLabel("BINOCULAR MASK");
-    }
-    ImVec2 after(row.x, row.y + S(40));
-    {
-        // "Show in VR" switch at the right end of the same row.
-        const char* label = "Show in VR";
-        ImGui::PushFont(g_bodyBold);
-        float tw = ImGui::CalcTextSize(label).x;
-        float segH = after.y - row.y;
-        float sw = S(52), sh = S(28);
-        ImGui::GetWindowDrawList()->AddText(ImVec2(row.x + inner - sw - S(12) - tw, row.y + (segH - ImGui::GetFontSize()) * 0.5f - S(4)),
-                                            kInk, label);
-        ImGui::PopFont();
-        ImGui::SetCursorScreenPos(ImVec2(row.x + inner - sw, row.y + (segH - sh) * 0.5f - S(4)));
-        if (toggle("##showvr", c.vrsDebug)) {
+        ImGui::EndGroup();
+        bool hov = false;
+        if (labelledSwitch("##showvr", "Show in VR", c.vrsDebug, top.x + inner, top.y + imgH - S(28), &hov)) {
             c.vrsDebug = !c.vrsDebug;
             writeIni(a);
             a.status = c.vrsDebug ? "The headset now tints the regions by rate (vrs_debug=1)."
                                   : "Tint off (vrs_debug=0).";
         }
-        if (ImGui::IsMouseHoveringRect(ImVec2(row.x + inner - sw - S(12) - tw, row.y), ImVec2(row.x + inner, after.y)))
-            a.helpNext = "Tints the image in the headset by rate (same colours as the preview), so you can see "
-                         "the regions while you tune. Turn it off before you fly.";
-        ImGui::SetCursorScreenPos(after);
+        if (hov)
+            a.helpNext = "Show in VR: tints the image in the headset by rate (the colours of the preview), so you "
+                         "can see the regions while you tune. Turn it off before you fly.";
     }
+    ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + imgH + S(14)));
     // Help line: the hovered control's help, else what the mask does. Two lines tall, so nothing jumps.
     {
         const char* text = a.help ? a.help
@@ -788,10 +775,9 @@ void foveationControls(App& a, float width) {
                                     "that a cockpit dial is never sharp in one eye and coarse in the other.";
         ImVec2 p = ImGui::GetCursorScreenPos();
         float lineH = ImGui::GetTextLineHeightWithSpacing();
-        ImGui::Dummy(ImVec2(0, S(4)));
         softText(text);
-        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(4) + 2 * lineH));
-        ImGui::Dummy(ImVec2(0, S(4)));
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 2 * lineH + S(6)));
+        ImGui::Dummy(ImVec2(0, 0));
     }
     bool ch = false;
     ch |= sliderRow(a, "Full-detail radius",
@@ -810,7 +796,7 @@ void foveationControls(App& a, float width) {
                     "eyes. Smaller widens the sharp area towards the nose.",
                     "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
     if (ch) a.pending = true;
-    endCard(sc);
+    endCard(card);
 }
 
 // ------------------------------------------------------------------ frame
@@ -873,28 +859,20 @@ void drawFrame(App& a) {
         ImGui::PopStyleColor();
     }
 
-    // Content above the bottom bar; on Foveation the preview stays put and
-    // only the controls below it scroll.
+    // Content above the bottom bar (scrolls if the window is too small).
     float barH = S(78);
     float contentX = navW + S(28), contentW = io.DisplaySize.x - contentX - S(28);
     float w = contentW - S(4);
     a.help = a.helpNext;
     a.helpNext = nullptr;
     float top = S(24);
-    if (a.page == Page::kFoveation) {
-        ImGui::SetCursorPos(ImVec2(contentX, top));
-        ImGui::BeginGroup();
-        foveationTop(a, w);
-        ImGui::EndGroup();
-        top = ImGui::GetCursorPosY();
-    }
     ImGui::SetCursorPos(ImVec2(contentX, top));
     ImGui::BeginChild("content", ImVec2(contentW + S(12), std::max(S(60), io.DisplaySize.y - barH - S(12) - top)),
                       ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     if (a.page == Page::kHome)
         pageHome(a, w);
     else
-        foveationControls(a, w);
+        pageFoveation(a, w);
     ImGui::EndChild();
 
     // Bottom bar.
