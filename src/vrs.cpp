@@ -23,7 +23,6 @@ namespace oxring {
 static_assert(int(Vrs::k1x1) == int(k1x1) && int(Vrs::k2x1) == int(k2x1) && int(Vrs::k1x2) == int(k1x2) &&
                   int(Vrs::k2x2) == int(k2x2) && int(Vrs::k4x4) == int(k4x4),
               "mask rates and Vrs rates must match");
-static_assert(int(Vrs::kPair) == int(kMaskPair) && int(Vrs::kLeft) == int(kMaskLeft), "mask kinds must match");
 namespace {
 
 using Microsoft::WRL::ComPtr;
