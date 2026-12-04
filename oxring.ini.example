@@ -15,7 +15,7 @@ stats_interval_sec=0
 ; NVIDIA only (Turing or newer). DCS's main eye passes are shaded at full rate
 ; in the centre and at coarser rates towards the edges. The idea: turn MSAA
 ; off, raise DCS pixel density in game, and let VRS pay for it in the periphery.
-; oxring never changes resolution: DCS's PD alone decides it.
+; VRS never changes resolution: DCS's PD alone decides it.
 ; A render pass gets VRS when its render target is exactly the per-eye image
 ; size (or a side-by-side pair) and, with vrs_require_depth=1, it has a depth
 ; buffer. Shadows, UI and most post-processing don't match and stay at 1x1.
@@ -68,3 +68,18 @@ vrs_debug=0
 ; Opacity of that tint, 0.01 to 1 (2x rates; 4x rates get a bit more).
 ; Low values just show where the regions are.
 vrs_debug_alpha=0.12
+
+; ---------------------------------------------------------------- downsampling
+; 1 = when DCS renders an eye larger than downsample_scale x the headset's
+; recommended size, oxring shrinks it to exactly that size before sending it
+; to VD, with an area-correct filter (every DCS pixel counts, so thin lines
+; such as rivers are averaged, not skipped). Field of view is unchanged.
+; When DCS renders at or below that size, nothing happens. Live.
+downsample=0
+; Target size as a fraction of the recommended size (0.25 to 1).
+downsample_scale=0.667
+
+; Set to 1 (or any new value) while flying to save one frame of the left eye
+; as PNG next to the log: DCS's image and, with downsampling on, the
+; downsampled one. Causes one short stutter.
+dump_frame=0

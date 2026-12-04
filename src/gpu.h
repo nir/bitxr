@@ -13,7 +13,8 @@ struct Rect {
     int x, y, w, h;
 };
 
-// oxring's own GPU work on the app's D3D11 device: the VRS debug overlay. The overlay runs inside begin()/end(), which swap in a
+// oxring's own GPU work on the app's D3D11 device: the VRS debug overlay and
+// the optional downsampling. The overlay runs inside begin()/end(), which swap in a
 // private device context state so the app's pipeline state is left exactly
 // as it was.
 class Gpu {
@@ -30,7 +31,15 @@ public:
     void overlay(ID3D11ShaderResourceView* mask, ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice,
                  const Rect& dstRect, float alpha);
 
+    // Resamples srcRect of one slice of src (format srcFormat, the swapchain's
+    // view format) to dstRect of dst with a separable Lanczos-2 whose kernel is
+    // stretched by the ratio, so every source pixel counts (thin lines are
+    // averaged, not skipped). Filters in linear light for sRGB formats.
+    void downsample(ID3D11Texture2D* src, DXGI_FORMAT srcFormat, UINT srcSlice, const Rect& srcRect,
+                    ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, const Rect& dstRect);
+
     ID3D11DeviceContext* context() const { return m_context.Get(); }
+    ID3D11Device1* device() const { return m_device.Get(); }
 
     // Drop cached views for a texture that is about to be destroyed.
     void forget(ID3D11Texture2D* texture);
@@ -53,6 +62,15 @@ private:
 
     ComPtr<ID3D11VertexShader> m_vs;
     ComPtr<ID3D11PixelShader> m_overlayPs;
+    ComPtr<ID3D11PixelShader> m_downHPs, m_downVPs;
+    // Downsampling scratch: a copy of the source rect (so the app's swapchain
+    // needs no extra usage flags) and the horizontal pass's output.
+    ComPtr<ID3D11Texture2D> m_copy, m_mid;
+    ComPtr<ID3D11ShaderResourceView> m_copySrv, m_midSrv;
+    ComPtr<ID3D11RenderTargetView> m_midRtv;
+    D3D11_TEXTURE2D_DESC m_copyDesc = {};
+    DXGI_FORMAT m_copyViewFmt = DXGI_FORMAT_UNKNOWN;
+    int m_midW = 0, m_midH = 0;
     ComPtr<ID3D11BlendState> m_blendAlpha;
     ComPtr<ID3D11RasterizerState> m_raster;
     ComPtr<ID3D11Buffer> m_params;

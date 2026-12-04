@@ -1,15 +1,17 @@
 // oxring: OpenXR API layer that adds foveated variable rate shading (NVIDIA,
-// via NVAPI) to a D3D11 app's main eye passes. It never changes resolution or
-// images: what the app renders goes to the runtime untouched.
+// via NVAPI) to a D3D11 app's main eye passes. By default it never changes
+// resolution or images: what the app renders goes to the runtime untouched.
+// Optionally (downsample=1) it resamples eyes the app renders larger than a
+// target size down to that size and submits those instead.
 //
 // Flow:
+//   xrEnumerateViewConfigurationViews  remember the runtime's recommended size (unchanged)
 //   xrCreateSession                    grab the app's D3D11 device, install the VRS hooks
-//   xrCreateSwapchain                  track colour swapchain images (debug overlay only)
+//   xrCreateSwapchain                  track colour swapchain images
 //   xrAcquire/ReleaseSwapchainImage    with vrs_debug, tint the image by rate before release
-//   xrBeginFrame / xrEndFrame          whole-frame GPU timing for the stats line
 //   xrLocateViews                      eye centres from the FOV, for the VRS rings
 //   xrEndFrame                         per-eye image size from the projection views;
-//                                      refresh the shading-rate images; stats
+//                                      refresh the shading-rate images; downsample; stats
 
 #include <windows.h>
 #include <d3d11_1.h>
@@ -19,6 +21,7 @@
 #include <openxr/openxr_platform.h>
 #include <openxr/openxr_loader_negotiation.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -29,6 +32,7 @@
 #include <vector>
 
 #include "config.h"
+#include "dump.h"
 #include "gpu.h"
 #include "log.h"
 #include "vrs.h"
@@ -48,7 +52,9 @@ struct Next {
     PFN_xrCreateSwapchain CreateSwapchain = nullptr;
     PFN_xrDestroySwapchain DestroySwapchain = nullptr;
     PFN_xrEnumerateSwapchainImages EnumerateSwapchainImages = nullptr;
+    PFN_xrEnumerateViewConfigurationViews EnumerateViewConfigurationViews = nullptr;
     PFN_xrAcquireSwapchainImage AcquireSwapchainImage = nullptr;
+    PFN_xrWaitSwapchainImage WaitSwapchainImage = nullptr;
     PFN_xrReleaseSwapchainImage ReleaseSwapchainImage = nullptr;
     PFN_xrEndFrame EndFrame = nullptr;
     PFN_xrBeginFrame BeginFrame = nullptr;
@@ -63,6 +69,13 @@ struct Swapchain {
     std::vector<ID3D11Texture2D*> images;  // owned by the runtime
     std::deque<uint32_t> acquired;
     int eye = -1;  // 0 left, 1 right, 2 both (side by side or array); -1 not seen in a frame yet
+    int lastReleased = -1;
+
+    // downsample=1: smaller runtime swapchain the eye images are resampled into.
+    XrSwapchain output = XR_NULL_HANDLE;
+    std::vector<ID3D11Texture2D*> outputImages;
+    uint32_t outW = 0, outH = 0;
+    bool outputFailed = false;
 };
 
 struct Session {
@@ -76,6 +89,10 @@ struct Session {
     uint64_t windowFrames = 0;
     // Per-eye rect of the most recent projection view (what DCS renders).
     int lastW = 0, lastH = 0;
+    // Downsampling in the current stats window: views resampled, last sizes.
+    uint64_t windowDown = 0;
+    int downSrcW = 0, downSrcH = 0, downDstW = 0, downDstH = 0;
+    bool loggedDepthChain = false;
 };
 
 double secondsSince(const LARGE_INTEGER& t0) {
@@ -93,6 +110,9 @@ struct State {
     ConfigWatcher watcher;
     uint64_t seenConfigGen = 0;
     bool active = false;  // app matched
+    // Runtime's recommended per-view size (primary stereo), as the app sees it.
+    int recW[2] = {}, recH[2] = {};
+    bool dumpPending = false;  // dump_frame changed: save the next frame
 
     std::unordered_map<XrSession, std::unique_ptr<Session>> sessions;
     std::unordered_map<XrSwapchain, std::unique_ptr<Swapchain>> swapchains;
@@ -123,6 +143,22 @@ const T* findInChain(const void* next, XrStructureType type) {
 
 // ---------------------------------------------------------------- hooks
 
+// Read only: remembers the recommended size (the downsampling target is a
+// fraction of it). The app gets exactly what the runtime says.
+XrResult XRAPI_CALL hook_xrEnumerateViewConfigurationViews(XrInstance instance, XrSystemId systemId,
+                                                           XrViewConfigurationType type, uint32_t capacity,
+                                                           uint32_t* count, XrViewConfigurationView* views) {
+    XrResult res = g.next.EnumerateViewConfigurationViews(instance, systemId, type, capacity, count, views);
+    if (XR_SUCCEEDED(res) && views && capacity > 0 && type == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
+        std::lock_guard lock(g.mutex);
+        for (uint32_t i = 0; i < *count && i < capacity && i < 2; i++) {
+            g.recW[i] = (int)views[i].recommendedImageRectWidth;
+            g.recH[i] = (int)views[i].recommendedImageRectHeight;
+        }
+    }
+    return res;
+}
+
 XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCreateInfo* createInfo,
                                          XrSession* session) {
     XrResult res = g.next.CreateSession(instance, createInfo, session);
@@ -151,12 +187,29 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     return res;
 }
 
+void destroyOutput(Session* s, Swapchain& sc) {
+    if (sc.output == XR_NULL_HANDLE) return;
+    if (s)
+        for (auto* tex : sc.outputImages) s->gpu.forget(tex);
+    g.next.DestroySwapchain(sc.output);
+    sc.output = XR_NULL_HANDLE;
+    sc.outputImages.clear();
+    sc.outW = sc.outH = 0;
+}
+
 XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
     {
         std::lock_guard lock(g.mutex);
         auto it = g.sessions.find(session);
-        for (auto sit = g.swapchains.begin(); sit != g.swapchains.end();)
-            sit = sit->second->session == session ? g.swapchains.erase(sit) : std::next(sit);
+        Session* s = it != g.sessions.end() ? it->second.get() : nullptr;
+        for (auto sit = g.swapchains.begin(); sit != g.swapchains.end();) {
+            if (sit->second->session != session) {
+                ++sit;
+                continue;
+            }
+            destroyOutput(s, *sit->second);
+            sit = g.swapchains.erase(sit);
+        }
         if (it != g.sessions.end()) {
             it->second->gpu.shutdown();
             g.sessions.erase(it);
@@ -214,6 +267,7 @@ XrResult XRAPI_CALL hook_xrDestroySwapchain(XrSwapchain swapchain) {
                 if (sit != g.sessions.end()) sit->second->gpu.forget(tex);
                 Vrs::get().forgetImage(tex);
             }
+            destroyOutput(sit != g.sessions.end() ? sit->second.get() : nullptr, *it->second);
             g.swapchains.erase(it);
         }
     }
@@ -257,6 +311,7 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
             Swapchain& sc = *it->second;
             uint32_t index = sc.acquired.front();
             sc.acquired.pop_front();
+            sc.lastReleased = (int)index;
             auto sit = g.sessions.find(sc.session);
             if (g.cfg.vrs && g.cfg.vrsDebug && sit != g.sessions.end() && sit->second->ok)
                 drawOverlay(*sit->second, sc, index);
@@ -270,6 +325,9 @@ void applyLiveConfig(const Config& n) {
     Config& c = g.cfg;
     if (n.apps != c.apps) logf("config: apps changed; takes effect next session");
     bool statsWasOn = c.statsIntervalSec > 0.0f;
+    if (n.dumpFrame != 0 && n.dumpFrame != c.dumpFrame) g.dumpPending = true;
+    if (n.downsample != c.downsample || n.downsampleScale != c.downsampleScale)
+        logf("config: live now downsample=%d downsample_scale=%.3f", n.downsample, n.downsampleScale);
     std::vector<std::string> apps = c.apps;
     c = n;
     c.apps = apps;
@@ -330,14 +388,178 @@ void logStats(Session& s, double elapsed) {
     else
         snprintf(vrs, sizeof(vrs), "vrs on, %.1f passes/frame%s", vrsPasses, g.cfg.vrsDebug ? ", overlay" : "");
 
-    logf("stats %.1fs: per-eye %dx%d | %s | %llu frames (%.1f fps)", elapsed, s.lastW, s.lastH, vrs,
-         (unsigned long long)s.windowFrames, s.windowFrames / elapsed);
+    char down[128] = "";
+    if (g.cfg.downsample) {
+        if (s.windowDown)
+            snprintf(down, sizeof(down), " | downsample %dx%d -> %dx%d (lanczos)", s.downSrcW, s.downSrcH, s.downDstW,
+                     s.downDstH);
+        else
+            snprintf(down, sizeof(down), " | downsample on, not needed (eye not larger than %.3f x recommended)",
+                     g.cfg.downsampleScale);
+    }
+    logf("stats %.1fs: per-eye %dx%d | %s | %llu frames (%.1f fps)%s", elapsed, s.lastW, s.lastH, vrs,
+         (unsigned long long)s.windowFrames, s.windowFrames / elapsed, down);
+    s.windowDown = 0;
     QueryPerformanceCounter(&s.windowStart);
     s.windowFrames = 0;
 }
 
-// Frames go to the runtime unchanged; this only reads the projection views.
+// Creates (or re-creates at a new size) the runtime swapchain an app swapchain
+// is downsampled into. g.mutex held.
+bool ensureOutput(Session& s, Swapchain& sc, uint32_t w, uint32_t h) {
+    if (sc.output != XR_NULL_HANDLE && sc.outW == w && sc.outH == h) return true;
+    destroyOutput(&s, sc);
+    if (sc.outputFailed) return false;
+    XrSwapchainCreateInfo ci = sc.info;
+    ci.next = nullptr;
+    ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    ci.createFlags &= ~XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
+    ci.width = w;
+    ci.height = h;
+    ci.mipCount = 1;
+    XrResult res = g.next.CreateSwapchain(sc.session, &ci, &sc.output);
+    if (XR_FAILED(res)) {
+        logf("downsample: creating a %ux%u swapchain failed (%d); this eye is sent unchanged", w, h, res);
+        sc.output = XR_NULL_HANDLE;
+        sc.outputFailed = true;
+        return false;
+    }
+    uint32_t n = 0;
+    g.next.EnumerateSwapchainImages(sc.output, 0, &n, nullptr);
+    std::vector<XrSwapchainImageD3D11KHR> imgs(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+    g.next.EnumerateSwapchainImages(sc.output, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(imgs.data()));
+    for (auto& img : imgs) sc.outputImages.push_back(img.texture);
+    sc.outW = w;
+    sc.outH = h;
+    logf("downsample: output swapchain %ux%u for app swapchain %ux%u", w, h, sc.info.width, sc.info.height);
+    return true;
+}
+
+std::wstring dumpName(const char* what, int w, int h) {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t name[128];
+    swprintf(name, 128, L"dump_%02d%02d%02d_%hs_%dx%d.png", t.wHour, t.wMinute, t.wSecond, what, w, h);
+    return logDir() + L"\\" + name;
+}
+
+// Storage for a rewritten frame (projection views pointing at the outputs).
+struct FrameRewrite {
+    std::vector<const XrCompositionLayerBaseHeader*> layers;
+    std::vector<XrCompositionLayerProjection> projs;
+    std::vector<std::vector<XrCompositionLayerProjectionView>> views;
+    XrFrameEndInfo info{};
+};
+
+// downsample=1: for every projection view the app rendered larger than the
+// target (downsample_scale x recommended), resample it into a smaller runtime
+// swapchain and point the view there. FOV and pose stay as they are. Returns
+// true if anything was rewritten. g.mutex held.
+bool downsampleFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out, bool dump) {
+    struct Job {
+        Swapchain* sc;
+        Rect src, dst;
+    };
+    std::vector<Job> jobs;
+    out.projs.reserve(in->layerCount);
+    out.views.reserve(in->layerCount);
+    out.layers.assign(in->layers, in->layers + in->layerCount);
+    for (uint32_t l = 0; l < in->layerCount; l++) {
+        if (in->layers[l]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+        auto* proj = reinterpret_cast<const XrCompositionLayerProjection*>(in->layers[l]);
+        std::vector<XrCompositionLayerProjectionView> views(proj->views, proj->views + proj->viewCount);
+        bool changed = false;
+        for (uint32_t v = 0; v < proj->viewCount && v < 2; v++) {
+            auto& view = views[v];
+            const XrRect2Di& r = view.subImage.imageRect;
+            int tw = (int)std::lround(g.recW[v] * g.cfg.downsampleScale);
+            int th = (int)std::lround(g.recH[v] * g.cfg.downsampleScale);
+            // Only when the app renders larger than the target (2% slack).
+            if (tw <= 0 || th <= 0 || r.extent.width <= tw * 1.02 || r.extent.height <= th * 1.02) continue;
+            auto scit = g.swapchains.find(view.subImage.swapchain);
+            if (scit == g.swapchains.end() || scit->second->lastReleased < 0) continue;
+            Swapchain& sc = *scit->second;
+            double sx = double(tw) / r.extent.width, sy = double(th) / r.extent.height;
+            uint32_t ow = (uint32_t)std::lround(sc.info.width * sx), oh = (uint32_t)std::lround(sc.info.height * sy);
+            if (!ensureOutput(s, sc, ow, oh)) continue;
+            Rect dst{(int)std::lround(r.offset.x * sx), (int)std::lround(r.offset.y * sy), tw, th};
+            dst.w = std::min(dst.w, (int)ow - dst.x);
+            dst.h = std::min(dst.h, (int)oh - dst.y);
+            if (view.next && !s.loggedDepthChain) {
+                logf("downsample: projection views carry extension structs (e.g. depth); passed on unchanged");
+                s.loggedDepthChain = true;
+            }
+            jobs.push_back({&sc, {r.offset.x, r.offset.y, r.extent.width, r.extent.height}, dst});
+            view.subImage.swapchain = sc.output;
+            view.subImage.imageRect = {{dst.x, dst.y}, {dst.w, dst.h}};
+            // imageArrayIndex: the output has the app swapchain's array size.
+            changed = true;
+        }
+        if (!changed) continue;
+        out.views.push_back(std::move(views));
+        XrCompositionLayerProjection p = *proj;
+        p.views = out.views.back().data();
+        out.projs.push_back(p);
+        out.layers[l] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&out.projs.back());
+    }
+    if (jobs.empty()) return false;
+
+    // Acquire each output once (a side-by-side swapchain has two views in one).
+    std::vector<std::pair<Swapchain*, uint32_t>> acquired;
+    auto outIndex = [&](Swapchain* sc) -> int {
+        for (auto& [a, i] : acquired)
+            if (a == sc) return (int)i;
+        uint32_t i = 0;
+        XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        if (XR_FAILED(g.next.AcquireSwapchainImage(sc->output, &ai, &i))) return -1;
+        XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
+        g.next.WaitSwapchainImage(sc->output, &wi);
+        acquired.push_back({sc, i});
+        return (int)i;
+    };
+    {
+        Vrs::Bypass bypass;
+        Vrs::get().disableOn(s.gpu.context());
+        s.gpu.begin();
+        for (auto& j : jobs) {
+            int oi = outIndex(j.sc);
+            if (oi < 0 || oi >= (int)j.sc->outputImages.size()) continue;
+            const DXGI_FORMAT fmt = (DXGI_FORMAT)j.sc->info.format;
+            for (uint32_t slice = 0; slice < j.sc->info.arraySize; slice++)
+                s.gpu.downsample(j.sc->images[j.sc->lastReleased], fmt, slice, j.src, j.sc->outputImages[oi], fmt,
+                                 slice, j.dst);
+        }
+        s.gpu.end();
+        Vrs::get().invalidate(s.gpu.context());
+    }
+    if (dump) {
+        const Job& j = jobs[0];
+        int oi = outIndex(j.sc);
+        dumpPng(s.gpu.device(), s.gpu.context(), j.sc->images[j.sc->lastReleased], 0, j.src,
+                dumpName("eye0_dcs", j.src.w, j.src.h));
+        if (oi >= 0)
+            dumpPng(s.gpu.device(), s.gpu.context(), j.sc->outputImages[oi], 0, j.dst,
+                    dumpName("eye0_downsampled", j.dst.w, j.dst.h));
+    }
+    for (auto& [sc, i] : acquired) {
+        XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        g.next.ReleaseSwapchainImage(sc->output, &ri);
+    }
+    s.windowDown += jobs.size();
+    s.downSrcW = jobs[0].src.w;
+    s.downSrcH = jobs[0].src.h;
+    s.downDstW = jobs[0].dst.w;
+    s.downDstH = jobs[0].dst.h;
+    out.info = *in;
+    out.info.layers = out.layers.data();
+    return true;
+}
+
+// Without downsampling, frames go to the runtime unchanged; this only reads
+// the projection views.
 XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) {
+    FrameRewrite rewrite;
+    bool rewritten = false;
     {
         std::lock_guard lock(g.mutex);
         if (uint64_t gen = g.watcher.generation(); gen != g.seenConfigGen) {  // one atomic load per frame
@@ -376,6 +598,24 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 Vrs::get().prepare();  // shading-rate images for the next frame's eye passes
             }
             Vrs::get().endFrame();  // per-pass GPU timing (vrs_trace=3 only)
+            const bool dump = g.dumpPending;
+            g.dumpPending = false;
+            if (g.cfg.downsample) rewritten = downsampleFrame(s, frameEndInfo, rewrite, dump);
+            if (dump && !rewritten) {  // not downsampling: dump what the app rendered
+                for (uint32_t l = 0; l < frameEndInfo->layerCount; l++) {
+                    if (frameEndInfo->layers[l]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+                    auto* proj = reinterpret_cast<const XrCompositionLayerProjection*>(frameEndInfo->layers[l]);
+                    if (!proj->viewCount) continue;
+                    auto scit = g.swapchains.find(proj->views[0].subImage.swapchain);
+                    if (scit == g.swapchains.end() || scit->second->lastReleased < 0) break;
+                    const XrRect2Di& r = proj->views[0].subImage.imageRect;
+                    dumpPng(s.gpu.device(), s.gpu.context(), scit->second->images[scit->second->lastReleased],
+                            proj->views[0].subImage.imageArrayIndex,
+                            {r.offset.x, r.offset.y, r.extent.width, r.extent.height},
+                            dumpName("eye0_dcs", r.extent.width, r.extent.height));
+                    break;
+                }
+            }
             if (s.frames++ == 0) logf("first frame: per-eye %dx%d", s.lastW, s.lastH);
             s.windowFrames++;
             if (g.cfg.statsIntervalSec > 0.0f) {
@@ -384,7 +624,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             }
         }
     }
-    return g.next.EndFrame(session, frameEndInfo);
+    return g.next.EndFrame(session, rewritten ? &rewrite.info : frameEndInfo);
 }
 
 XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
@@ -411,6 +651,7 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
         return res;                                                    \
     }
     OXRING_HOOK(GetInstanceProcAddr)
+    OXRING_HOOK(EnumerateViewConfigurationViews)
     OXRING_HOOK(DestroyInstance)
     OXRING_HOOK(CreateSession)
     OXRING_HOOK(DestroySession)
@@ -461,6 +702,8 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     OXRING_NEXT(CreateSwapchain)
     OXRING_NEXT(DestroySwapchain)
     OXRING_NEXT(EnumerateSwapchainImages)
+    OXRING_NEXT(EnumerateViewConfigurationViews)
+    OXRING_NEXT(WaitSwapchainImage)
     OXRING_NEXT(AcquireSwapchainImage)
     OXRING_NEXT(ReleaseSwapchainImage)
     OXRING_NEXT(EndFrame)

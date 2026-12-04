@@ -9,11 +9,14 @@ The plan: turn MSAA off, raise DCS's in-game pixel density, and get MSAA-like
 quality where you look for less than MSAA costs, with the periphery paying for
 it.
 
-oxring does not touch resolution. The size DCS is told, the swapchains, the
-views and the pixels DCS renders all go to the runtime exactly as DCS made
-them; DCS's own pixel density setting alone decides the render size, and the
-runtime (Virtual Desktop) resamples whatever it gets. (The earlier upscaling
-version is tagged `upscale-v0.3`.)
+By default oxring does not touch resolution. The size DCS is told, the
+swapchains, the views and the pixels DCS renders all go to the runtime exactly
+as DCS made them; DCS's own pixel density setting alone decides the render
+size, and the runtime (Virtual Desktop) resamples whatever it gets. With
+`downsample=1`, eyes DCS renders larger than `downsample_scale` x the
+recommended size are shrunk to that size by oxring (area-correct filter) and
+the smaller images are sent instead; the size DCS is told never changes. (The
+earlier upscaling version is tagged `upscale-v0.3`.)
 
 Built for DCS World on Virtual Desktop's OpenXR runtime (VDXR), Quest 3, RTX
 5080, but nothing in it is specific to that setup beyond D3D11, NVIDIA and
@@ -149,6 +152,9 @@ no polling; the render thread checks one atomic counter per frame.
 | `vrs_mid_rate`, `vrs_far_rate` | `radial`, `2x2` | `1x1`, `radial`, `2x2` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |
 | `vrs_array_targets` | `1` | Also VRS eye-size passes that render into one slice of a texture array (DCS's main geometry pass). Eyes are told apart by depth buffer. |
+| `downsample` | `0` | 1 = when DCS renders an eye larger than `downsample_scale` x the recommended size, resample it to that size (area-correct Lanczos) and send the smaller image. FOV unchanged; nothing happens when DCS renders at or below it. Live. |
+| `downsample_scale` | `0.667` | Downsampling target as a fraction of the runtime's recommended per-eye size. |
+| `dump_frame` | `0` | Change to a new non-zero value to save the left eye as PNG next to the log (DCS's image, and the downsampled one when downsampling). One short stutter. |
 | `vrs_trace` | `0` | 1 / 2: log every render-target bind of the next 1 / 3 frames (order, size, formats, depth, debug names, context, VRS decision). 3: per-pass GPU timing for as long as it stays 3. |
 | `vrs_debug` | `0` | Tint the image by rate: clear 1x1, blue 2x1, green 1x2, yellow 2x2, orange 4x2/2x4, red 4x4. |
 | `vrs_debug_alpha` | `0.12` | Opacity of that tint (4x rates get 1.25-1.5x this). |

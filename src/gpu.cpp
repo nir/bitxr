@@ -1,10 +1,13 @@
 #include "gpu.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "fullscreen_vs.h"
 #include "log.h"
 #include "overlay_ps.h"
+#include "downscale_h_ps.h"
+#include "downscale_v_ps.h"
 
 namespace oxring {
 
@@ -30,6 +33,10 @@ bool Gpu::init(ID3D11Device* device) {
 
     hr = m_device->CreateVertexShader(g_fullscreen_vs, sizeof(g_fullscreen_vs), nullptr, &m_vs);
     if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(g_overlay_ps, sizeof(g_overlay_ps), nullptr, &m_overlayPs);
+    if (SUCCEEDED(hr))
+        hr = m_device->CreatePixelShader(g_downscale_h_ps, sizeof(g_downscale_h_ps), nullptr, &m_downHPs);
+    if (SUCCEEDED(hr))
+        hr = m_device->CreatePixelShader(g_downscale_v_ps, sizeof(g_downscale_v_ps), nullptr, &m_downVPs);
 
     D3D11_RASTERIZER_DESC rd = {};
     rd.FillMode = D3D11_FILL_SOLID;
@@ -64,6 +71,12 @@ bool Gpu::init(ID3D11Device* device) {
 
 void Gpu::shutdown() {
     m_rtvs.clear();
+    m_copy.Reset();
+    m_copySrv.Reset();
+    m_mid.Reset();
+    m_midSrv.Reset();
+    m_midRtv.Reset();
+    m_midW = m_midH = 0;
     m_state.Reset();
     m_savedState.Reset();
     m_context.Reset();
@@ -109,6 +122,108 @@ void Gpu::overlay(ID3D11ShaderResourceView* mask, ID3D11Texture2D* dst, DXGI_FOR
     m_context->PSSetShaderResources(0, 1, &mask);
     m_context->Draw(3, 0);
     m_context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+}
+
+void Gpu::downsample(ID3D11Texture2D* src, DXGI_FORMAT srcFormat, UINT srcSlice, const Rect& srcRect,
+                     ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, const Rect& dstRect) {
+    ID3D11RenderTargetView* dstRtv = rtvFor(dst, dstFormat, dstSlice);
+    if (!dstRtv || srcRect.w <= 0 || srcRect.h <= 0 || dstRect.w <= 0 || dstRect.h <= 0) return;
+
+    // 1. Copy the source rect into a private texture we can sample.
+    D3D11_TEXTURE2D_DESC sd;
+    src->GetDesc(&sd);
+    if (!m_copy || m_copyDesc.Width != (UINT)srcRect.w || m_copyDesc.Height != (UINT)srcRect.h ||
+        m_copyDesc.Format != sd.Format || m_copyViewFmt != srcFormat) {
+        m_copy.Reset();
+        m_copySrv.Reset();
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = srcRect.w;
+        td.Height = srcRect.h;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = sd.Format;  // same (possibly typeless) format, so CopySubresourceRegion works
+        td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd = {};
+        vd.Format = srcFormat;
+        vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        vd.Texture2D.MipLevels = 1;
+        HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_copy);
+        if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_copy.Get(), &vd, &m_copySrv);
+        if (FAILED(hr)) {
+            logf("downsample: source copy %dx%d (format %d) failed 0x%08x", srcRect.w, srcRect.h, srcFormat, hr);
+            m_copy.Reset();
+            m_copySrv.Reset();
+            return;
+        }
+        m_copyDesc = td;
+        m_copyViewFmt = srcFormat;
+    }
+    D3D11_BOX box = {(UINT)srcRect.x, (UINT)srcRect.y, 0, (UINT)(srcRect.x + srcRect.w), (UINT)(srcRect.y + srcRect.h), 1};
+    m_context->CopySubresourceRegion(m_copy.Get(), 0, 0, 0, 0, src, D3D11CalcSubresource(0, srcSlice, sd.MipLevels),
+                                     &box);
+
+    // 2. Intermediate for the horizontal pass: output width x source height.
+    if (!m_mid || m_midW < dstRect.w || m_midH < srcRect.h) {
+        m_mid.Reset();
+        m_midSrv.Reset();
+        m_midRtv.Reset();
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = std::max(dstRect.w, m_midW);
+        td.Height = std::max(srcRect.h, m_midH);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_mid);
+        if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_mid.Get(), nullptr, &m_midSrv);
+        if (SUCCEEDED(hr)) hr = m_device->CreateRenderTargetView(m_mid.Get(), nullptr, &m_midRtv);
+        if (FAILED(hr)) {
+            logf("downsample: intermediate %ux%u failed 0x%08x", td.Width, td.Height, hr);
+            m_mid.Reset();
+            m_midW = m_midH = 0;
+            return;
+        }
+        m_midW = (int)td.Width;
+        m_midH = (int)td.Height;
+    }
+
+    ID3D11ShaderResourceView* nullSrv[] = {nullptr};
+    // 3. Horizontal: copy (srcW x srcH) -> mid (dstW x srcH).
+    Params p = {};
+    p.srcRect[2] = (float)srcRect.w;
+    p.srcRect[3] = (float)srcRect.h;
+    p.dstRect[2] = (float)dstRect.w;
+    p.dstRect[3] = (float)srcRect.h;
+    setParams(p);
+    D3D11_VIEWPORT vp = {0.0f, 0.0f, (float)dstRect.w, (float)srcRect.h, 0.0f, 1.0f};
+    ID3D11RenderTargetView* mid = m_midRtv.Get();
+    m_context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    m_context->OMSetRenderTargets(1, &mid, nullptr);
+    m_context->RSSetViewports(1, &vp);
+    m_context->PSSetShader(m_downHPs.Get(), nullptr, 0);
+    ID3D11ShaderResourceView* copy = m_copySrv.Get();
+    m_context->PSSetShaderResources(0, 1, &copy);
+    m_context->Draw(3, 0);
+
+    // 4. Vertical: mid (dstW x srcH) -> dst rect.
+    p.srcRect[2] = (float)dstRect.w;
+    p.srcRect[3] = (float)srcRect.h;
+    p.dstRect[0] = (float)dstRect.x;
+    p.dstRect[1] = (float)dstRect.y;
+    p.dstRect[2] = (float)dstRect.w;
+    p.dstRect[3] = (float)dstRect.h;
+    setParams(p);
+    vp = {p.dstRect[0], p.dstRect[1], p.dstRect[2], p.dstRect[3], 0.0f, 1.0f};
+    m_context->PSSetShaderResources(0, 1, nullSrv);
+    m_context->OMSetRenderTargets(1, &dstRtv, nullptr);
+    m_context->RSSetViewports(1, &vp);
+    m_context->PSSetShader(m_downVPs.Get(), nullptr, 0);
+    ID3D11ShaderResourceView* midSrv = m_midSrv.Get();
+    m_context->PSSetShaderResources(0, 1, &midSrv);
+    m_context->Draw(3, 0);
+    m_context->PSSetShaderResources(0, 1, nullSrv);
 }
 
 void Gpu::setParams(const Params& p) {

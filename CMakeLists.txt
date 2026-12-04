@@ -49,12 +49,14 @@ function(add_shader name profile)
   set(out ${SHADER_OUT}/${name}.h)
   add_custom_command(OUTPUT ${out}
     COMMAND ${FXC} /nologo /O3 /T ${profile} /E main /Vn g_${name} /Fh ${out} ${src}
-    DEPENDS ${src} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.hlsli
+    DEPENDS ${src} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/resample.hlsli
     COMMENT "fxc ${name}.hlsl")
   set(SHADER_HEADERS ${SHADER_HEADERS} ${out} PARENT_SCOPE)
 endfunction()
 add_shader(fullscreen_vs vs_5_0)
 add_shader(overlay_ps    ps_5_0)
+add_shader(downscale_h_ps ps_5_0)
+add_shader(downscale_v_ps ps_5_0)
 
 add_library(oxring SHARED
   src/layer.cpp
@@ -63,6 +65,7 @@ add_library(oxring SHARED
   src/log.cpp
   src/vrs.cpp
   src/vrs_timing.cpp
+  src/dump.cpp
   src/d3d11_offsets.c
   src/oxring.def
   ${SHADER_HEADERS})
@@ -72,7 +75,7 @@ target_compile_definitions(oxring PRIVATE
   WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
   OXRING_VERSION="${PROJECT_VERSION}")
 target_compile_options(oxring PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive-> /utf-8)
-target_link_libraries(oxring PRIVATE minhook d3d11 dxgi dxguid ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
+target_link_libraries(oxring PRIVATE minhook d3d11 dxgi dxguid windowscodecs ole32 ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
 
 # Offline test: fake OpenXR runtime under the layer, real D3D11 device.
 add_executable(oxring_harness tests/harness.cpp)

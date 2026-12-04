@@ -7,6 +7,9 @@ namespace oxring {
 void logInit();
 void logf(const char* fmt, ...);
 
+// Folder of the log file (for frame dumps).
+std::wstring logDir();
+
 // %LOCALAPPDATA%\oxring (created if missing).
 std::wstring dataDir();
 

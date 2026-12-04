@@ -172,6 +172,7 @@ uint8_t pattern(int x, int y, int w, int h, int eye) {
     double v = 0.5 + 0.5 * std::cos(r2);
     if (std::abs(cx) < w * 0.1 && std::abs(cy - h * 0.25) < h * 0.05) v = eye ? 0.0 : 1.0;  // a solid block
     if (((x / 16) + (y / 16)) % 2 == 0 && y > h * 0.75) v = 1.0 - v;                     // checker band
+    if (y >= h * 0.6 && y < h * 0.7) v = x % 37 == 0 ? 1.0 : 0.0;  // 1-pixel lines ("rivers") on black
     return (uint8_t)std::lround(std::clamp(v, 0.0, 1.0) * 255);
 }
 
@@ -257,12 +258,16 @@ int main(int argc, char** argv) {
     // OXRING_HARNESS_TIMING: the layer reads a harness-written ini, which the
     // timing test switches to vrs_trace=3 and back while frames run.
     const std::string timingIni = outDir + "\\timing.ini";
-    auto writeIni = [&](int trace) {
+    // OXRING_HARNESS_DOWNSAMPLE: same ini with downsample=1; the test also
+    // switches dump_frame on once.
+    const bool downMode = getenv("OXRING_HARNESS_DOWNSAMPLE") != nullptr;
+    auto writeIni = [&](int trace, int dump = 0) {
         FILE* f = fopen(timingIni.c_str(), "w");
-        fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\n", trace);
+        fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
+                downMode ? 1 : 0, dump);
         fclose(f);
     };
-    if (getenv("OXRING_HARNESS_TIMING")) {
+    if (getenv("OXRING_HARNESS_TIMING") || downMode) {
         writeIni(0);
         SetEnvironmentVariableA("OXRING_CONFIG", timingIni.c_str());
     }
@@ -366,6 +371,7 @@ int main(int argc, char** argv) {
     // filled only until every swapchain image has content.
     int frames = 2;
     if (const char* fe = getenv("OXRING_HARNESS_FRAMES")) frames = std::max(2, atoi(fe));
+    if (downMode) frames = std::max(frames, 80);  // time for the live dump_frame switch
     {
         XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
         li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -375,6 +381,7 @@ int main(int argc, char** argv) {
         xrLocateViews(session, &li, &vs, 2, &nv, xv);
     }
     for (int frame = 0; frame < frames; frame++) {
+        if (downMode && frame == 10) writeIni(0, 1);
         XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
         xrBeginFrame(session, &fbi);
         for (int eye = 0; eye < 2; eye++) {
@@ -414,6 +421,81 @@ int main(int argc, char** argv) {
     g_ctx->RSGetViewports(&nvp, &vpAfter);
     CHECK(nvp == 1 && memcmp(&vpAfter, &appVp, sizeof(appVp)) == 0, "app viewport was clobbered");
 
+    // 5-6 with downsampling: the app swapchains are unchanged, each eye went to a
+    //    new runtime swapchain at downsample_scale x the recommended size, FOV
+    //    unchanged, and every 1-pixel line survived (area-correct filter).
+    const int tw = (int)std::lround(kRecW * 0.667), th = (int)std::lround(kRecH * 0.667);
+    const bool expectDown = downMode && (int)sw > tw * 1.02 && (int)sh > th * 1.02;
+    if (downMode && !expectDown) {
+        CHECK(g_fakeSwapchains.size() == (size_t)numSc, "downsampled although the eye is not larger than the target");
+        for (int eye = 0; eye < 2 && eye < (int)g_lastViews.size(); eye++)
+            CHECK(g_lastViews[eye].subImage.swapchain == pv[eye].subImage.swapchain, "eye %d view was changed", eye);
+        printf("downsample: eye %ux%u not larger than target %dx%d, passed through\n", sw, sh, tw, th);
+    }
+    if (expectDown) {
+        CHECK(g_fakeSwapchains.size() == (size_t)numSc * 2, "expected %d output swapchains, have %zu", numSc,
+              g_fakeSwapchains.size() - numSc);
+        for (int i = 0; i < numSc; i++)
+            CHECK(g_fakeSwapchains[i]->info.width == ci.width && g_fakeSwapchains[i]->info.usageFlags == ci.usageFlags,
+                  "app swapchain create info was changed");
+        for (int eye = 0; eye < 2 && eye < (int)g_lastViews.size(); eye++) {
+            auto& v = g_lastViews[eye];
+            auto& r = v.subImage.imageRect;
+            printf("eye %d -> output %p rect (%d,%d %dx%d), target %dx%d\n", eye, (void*)v.subImage.swapchain,
+                   r.offset.x, r.offset.y, r.extent.width, r.extent.height, tw, th);
+            CHECK(v.subImage.swapchain != pv[eye].subImage.swapchain, "eye %d not redirected", eye);
+            CHECK(r.extent.width == tw && r.extent.height == th, "eye %d rect is not the target size", eye);
+            CHECK(memcmp(&v.fov, &pv[eye].fov, sizeof(XrFovf)) == 0, "eye %d FOV changed", eye);
+            auto* out = (FakeSwapchain*)v.subImage.swapchain;
+            uint32_t last = (out->next + (uint32_t)out->images.size() - 1) % (uint32_t)out->images.size();
+            int ow, oh;
+            auto px = readback(out->images[last].Get(), 0, ow, oh);
+            // Every line in the "rivers" band must show up in the output.
+            const double sx = double(tw) / sw;
+            const int row = r.offset.y + (int)std::lround(sh * 0.65 * double(th) / sh);
+            int lines = 0, missed = 0, minPeak = 255;
+            for (int x = 0; x < (int)sw - 4; x += 37) {
+                int c = (int)(x * sx), peak = 0;
+                for (int dx = -2; dx <= 2; dx++) {
+                    int ox = std::clamp(c + dx, 0, tw - 1) + r.offset.x;
+                    peak = std::max(peak, (int)(px[(size_t)row * ow + ox] & 0xff));
+                }
+                lines++;
+                missed += peak < 60;
+                minPeak = std::min(minPeak, peak);
+            }
+            // Smooth area (the zone plate's centre): the average brightness is kept.
+            double inSum = 0, outSum = 0;
+            int nIn = 0, nOut = 0;
+            for (int y = (int)(sh * 0.45); y < (int)(sh * 0.55); y++)
+                for (int x = (int)(sw * 0.45); x < (int)(sw * 0.55); x++, nIn++) inSum += pattern(x, y, sw, sh, eye);
+            for (int y = (int)(th * 0.45) + 1; y < (int)(th * 0.55) - 1; y++)
+                for (int x = (int)(tw * 0.45) + 1; x < (int)(tw * 0.55) - 1; x++, nOut++)
+                    outSum += px[(size_t)(y + r.offset.y) * ow + x + r.offset.x] & 0xff;
+            double inMean = inSum / nIn, outMean = outSum / nOut;
+            printf("eye %d: %d/%d thin lines kept (weakest peak %d), centre mean %.1f -> %.1f\n", eye, lines - missed,
+                   lines, minPeak, inMean, outMean);
+            CHECK(missed == 0, "eye %d: %d thin lines lost in downsampling", eye, missed);
+            CHECK(std::abs(inMean - outMean) < 12, "eye %d: brightness changed by downsampling", eye);
+            writeBmp(outDir + "\\eye" + std::to_string(eye) + "_downsampled.bmp", px, ow, r.offset.x, r.offset.y,
+                     r.extent.width, r.extent.height);
+        }
+        // dump_frame was switched on during the run: two PNGs next to the log.
+        Sleep(500);
+        WIN32_FIND_DATAA fd;
+        int pngs = 0;
+        HANDLE fh = FindFirstFileA((outDir + "\\dump_*.png").c_str(), &fd);
+        if (fh != INVALID_HANDLE_VALUE) {
+            do {
+                printf("dump: %s (%lu bytes)\n", fd.cFileName, fd.nFileSizeLow);
+                pngs += fd.nFileSizeLow > 1000;
+            } while (FindNextFileA(fh, &fd));
+            FindClose(fh);
+        }
+        CHECK(pngs == 2, "expected 2 dump PNGs, found %d", pngs);
+    }
+
+    if (!downMode) {
     // 5. Swapchains were created as asked, and the frame went to the runtime as submitted.
     for (auto* fs : g_fakeSwapchains)
         CHECK(fs->info.usageFlags == ci.usageFlags && fs->info.width == ci.width && fs->info.height == ci.height,
@@ -476,6 +558,8 @@ int main(int argc, char** argv) {
         auto in = readback(((FakeSwapchain*)sc[0])->images[last].Get(), 0, iw, ih);
         writeBmp(outDir + "\\eye0_input_crop.bmp", in, iw, sw / 2 - 171, sh / 2 - 171, 342, 342);
     }
+
+    }  // !downMode
 
     // 7. VRS: render an eye-size pass the way DCS would and check that pixels
     //    are shaded per pixel in the centre and per 2x2 block in the corner.

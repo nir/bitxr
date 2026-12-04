@@ -85,6 +85,9 @@ Config loadConfig() {
     cfg.vrsDebug = readString(file, L"vrs_debug", "0") != "0";
     cfg.vrsTrace = std::clamp(atoi(readString(file, L"vrs_trace", "0").c_str()), 0, 3);
     cfg.vrsDebugAlpha = (float)atof(readString(file, L"vrs_debug_alpha", "0.12").c_str());
+    cfg.downsample = readString(file, L"downsample", "0") != "0";
+    cfg.downsampleScale = (float)atof(readString(file, L"downsample_scale", "0.667").c_str());
+    cfg.dumpFrame = atoi(readString(file, L"dump_frame", "0").c_str());
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -103,12 +106,15 @@ Config loadConfig() {
     cfg.vrsDebugAlpha = std::clamp(cfg.vrsDebugAlpha, 0.01f, 1.0f);
     cfg.vrsCenterX = std::clamp(cfg.vrsCenterX, -0.5f, 0.5f);
     cfg.vrsCenterY = std::clamp(cfg.vrsCenterY, -0.5f, 0.5f);
+    cfg.downsampleScale = std::clamp(cfg.downsampleScale, 0.25f, 1.0f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
     logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
          "center_x=%.3f center_y=%.3f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,
          cfg.vrsDebugAlpha, cfg.vrsCenterX, cfg.vrsCenterY);
+    logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
+         cfg.dumpFrame);
     return cfg;
 }
 

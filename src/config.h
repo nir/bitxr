@@ -39,6 +39,15 @@ struct Config {
     bool vrsDebug = false;
     // Opacity of that tint (2x rates; 4x rates get 1.25-1.5x this).
     float vrsDebugAlpha = 0.12f;
+
+    // Downsampling (live). When on and the app renders an eye larger than
+    // downsampleScale x the runtime's recommended size, oxring resamples it
+    // to that size (area-correct Lanczos) and submits the smaller image.
+    bool downsample = false;
+    float downsampleScale = 0.667f;
+    // When this changes to 1, save one eye's image (before and after
+    // downsampling) as PNG next to the log.
+    int dumpFrame = 0;
 };
 
 const char* toString(VrsRing r);

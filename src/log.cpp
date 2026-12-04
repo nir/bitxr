@@ -20,6 +20,7 @@ std::condition_variable g_cv;
 std::deque<std::string> g_queue;
 FILE* g_file = nullptr;
 bool g_started = false;
+std::wstring g_path;
 
 void writer() {
     std::deque<std::string> batch;
@@ -53,6 +54,12 @@ std::wstring dataDir() {
     return dir;
 }
 
+std::wstring logDir() {
+    std::lock_guard lock(g_mutex);
+    size_t slash = g_path.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? dataDir() : g_path.substr(0, slash);
+}
+
 void logInit() {
     std::lock_guard lock(g_mutex);
     if (g_started) return;
@@ -60,6 +67,7 @@ void logInit() {
     std::wstring path = GetEnvironmentVariableW(L"OXRING_LOG", over, MAX_PATH) > 0
                             ? std::wstring(over)
                             : dataDir() + L"\\oxring.log";
+    g_path = path;
     g_file = _wfsopen(path.c_str(), L"w", _SH_DENYWR);
     // The writer thread runs code in this DLL, so the DLL must never unload.
     HMODULE self;
