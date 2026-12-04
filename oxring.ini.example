@@ -48,8 +48,10 @@ vrs_trace=0
 ; Pass types that never get VRS, comma-separated, matched (ignoring case)
 ; against the pass type as vrs_cycle logs it: "[colour formats] depth=[format]".
 ; Default: DCS's 3-target water geometry pass, which flickers with VRS and
-; costs ~0.1 ms anyway. Empty = skip nothing.
-vrs_skip=[RG8+RG8+RG8]
+; costs ~0.1 ms anyway, and with MSAA its per-sample edge lighting pass
+; (RGBA16F with the D24S8 stencil buffer), whose edges break up with VRS.
+; Empty = skip nothing.
+vrs_skip=[RG8+RG8+RG8],[RGBA16F] depth=[D24S8]
 
 ; Diagnostic, live: to find which render pass shows an artefact (e.g. water
 ; flicker). 1 = VRS on only one pass type at a time, cycling: step 0 = no pass,
