@@ -83,6 +83,7 @@ struct Session {
     LARGE_INTEGER windowStart{};
     uint64_t windowFrames = 0;
     uint64_t windowViews = 0;
+    uint64_t windowUp = 0, windowDown = 0, windowPass = 0;  // views per path
     // Per-eye sizes of the most recent upscaled view (what DCS submitted -> what VD gets).
     int lastSrcW = 0, lastSrcH = 0, lastDstW = 0, lastDstH = 0;
 };
@@ -382,6 +383,7 @@ void applyLiveConfig(const Config& n) {
     bool statsWasOn = c.statsIntervalSec > 0.0f;
     c.enabled = n.enabled;
     c.sharpness = n.sharpness;
+    c.passthroughTolerance = n.passthroughTolerance;
     c.statsIntervalSec = n.statsIntervalSec;
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
@@ -391,10 +393,11 @@ void applyLiveConfig(const Config& n) {
             s->upscaler.takeStats();  // start a clean window
             QueryPerformanceCounter(&s->windowStart);
             s->windowFrames = s->windowViews = 0;
+            s->windowUp = s->windowDown = s->windowPass = 0;
         }
     }
-    logf("config: live now enabled=%d sharpness=%.2f stats_interval_sec=%.1f", c.enabled, c.sharpness,
-         c.statsIntervalSec);
+    logf("config: live now enabled=%d sharpness=%.2f passthrough_tolerance=%.3f stats_interval_sec=%.1f",
+         c.enabled, c.sharpness, c.passthroughTolerance, c.statsIntervalSec);
 }
 
 XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) {
@@ -454,6 +457,23 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             Swapchain& sc = *it->second;
             if (sc.lastReleased < 0 || sc.lastReleased >= (int)sc.images.size()) continue;
 
+            Rect src{v.subImage.imageRect.offset.x, v.subImage.imageRect.offset.y,
+                     v.subImage.imageRect.extent.width, v.subImage.imageRect.extent.height};
+
+            // Pick the path from the scale this view needs.
+            double sx = sc.output ? sc.outSx : scaleFor(src.w, true);
+            double sy = sc.output ? sc.outSy : scaleFor(src.h, false);
+            const double tol = g.cfg.passthroughTolerance;
+            if (std::abs(sx - 1.0) <= tol && std::abs(sy - 1.0) <= tol) {
+                // Close enough: hand DCS's own image to the runtime untouched. Zero GPU
+                // work; the runtime maps it onto the same FOV and resamples it anyway.
+                s.windowPass++;
+                s.lastSrcW = s.lastDstW = src.w;
+                s.lastSrcH = s.lastDstH = src.h;
+                continue;
+            }
+            const bool down = sx < 1.0 - tol || sy < 1.0 - tol;
+
             uint32_t outIdx = 0;
             if (!acquireOutput(sc, v.subImage.imageRect, outIdx)) continue;
             if (!sc.warnedRectChange && (v.subImage.imageRect.extent.width != sc.firstRectW ||
@@ -467,12 +487,18 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 began = true;
             }
 
-            Rect src{v.subImage.imageRect.offset.x, v.subImage.imageRect.offset.y,
-                     v.subImage.imageRect.extent.width, v.subImage.imageRect.extent.height};
             Rect dst = scaleRect(v.subImage.imageRect, sc.outSx, sc.outSy);
-            s.upscaler.upscale(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format, v.subImage.imageArrayIndex,
-                               src, sc.outputImages[outIdx], (DXGI_FORMAT)sc.outputInfo.format,
-                               v.subImage.imageArrayIndex, dst, g.cfg.sharpness);
+            if (down) {
+                s.upscaler.downscale(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format,
+                                     v.subImage.imageArrayIndex, src, sc.outputImages[outIdx],
+                                     (DXGI_FORMAT)sc.outputInfo.format, v.subImage.imageArrayIndex, dst);
+                s.windowDown++;
+            } else {
+                s.upscaler.upscale(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format,
+                                   v.subImage.imageArrayIndex, src, sc.outputImages[outIdx],
+                                   (DXGI_FORMAT)sc.outputInfo.format, v.subImage.imageArrayIndex, dst, g.cfg.sharpness);
+                s.windowUp++;
+            }
 
             s.lastSrcW = src.w;
             s.lastSrcH = src.h;
@@ -496,23 +522,43 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
         g.next.ReleaseSwapchainImage(sc->output, &ri);
     }
 
-    if (s.frames++ == 0) logf("first frame: %d views upscaled", upscaled);
+    if (s.frames++ == 0) logf("first frame: %d views resampled, %llu passed through", upscaled,
+                              (unsigned long long)s.windowPass);
     s.windowFrames++;
     s.windowViews += upscaled;
     if (g.cfg.statsIntervalSec > 0.0f) {
         double elapsed = secondsSince(s.windowStart);
         if (elapsed >= g.cfg.statsIntervalSec) {
             GpuStats st = s.upscaler.takeStats();
-            logf("stats %.1fs: per-eye %dx%d -> %dx%d | %llu frames (%.1f fps), %.1f views/frame | gpu ms "
-                 "avg/min/max: upscale %.3f/%.3f/%.3f  sharpen %.3f/%.3f/%.3f  total %.3f/%.3f/%.3f | %llu timed, "
-                 "%llu skipped",
-                 elapsed, s.lastSrcW, s.lastSrcH, s.lastDstW, s.lastDstH, (unsigned long long)s.windowFrames,
-                 s.windowFrames / elapsed,
-                 s.windowFrames ? double(s.windowViews) / s.windowFrames : 0.0, st.upscale.avg(), st.upscale.lo(),
-                 st.upscale.max, st.sharpen.avg(), st.sharpen.lo(), st.sharpen.max, st.total.avg(), st.total.lo(),
-                 st.total.max, (unsigned long long)st.total.n, (unsigned long long)st.skipped);
+            int paths = (s.windowUp > 0) + (s.windowDown > 0) + (s.windowPass > 0);
+            const char* path = paths > 1        ? "mixed"
+                               : s.windowDown   ? "downscale (lanczos2)"
+                               : s.windowPass   ? "passthrough"
+                               : s.windowUp     ? "upscale (catmull-rom)"
+                                                : "none";
+            double ratio = s.lastSrcW ? double(s.lastDstW) / s.lastSrcW : 0.0;
+
+            char timings[512];
+            int n = 0;
+            auto series = [&](const char* name, const GpuStats::Series& x) {
+                if (x.n && n < (int)sizeof(timings))
+                    n += snprintf(timings + n, sizeof(timings) - n, " %s %.3f/%.3f/%.3f", name, x.avg(), x.lo(), x.max);
+            };
+            timings[0] = 0;
+            series("upscale", st.upscale);
+            series("sharpen", st.sharpen);
+            series("downscale", st.downscale);
+            series("total", st.total);
+            if (!n) snprintf(timings, sizeof(timings), " none (no GPU work)");
+
+            logf("stats %.1fs: per-eye %dx%d -> %dx%d (x%.3f) path %s | %llu frames (%.1f fps) | gpu ms "
+                 "avg/min/max:%s | %llu timed, %llu skipped",
+                 elapsed, s.lastSrcW, s.lastSrcH, s.lastDstW, s.lastDstH, ratio, path,
+                 (unsigned long long)s.windowFrames, s.windowFrames / elapsed, timings,
+                 (unsigned long long)st.total.n, (unsigned long long)st.skipped);
             QueryPerformanceCounter(&s.windowStart);
             s.windowFrames = s.windowViews = 0;
+            s.windowUp = s.windowDown = s.windowPass = 0;
         }
     }
     lock.unlock();

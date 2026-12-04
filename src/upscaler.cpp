@@ -6,6 +6,8 @@
 #include "log.h"
 #include "sharpen_ps.h"
 #include "upscale_ps.h"
+#include "downscale_h_ps.h"
+#include "downscale_v_ps.h"
 
 namespace oxring {
 
@@ -32,6 +34,8 @@ bool Upscaler::init(ID3D11Device* device) {
     hr = m_device->CreateVertexShader(g_fullscreen_vs, sizeof(g_fullscreen_vs), nullptr, &m_vs);
     if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(g_upscale_ps, sizeof(g_upscale_ps), nullptr, &m_upscalePs);
     if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(g_sharpen_ps, sizeof(g_sharpen_ps), nullptr, &m_sharpenPs);
+    if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(g_downscale_h_ps, sizeof(g_downscale_h_ps), nullptr, &m_downHPs);
+    if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(g_downscale_v_ps, sizeof(g_downscale_v_ps), nullptr, &m_downVPs);
     if (FAILED(hr)) {
         logf("upscaler: shader creation failed 0x%08x", hr);
         return false;
@@ -100,19 +104,19 @@ bool Upscaler::collect(TimerSlot& slot) {
         return true;
     }
     double toMs = 1000.0 / double(dj.Frequency);
-    double up = 0, sh = 0;
-    bool anySharpen = false;
+    double up = 0, sh = 0, dn = 0;
+    bool anyUp = false, anySharpen = false, anyDown = false;
     for (int i = 1; i < slot.used; i++) {
         double dt = double(t[i] - t[i - 1]) * toMs;
-        if (slot.kinds[i] == kSharpen) {
-            sh += dt;
-            anySharpen = true;
-        } else {
-            up += dt;
+        switch (slot.kinds[i]) {
+            case kSharpen: sh += dt; anySharpen = true; break;
+            case kDownscale: dn += dt; anyDown = true; break;
+            default: up += dt; anyUp = true; break;
         }
     }
-    m_stats.upscale.add(up);
+    if (anyUp) m_stats.upscale.add(up);
     if (anySharpen) m_stats.sharpen.add(sh);
+    if (anyDown) m_stats.downscale.add(dn);
     m_stats.total.add(double(t[slot.used - 1] - t[0]) * toMs);
     return true;
 }
@@ -318,6 +322,59 @@ void Upscaler::upscale(ID3D11Texture2D* src, DXGI_FORMAT srcFormat, UINT srcSlic
     m_context->PSSetShaderResources(0, 1, &midSrv);
     m_context->Draw(3, 0);
     stamp(kSharpen);
+}
+
+void Upscaler::downscale(ID3D11Texture2D* src, DXGI_FORMAT srcFormat, UINT srcSlice, const Rect& srcRect,
+                         ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, const Rect& dstRect) {
+    ID3D11ShaderResourceView* srcSrv = srvFor(src, srcFormat, srcSlice);
+    ID3D11RenderTargetView* dstRtv = rtvFor(dst, dstFormat, dstSlice);
+    if (!srcSrv || !dstRtv) return;
+    // Intermediate holds the horizontally resampled image: output width x source height.
+    if (!ensureIntermediate(dstRect.w, srcRect.h)) return;
+
+    D3D11_TEXTURE2D_DESC srcDesc;
+    src->GetDesc(&srcDesc);
+    ID3D11ShaderResourceView* nullSrv[] = {nullptr};
+
+    // Pass 1: horizontal, app image -> intermediate.
+    Params p = {};
+    p.srcRect[0] = (float)srcRect.x;
+    p.srcRect[1] = (float)srcRect.y;
+    p.srcRect[2] = (float)srcRect.w;
+    p.srcRect[3] = (float)srcRect.h;
+    p.dstRect[2] = (float)dstRect.w;
+    p.dstRect[3] = (float)srcRect.h;
+    p.srcTexSize[0] = (float)srcDesc.Width;
+    p.srcTexSize[1] = (float)srcDesc.Height;
+    setParams(p);
+    D3D11_VIEWPORT vp = {0.0f, 0.0f, (float)dstRect.w, (float)srcRect.h, 0.0f, 1.0f};
+    ID3D11RenderTargetView* mid = m_midRtv.Get();
+    m_context->PSSetShaderResources(0, 1, nullSrv);
+    m_context->OMSetRenderTargets(1, &mid, nullptr);
+    m_context->RSSetViewports(1, &vp);
+    m_context->PSSetShader(m_downHPs.Get(), nullptr, 0);
+    m_context->PSSetShaderResources(0, 1, &srcSrv);
+    m_context->Draw(3, 0);
+
+    // Pass 2: vertical, intermediate -> runtime swapchain.
+    p.srcRect[0] = 0.0f;
+    p.srcRect[1] = 0.0f;
+    p.srcRect[2] = (float)dstRect.w;
+    p.srcRect[3] = (float)srcRect.h;
+    p.dstRect[0] = (float)dstRect.x;
+    p.dstRect[1] = (float)dstRect.y;
+    p.dstRect[2] = (float)dstRect.w;
+    p.dstRect[3] = (float)dstRect.h;
+    setParams(p);
+    vp = {(float)dstRect.x, (float)dstRect.y, (float)dstRect.w, (float)dstRect.h, 0.0f, 1.0f};
+    m_context->PSSetShaderResources(0, 1, nullSrv);
+    m_context->OMSetRenderTargets(1, &dstRtv, nullptr);
+    m_context->RSSetViewports(1, &vp);
+    m_context->PSSetShader(m_downVPs.Get(), nullptr, 0);
+    ID3D11ShaderResourceView* midSrv = m_midSrv.Get();
+    m_context->PSSetShaderResources(0, 1, &midSrv);
+    m_context->Draw(3, 0);
+    stamp(kDownscale);
 }
 
 void Upscaler::forget(ID3D11Texture2D* texture) {

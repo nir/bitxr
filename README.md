@@ -36,6 +36,14 @@ The upscaler is two passes:
    double-wide swapchain never bleeds one eye into the other.
 2. Contrast-adaptive sharpening (strength from `sharpness`, skipped at 0).
 
+The path is chosen per view from the scale it needs (output / DCS size):
+
+| Scale | Path | Cost on RTX 5080 (both eyes, harness) |
+| --- | --- | --- |
+| within `passthrough_tolerance` of 1 | DCS's image is submitted untouched; the runtime resamples it anyway when encoding | 0 |
+| > 1 | Catmull-Rom + sharpen, as above | ~0.45 ms at x1.5 and x1.25 |
+| < 1 | Separable two-pass Lanczos-2 whose kernel is stretched by the ratio, so every source texel contributes and nothing aliases | ~0.60 ms at x0.83, ~0.72 ms at x0.75 |
+
 Apps whose exe name or OpenXR application name don't match `apps` see the layer
 as a pure passthrough (it doesn't even hook their calls).
 
@@ -107,7 +115,8 @@ layer started with `enabled=0` it is fully detached and needs a restart.
 | `render_width`, `render_height` | `0` | Exact per-eye size. Set just one to keep the runtime's aspect ratio (VD's FOV tangent crop changes it). |
 | `output_scale` | `1.0` | Upscaled size as a fraction of the runtime's recommendation. |
 | `output_mode` | `runtime` | `runtime`: output is always the runtime's per-eye size (VD preset x FOV tangent), whatever DCS pixel density is. `relative`: DCS pixel density also scales the output. |
-| `sharpness` | `0.4` | 0 to 1. |
+| `sharpness` | `0.4` | 0 to 1. Upscale path only. |
+| `passthrough_tolerance` | `0.02` | If DCS's image is within this fraction of the output size, submit it untouched (no GPU work). |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 
 The log is `%LOCALAPPDATA%\oxring\oxring.log`. It records the size VDXR

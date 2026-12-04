@@ -30,6 +30,11 @@ output_scale=1.0
 ;            DCS pixel density also enlarges what is sent to VD.
 output_mode=runtime
 
+; When DCS's image is within this fraction of the output size on both axes
+; (e.g. 0.02 = 2%), it is sent to VD untouched: no copy, no GPU work. VD maps it
+; onto the same FOV and resamples it for encoding anyway. Applies live.
+passthrough_tolerance=0.02
+
 ; Sharpening after the bicubic upscale, 0 (off) to 1 (strongest).
 sharpness=0.4
 

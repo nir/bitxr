@@ -29,13 +29,15 @@ function(add_shader name profile)
   set(out ${SHADER_OUT}/${name}.h)
   add_custom_command(OUTPUT ${out}
     COMMAND ${FXC} /nologo /O3 /T ${profile} /E main /Vn g_${name} /Fh ${out} ${src}
-    DEPENDS ${src} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.hlsli
+    DEPENDS ${src} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.hlsli ${CMAKE_CURRENT_SOURCE_DIR}/shaders/resample.hlsli
     COMMENT "fxc ${name}.hlsl")
   set(SHADER_HEADERS ${SHADER_HEADERS} ${out} PARENT_SCOPE)
 endfunction()
 add_shader(fullscreen_vs vs_5_0)
 add_shader(upscale_ps    ps_5_0)
 add_shader(sharpen_ps    ps_5_0)
+add_shader(downscale_h_ps ps_5_0)
+add_shader(downscale_v_ps ps_5_0)
 
 add_library(oxring SHARED
   src/layer.cpp

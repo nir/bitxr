@@ -303,7 +303,11 @@ int main(int argc, char** argv) {
     uint32_t sw = (uint32_t)std::lround(w * pd), sh = (uint32_t)std::lround(h * pd);
     uint32_t expW = relative ? (uint32_t)std::lround(kRecW * pd) : kRecW;
     uint32_t expH = relative ? (uint32_t)std::lround(kRecH * pd) : kRecH;
-    printf("app renders %ux%u (pd %.2f), expecting output %ux%u\n", sw, sh, pd, expW, expH);
+    // Within the default 2% tolerance the layer submits the app's image untouched.
+    bool expectPass = std::abs(double(expW) / sw - 1.0) <= 0.02 && std::abs(double(expH) / sh - 1.0) <= 0.02;
+    if (expectPass) expW = sw, expH = sh;
+    printf("app renders %ux%u (pd %.2f), expecting output %ux%u%s\n", sw, sh, pd, expW, expH,
+           expectPass ? " (passthrough)" : "");
 
     // 2. Session + swapchains, as DCS would create them.
     XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR, nullptr, g_device.Get()};
@@ -385,7 +389,10 @@ int main(int argc, char** argv) {
         printf("eye %d -> swapchain %p rect (%d,%d %dx%d)\n", eye, (void*)v.subImage.swapchain,
                v.subImage.imageRect.offset.x, v.subImage.imageRect.offset.y, v.subImage.imageRect.extent.width,
                v.subImage.imageRect.extent.height);
-        CHECK(v.subImage.swapchain != sc[0] && v.subImage.swapchain != sc[1], "eye %d still on app swapchain", eye);
+        if (expectPass)
+            CHECK(v.subImage.swapchain == sc[0] || v.subImage.swapchain == sc[1], "eye %d not passed through", eye);
+        else
+            CHECK(v.subImage.swapchain != sc[0] && v.subImage.swapchain != sc[1], "eye %d still on app swapchain", eye);
         CHECK(std::abs(v.subImage.imageRect.extent.width - (int)expW) <= 2 &&
                   std::abs(v.subImage.imageRect.extent.height - (int)expH) <= 2,
               "eye %d output rect not ~%ux%u", eye, expW, expH);

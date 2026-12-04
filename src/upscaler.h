@@ -27,7 +27,7 @@ struct GpuStats {
         double avg() const { return n ? sum / n : 0.0; }
         double lo() const { return n ? min : 0.0; }
     };
-    Series upscale, sharpen, total;
+    Series upscale, sharpen, downscale, total;
     uint64_t skipped = 0;  // frames not timed because results were not back yet, or disjoint
 };
 
@@ -47,6 +47,11 @@ public:
                  ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, const Rect& dstRect,
                  float sharpness);
 
+    // Separable Lanczos-2 with a footprint stretched by the ratio; for sources
+    // larger than the destination. No sharpening.
+    void downscale(ID3D11Texture2D* src, DXGI_FORMAT srcFormat, UINT srcSlice, const Rect& srcRect,
+                   ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, const Rect& dstRect);
+
     // Drop cached views for a texture that is about to be destroyed.
     void forget(ID3D11Texture2D* texture);
 
@@ -59,7 +64,7 @@ public:
 private:
     static constexpr int kTimerSlots = 4;   // frames in flight before a slot is reused
     static constexpr int kMaxStamps = 17;   // start + 2 passes x up to 8 views
-    enum StampKind : uint8_t { kStart, kUpscale, kSharpen };
+    enum StampKind : uint8_t { kStart, kUpscale, kSharpen, kDownscale };
     struct TimerSlot {
         ComPtr<ID3D11Query> disjoint;
         ComPtr<ID3D11Query> stamps[kMaxStamps];
@@ -97,6 +102,8 @@ private:
     ComPtr<ID3D11VertexShader> m_vs;
     ComPtr<ID3D11PixelShader> m_upscalePs;
     ComPtr<ID3D11PixelShader> m_sharpenPs;
+    ComPtr<ID3D11PixelShader> m_downHPs;
+    ComPtr<ID3D11PixelShader> m_downVPs;
     ComPtr<ID3D11SamplerState> m_sampler;
     ComPtr<ID3D11RasterizerState> m_raster;
     ComPtr<ID3D11Buffer> m_params;

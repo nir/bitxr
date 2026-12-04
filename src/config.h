@@ -21,6 +21,9 @@ struct Config {
     // true  (output_mode=relative): output = app's image x (runtime size / size told to the app),
     //       so the app's own resolution multiplier (DCS pixel density) carries into the output.
     bool outputRelative = false;
+    // If the needed scale is within 1 +/- this on both axes, the app's image is
+    // submitted to the runtime as is (no GPU work).
+    float passthroughTolerance = 0.02f;
     // 0 disables the sharpening pass.
     float sharpness = 0.4f;
     // Seconds between GPU-cost summary lines in the log; 0 = off (no queries issued).
