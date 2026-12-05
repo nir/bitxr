@@ -33,6 +33,7 @@
 #include "../config.h"
 #include "../log.h"
 #include "../mask.h"
+#include "install.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -206,60 +207,6 @@ std::string fmt(const char* f, double v) {
     char b[32];
     snprintf(b, sizeof(b), f, v);
     return b;
-}
-
-// ------------------------------------------------------------------ registry
-struct LayerReg {
-    bool found = false;
-    bool enabled = false;
-    std::wstring valueName;  // the manifest path
-};
-
-std::wstring regKeyPath() { return envOr(L"OXRING_UI_REGKEY", L"Software\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit"); }
-
-LayerReg readLayerReg() {
-    LayerReg r;
-    HKEY k;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, regKeyPath().c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) return r;
-    for (DWORD i = 0;; i++) {
-        wchar_t name[1024];
-        DWORD nameLen = 1024, type = 0, data = 0, dataLen = sizeof(data);
-        if (RegEnumValueW(k, i, name, &nameLen, nullptr, &type, (BYTE*)&data, &dataLen) != ERROR_SUCCESS) break;
-        std::wstring n = name;
-        std::wstring lower = n;
-        for (auto& c : lower) c = towlower(c);
-        if (type == REG_DWORD && lower.size() >= 11 && lower.compare(lower.size() - 11, 11, L"oxring.json") == 0) {
-            r.found = true;
-            r.enabled = data == 0;  // OpenXR: 0 = enabled
-            r.valueName = n;
-            break;
-        }
-    }
-    RegCloseKey(k);
-    return r;
-}
-
-bool setLayerEnabled(const LayerReg& r, bool on) {
-    HKEY k;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, regKeyPath().c_str(), 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return false;
-    DWORD v = on ? 0 : 1;
-    bool ok = RegSetValueExW(k, r.valueName.c_str(), 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
-    RegCloseKey(k);
-    return ok;
-}
-
-bool dcsRunning() {
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return false;
-    PROCESSENTRY32W pe{sizeof(pe)};
-    bool found = false;
-    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-        if (_wcsicmp(pe.szExeFile, L"DCS.exe") == 0) {
-            found = true;
-            break;
-        }
-    CloseHandle(snap);
-    return found;
 }
 
 // ------------------------------------------------------------------ log
@@ -445,6 +392,64 @@ bool switchRow(const char* id, const char* title, const char* desc, bool on, boo
     return clicked;
 }
 
+// A rounded button: primary (lit, like Reset) or secondary (grey).
+float buttonWidth(const char* label) {
+    ImGui::PushFont(g_bodyBold);
+    float w = ImGui::CalcTextSize(label).x + S(36);
+    ImGui::PopFont();
+    return w;
+}
+
+bool button(const char* id, const char* label, ImVec2 p, bool enabled, bool primary) {
+    ImGui::PushFont(g_bodyBold);
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    float w = ts.x + S(36), h = S(38);
+    ImGui::SetCursorScreenPos(p);
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h)) && enabled;
+    bool hov = enabled && ImGui::IsItemHovered();
+    ImU32 bg = !enabled ? kGrey : primary ? (hov ? kPeachHot : kPeach) : (hov ? mix(kGrey, kInkSoft, 0.15f) : kGrey);
+    ImU32 fg = !enabled ? kGreyText : primary ? rgb(255, 255, 255) : kInk;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, S(kCtrlR));
+    dl->AddText(ImVec2(p.x + S(18), p.y + (h - ts.y) * 0.5f), fg, label);
+    ImGui::PopFont();
+    return clicked;
+}
+
+// One settings row with buttons on the right instead of a switch. Returns the
+// index of the clicked button, or -1.
+struct RowButton {
+    const char* label;
+    bool primary;
+};
+int buttonRow(const char* id, const char* title, const char* desc, const RowButton* buttons, int count, bool enabled,
+              float width) {
+    float bw = 0;
+    for (int i = 0; i < count; i++) bw += buttonWidth(buttons[i].label) + (i ? S(8) : 0);
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - bw - S(24));
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+    ImGui::TextUnformatted(desc);
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    ImVec2 after = ImGui::GetCursorScreenPos();
+    int clicked = -1;
+    float x = start.x + width - bw;
+    ImGui::PushID(id);
+    for (int i = 0; i < count; i++) {
+        ImGui::PushID(i);
+        if (button("##b", buttons[i].label, ImVec2(x, start.y + S(2)), enabled, buttons[i].primary)) clicked = i;
+        ImGui::PopID();
+        x += buttonWidth(buttons[i].label) + S(8);
+    }
+    ImGui::PopID();
+    ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, start.y + S(46))));
+    return clicked;
+}
+
 void divider(float width) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::Dummy(ImVec2(width, S(8)));
@@ -504,6 +509,7 @@ struct App {
     std::string status = "Changes take effect right away, even in flight.";
     std::string statusTitle = "Settings saved";
     LayerReg reg;
+    InstallState inst;
     bool dcs = false;
     LogState log;
     double lastPoll = -10;
@@ -587,7 +593,9 @@ void poll(App& a) {
         a.statusTitle = "Settings reloaded";
         a.status = "The settings were changed outside the app; showing the new values.";
     }
-    a.reg = readLayerReg();
+    LayerReg reg = readLayerReg();
+    if (reg.found != a.reg.found || reg.valueName != a.reg.valueName) a.inst = checkInstall(reg);
+    a.reg = reg;
     a.dcs = dcsRunning();
     a.log = readLog();
 }
@@ -652,6 +660,50 @@ void updatePreview(App& a) {
     ctx->UpdateSubresource(a.previewTex.Get(), 0, nullptr, rgba.data(), tw * 4, 0);
 }
 
+// ------------------------------------------------------------------ install
+void runInstall(App& a, bool update) {
+    std::string err = installLayer();
+    a.reg = readLayerReg();
+    a.inst = checkInstall(a.reg);
+    if (!err.empty()) {
+        a.statusTitle = update ? "Couldn't update" : "Couldn't install";
+        a.status = err;
+    } else if (update) {
+        a.statusTitle = "Layer updated";
+        a.status = "The new version loads the next time DCS starts.";
+    } else {
+        a.statusTitle = "oxring installed";
+        a.status = "The layer is enabled. Start DCS to use it.";
+        loadFromDisk(a);  // the settings file may be new
+    }
+}
+
+bool confirmUninstall(HWND owner) {
+    return MessageBoxW(owner,
+                       L"Uninstall oxring?\n\nDCS will start without the layer. Your settings file stays, in case you "
+                       L"install oxring again.",
+                       L"oxring", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+}
+
+void runUninstall(App& a) {
+    if (!confirmUninstall(GetActiveWindow())) return;
+    bool selfDelete = false;
+    std::string err = uninstallLayer(&selfDelete);
+    a.reg = readLayerReg();
+    a.inst = checkInstall(a.reg);
+    if (!err.empty()) {
+        a.statusTitle = "Couldn't uninstall";
+        a.status = err;
+    } else if (selfDelete) {
+        // This was the installed copy of the app; it's deleted once it exits.
+        MessageBoxW(GetActiveWindow(), L"oxring was uninstalled.", L"oxring", MB_ICONINFORMATION);
+        PostQuitMessage(0);
+    } else {
+        a.statusTitle = "oxring uninstalled";
+        a.status = "DCS starts without the layer now. Your settings file stays.";
+    }
+}
+
 // ------------------------------------------------------------------ pages
 void pageHome(App& a, float width) {
     CardScope c = beginCard(width);
@@ -663,7 +715,7 @@ void pageHome(App& a, float width) {
              "lowers the resolution, so geometry edges stay sharp everywhere. Toward the edges of your view it uses "
              "Variable Rate Shading (VRS) to shade less often, which softens textures and surfaces where the lenses "
              "blur anyway. Think of it as MSAA in reverse: MSAA x4 checks edges four times per shaded pixel, while "
-             "VRS x4 shades once for four pixels. That saves about 5% of GPU load, for a flight with fewer stutters, "
+             "VRS x4 shades once for four pixels. That saves about 5 to 10% of GPU load, for a flight with fewer stutters, "
              "or room for a higher resolution or better graphics settings.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
@@ -694,20 +746,40 @@ void pageHome(App& a, float width) {
                                                  "cockpit. If you only just enabled the layer, restart DCS."
                                                : "DCS is running without the oxring layer.");
     } else {
-        ImGui::TextWrapped("%s", !a.reg.found    ? "The oxring OpenXR layer isn't installed yet. Run install.ps1 from the "
-                                                   "oxring folder once."
+        ImGui::TextWrapped("%s", !a.reg.found    ? "The oxring OpenXR layer isn't installed yet. Install it below."
                                  : a.reg.enabled ? "The layer is enabled. DCS loads it the next time it starts."
                                                  : "The layer is disabled. DCS will start without it.");
     }
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
-    if (switchRow("##layer", "Enable the oxring OpenXR layer",
-                  a.reg.found ? "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts."
-                              : "Run install.ps1 from the oxring folder first.",
-                  a.reg.enabled, a.reg.found, inner)) {
-        if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
-        a.statusTitle = a.reg.enabled ? "Layer enabled" : "Layer disabled";
-        a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
+    if (!a.reg.found) {
+        const RowButton install[] = {{"Install", true}};
+        const char* desc = !a.inst.canInstall ? "This build of the app doesn't include the layer."
+                           : a.dcs            ? "Close DCS first."
+                                              : "Copies the layer to your user folder, registers it with OpenXR and adds "
+                                                "oxring to the Start menu. No admin rights needed.";
+        if (buttonRow("##install", "Install the oxring OpenXR layer", desc, install, 1, a.inst.canInstall && !a.dcs,
+                      inner) == 0)
+            runInstall(a, false);
+    } else {
+        if (switchRow("##layer", "Enable the oxring OpenXR layer",
+                      "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts.",
+                      a.reg.enabled, true, inner)) {
+            if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
+            a.statusTitle = a.reg.enabled ? "Layer enabled" : "Layer disabled";
+            a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
+        }
+        divider(inner);
+        ImGui::Dummy(ImVec2(0, S(2)));
+        const RowButton both[] = {{"Update", true}, {"Uninstall", false}};
+        const bool update = a.inst.updateAvailable;
+        const char* desc = a.dcs   ? "Close DCS first to update or uninstall the layer."
+                           : update ? "This app has a newer version of the layer than the one installed."
+                                    : "The installed layer is up to date.";
+        int b = buttonRow("##manage", update ? "Update available" : "Installed", desc, update ? both : both + 1,
+                          update ? 2 : 1, !a.dcs, inner);
+        if (b >= 0 && update && b == 0) runInstall(a, true);
+        else if (b >= 0) runUninstall(a);
     }
     endCard(c);
 
@@ -778,7 +850,7 @@ void pageFoveation(App& a, float width) {
     // what to do instead.
     const bool layerOn = a.reg.found && a.reg.enabled;
     const char* vrsLabel = layerOn ? "Turn on" : a.reg.found ? "Enable the OpenXR layer on Home first"
-                                                             : "Install the oxring OpenXR layer first";
+                                                             : "Install the oxring OpenXR layer on Home first";
     if (labelledSwitch("##vrs", vrsLabel, c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
         c.vrs = !c.vrs;
         writeIni(a);
@@ -1129,6 +1201,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // From Apps & features: --uninstall, with a confirmation, and no window.
+    for (int i = 1; i < argc; i++)
+        if (!wcscmp(argv[i], L"--uninstall")) {
+            if (!confirmUninstall(nullptr)) return 0;
+            bool selfDelete = false;
+            std::string err = uninstallLayer(&selfDelete);
+            std::wstring msg = err.empty() ? L"oxring was uninstalled." : std::wstring(err.begin(), err.end());
+            MessageBoxW(nullptr, msg.c_str(), L"oxring", err.empty() ? MB_ICONINFORMATION : MB_ICONERROR);
+            return err.empty() ? 0 : 1;
+        }
 
     WNDCLASSEXW wc = {sizeof(wc), CS_CLASSDC, wndProc, 0, 0, inst, nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr,
                       nullptr, L"oxring_ui", nullptr};
@@ -1185,6 +1267,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     app.device = g_device.Get();
     app.page = startPage;
     loadFromDisk(app);
+    app.reg = readLayerReg();
+    app.inst = checkInstall(app.reg);
     poll(app);
 
     int frames = 0;

@@ -138,8 +138,26 @@ build\oxring_harness.exe build\oxring.dll build double-wide
 
 ## Installing
 
-Registering an implicit layer changes what every OpenXR app on the machine
-loads, so this is a script you run yourself:
+The settings app installs the layer: `oxring_ui.exe` carries the DLL, its
+manifest and the example ini, so it is the only file to ship. Start it and
+click **Install** on Home. No admin rights are needed; everything goes under
+your user account:
+
+- `%LOCALAPPDATA%\oxring\layer\oxring.dll` and `oxring.json`, the layer;
+- `%LOCALAPPDATA%\oxring\oxring_ui.exe`, a copy of the app;
+- `%LOCALAPPDATA%\oxring\oxring.ini`, from `oxring.ini.example`, only if missing;
+- the manifest under `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`
+  (enabled), replacing any other oxring registration there;
+- an `oxring` Start menu shortcut and an Apps & features entry.
+
+When the app carries a different build than the installed one (and not an
+older version), Home offers **Update**, which keeps the layer's enabled state.
+**Uninstall** (or Apps & features, which runs `oxring_ui.exe --uninstall`)
+removes all of the above except the ini and the log. Both need DCS closed,
+since DCS keeps the DLL loaded. Files that other OpenXR apps still hold are
+renamed to `*.old` and deleted by the next install.
+
+The scripts do the same without the app (no shortcut or Apps & features entry):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -155,7 +173,8 @@ set the environment variable `DISABLE_XR_APILAYER_NIR_OXRING=1`; either way
 the loader never loads the DLL. `vrs=0` in the ini keeps it loaded but idle
 (two atomic loads per render-target bind), for live A/B comparison.
 
-After a rebuild, run `install.ps1` again to copy the new DLL (DCS must be closed).
+After a rebuild, click **Update** in the new `build\oxring_ui.exe`, or run
+`install.ps1` again (DCS must be closed).
 
 ## Settings app
 
@@ -163,8 +182,10 @@ After a rebuild, run `install.ps1` again to copy the new DLL (DCS must be closed
 else stays in the ini.
 
 - **Home:** status (installed, layer on/off, DCS running, and while DCS runs
-  the per-eye size, fps and VRS state from the log) and the **Enable the oxring
-  OpenXR layer** switch (the registry value above; takes effect the next time DCS starts).
+  the per-eye size, fps and VRS state from the log), **Install** (see
+  Installing), then the **Enable the oxring OpenXR layer** switch (the registry
+  value above; takes effect the next time DCS starts) with **Update** and
+  **Uninstall**.
 - **Foveation:** the **Turn on** switch next to the title is `vrs=` (live). One
   card holds a preview of both eyes with a colour legend, a **Show mask
   in headset** switch (`vrs_debug`, the rate tint in the headset, live) and sliders for
@@ -179,7 +200,9 @@ comments are kept), so the layer picks it up live. If you edit the ini by hand
 while the app is open, the app reloads it.
 
 For tests, `OXRING_CONFIG`, `OXRING_LOG` and `OXRING_UI_REGKEY` (a key under
-HKCU instead of the OpenXR one) point it elsewhere, and
+HKCU instead of the OpenXR one) point it elsewhere, `OXRING_UI_SANDBOX=<dir>`
+makes Install put its files and shortcut in that folder and its Apps & features
+entry under `HKCU\Software\oxring-ui-test\Uninstall`, and
 `--page foveation --screenshot out.png [--scroll n] [--click x,y ...]` renders,
 clicks and saves the window, then exits.
 

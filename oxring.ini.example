@@ -1,4 +1,4 @@
-; oxring settings. Copy to %LOCALAPPDATA%\oxring\oxring.ini and edit.
+; oxring settings: %LOCALAPPDATA%\oxring\oxring.ini (the settings app creates it).
 ; Everything except apps applies live when you save.
 
 [oxring]

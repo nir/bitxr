@@ -89,6 +89,7 @@ FetchContent_MakeAvailable(imgui)
 # Settings app: layer and VRS on/off, mask tuning with a preview. Edits oxring.ini.
 add_executable(oxring_ui WIN32
   src/ui/main.cpp
+  src/ui/install.cpp
   src/ui/oxring_ui.rc
   src/config.cpp
   src/log.cpp
@@ -100,11 +101,24 @@ add_executable(oxring_ui WIN32
   ${imgui_SOURCE_DIR}/imgui_demo.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
-target_include_directories(oxring_ui PRIVATE src ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_include_directories(oxring_ui PRIVATE src ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends
+  ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(oxring_ui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS
   OXRING_VERSION="${PROJECT_VERSION}")
 target_compile_options(oxring_ui PRIVATE /utf-8)
-target_link_libraries(oxring_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32)
+target_link_libraries(oxring_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32 uuid)
+
+# The app carries the layer so it can install it: the DLL, its manifest and the
+# example ini go in as resources, and the resource is rebuilt when they change.
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/oxring_payload.rc2 CONTENT
+"kPayloadDll RCDATA \"$<TARGET_FILE:oxring>\"
+kPayloadManifest RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/oxring.json\"
+kPayloadIni RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/oxring.ini.example\"
+")
+# (OBJECT_DEPENDS takes no generator expressions, hence the DLL's path.)
+set_source_files_properties(src/ui/oxring_ui.rc PROPERTIES OBJECT_DEPENDS
+  "${CMAKE_CURRENT_BINARY_DIR}/oxring${CMAKE_SHARED_LIBRARY_SUFFIX};${CMAKE_CURRENT_BINARY_DIR}/oxring.json;${CMAKE_CURRENT_SOURCE_DIR}/oxring.ini.example;${CMAKE_CURRENT_BINARY_DIR}/oxring_payload.rc2")
+add_dependencies(oxring_ui oxring)
 
 # Offline test: fake OpenXR runtime under the layer, real D3D11 device.
 add_executable(oxring_harness tests/harness.cpp)
