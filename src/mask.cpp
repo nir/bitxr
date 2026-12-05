@@ -42,15 +42,12 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
     const bool doubleWide = kind == kMaskPair;
     const int T = kTile;
     int eyeW = doubleWide ? w / 2 : w;
-    // Ring units: the average half-FOV in tangents, the same for both eyes.
-    float hx = 0.25f * ((g.tan[0][1] - g.tan[0][0]) + (g.tan[1][1] - g.tan[1][0]));
-    float hy = 0.25f * ((g.tan[0][2] - g.tan[0][3]) + (g.tan[1][2] - g.tan[1][3]));
-    if (hx <= 0.0f || hy <= 0.0f) return;
-    // center_y: up, as a fraction of the image height of a reference view (Quest 3
-    // through VD, half-height 0.922 in tangents). Fixed, so the rings' vertical
-    // direction doesn't move when the runtime's FOV (e.g. VD's FOV tangents) changes.
-    constexpr float kRefHalfFovY = 0.922f;
-    float cyT = cfg.vrsCenterY * 2.0f * kRefHalfFovY;
+    // Ring units: the half-FOV of a fixed reference view (Quest 3 through VD, about
+    // 0.922 in tangents both ways), not the runtime's FOV. Cropping the view (e.g.
+    // VD's FOV tangents) then leaves the rings at the same directions and sizes.
+    constexpr float kRefHalfFov = 0.922f;
+    const float hx = kRefHalfFov, hy = kRefHalfFov;
+    float cyT = cfg.vrsCenterY * 2.0f * hy;  // center_y: up, as a fraction of the reference height
     float margin = 0.5f * g.ipd / cfg.vrsNear;
     for (int ty = 0; ty < th; ty++)
         for (int tx = 0; tx < tw; tx++) {

@@ -19,7 +19,7 @@ struct Config {
     bool vrs = true;
     // The mask ([mask.binocular]): rings in viewing-direction space, the same
     // for both eyes, each eye's stretched towards the nose by the parallax of
-    // an object at vrsNear. Radii as a fraction of the average half-FOV.
+    // an object at vrsNear. Radii as a fraction of a fixed Quest 3 half-FOV.
     float vrsInner = 0.40f;  // inside: full rate
     float vrsOuter = 0.60f;  // between inner and outer: vrsMid; beyond: vrsFar
     VrsRing vrsMid = VrsRing::k1x2;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals

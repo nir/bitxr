@@ -81,8 +81,9 @@ downsample_scale=1.0
 dump_frame=0
 
 ; ====================================================================== mask
-; Ring radii (inner, outer) are a fraction of the average half-FOV (0 = straight
-; ahead, 1 = about the edge of the view straight left/right or up/down).
+; Ring radii (inner, outer) are a fraction of a Quest 3 view's half-FOV (0 =
+; straight ahead, 1 = about the edge of that view straight left/right or up/down),
+; fixed, so cropping the view with VD's FOV tangents doesn't move or resize them.
 ; Inside inner: full rate. Between inner and outer: mid_rate. Beyond: far_rate.
 ; Rates: 1x1 (full), radial, 1x2 (full horizontal, half vertical), 2x1, 2x2,
 ; 4x2, 2x4, 4x4. radial = coarsen along the direction away from the centre only: 2x1 at

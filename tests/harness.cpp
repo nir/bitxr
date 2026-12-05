@@ -649,9 +649,10 @@ int main(int argc, char** argv) {
         const int ecx = (int)(sw * (l / (l + r))), ecy = (int)(sh * (u + 0.125 * 2 * 0.922) / (u + dn));
         sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);  // centre: 1x1
         sameness(px, 0, 0, 64, kh, kv);                              // top-left corner: far ring (2x2)
-        // Mid ring (default 0.40..0.60 of the average half-FOV), straight left of
+        // Mid ring (default 0.40..0.60 of the reference half-FOV 0.922), straight left of
         // centre, on the temple side (no nose stretch): 1x2 (vertical pairs shared only).
-        sameness(px, (int)(ecx - 0.575 * sw * 0.5) & ~1, (ecy - 32) & ~1, 64, mh, mv);
+        const int midPx = (int)(0.5 * 0.922 / (l + r) * sw);  // 0.5 ring units, in pixels
+        sameness(px, (ecx - midPx - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
         printf("vrs centre  same h/v = %.2f/%.2f (expect 0/0)\n", ch, cv);
         printf("vrs mid-left same h/v = %.2f/%.2f (expect 0/1, 1x2)\n", mh, mv);
         printf("vrs corner  same h/v = %.2f/%.2f (expect 1/1, 2x2)\n", kh, kv);
@@ -712,7 +713,7 @@ int main(int argc, char** argv) {
                 int rw, rh;
                 return readback(arr.Get(), 0, rw, rh);
             };
-            const int mid = (int)(0.575 * sw * 0.5);
+            const int mid = midPx;
             px = drawSlice(dsv.Get());  // left eye
             sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
             sameness(px, (ecx - mid - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
@@ -740,7 +741,7 @@ int main(int argc, char** argv) {
             px = drawPassTo(rightRtv.Get(), scImages[1][0], true);
             const int rcx = (int)sw - ecx;
             sameness(px, (rcx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
-            sameness(px, (int)(rcx + 0.575 * sw * 0.5 - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
+            sameness(px, (rcx + midPx - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
             printf("vrs right-eye image: centre same h/v = %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 0/1)\n",
                    ch, cv, mh, mv);
             CHECK(ch < 0.05 && cv < 0.05, "right eye: centre is not full rate");
@@ -752,9 +753,9 @@ int main(int argc, char** argv) {
         // colour and depth buffers, so only the order tells the eyes apart.
         // The first frame shows the order; in the second, a pass after the left
         // image must get the right eye's rings. Probe: 530 px left of the right
-        // eye's centre is on its nose side, inside its 1x1 region (0.27 of the
-        // half-FOV after the nose stretch), but on the left eye's temple side in
-        // its far ring (0.65).
+        // eye's centre is on its nose side, inside its 1x1 region (0.36 ring
+        // units after the nose stretch), but on the left eye's temple side in
+        // its far ring (0.85).
         if (!doubleWide) {
             D3D11_RENDER_TARGET_VIEW_DESC rd = {};
             rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -790,10 +791,10 @@ int main(int argc, char** argv) {
         // Binocular mask, switched on live. Rings are in viewing directions from
         // the FOV tangents rt_LocateViews reports; the harness gives no eye
         // positions, so IPD falls back to 63 mm, and vrs_near=0.35 gives a nose
-        // margin of 0.0315/0.35 = 0.09 (tan). Inner ring 0.40 x the average
-        // half-FOV 1.214 = 0.486, outer (binocular default 0.60) 0.728. So at
-        // 0.55 (tan) from straight ahead each eye is full rate on the nose side
-        // (0.55 - 0.09 < 0.486) but 1x2 (the binocular default mid rate) on the
+        // margin of 0.0315/0.35 = 0.09 (tan). Inner ring 0.40 x the reference
+        // half-FOV 0.922 = 0.369, outer 0.60 x 0.922 = 0.553. So at 0.42 (tan)
+        // from straight ahead each eye is full rate on the nose side
+        // (0.42 - 0.09 < 0.369) but 1x2 (the default mid rate) on the
         // temple side, mirrored per eye; at 0.85 on the temple side it is 2x2.
         if (binoMode && !doubleWide) {
             writeIni(0, 0, true);
@@ -814,8 +815,8 @@ int main(int argc, char** argv) {
             };
             double nh, nv, th2, tv;
             px = drawPass(true);  // first bind of the frame, not a swapchain image: left eye
-            sameness(px, (col(0, 0.55) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
-            sameness(px, (col(0, -0.55) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
+            sameness(px, (col(0, 0.42) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
+            sameness(px, (col(0, -0.42) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
             sameness(px, (col(0, -0.85) - 16) & ~1, (y - 16) & ~1, 32, kh, kv);
             printf("vrs binocular left: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 0/1), far temporal "
                    "%.2f/%.2f (expect 1/1)\n", nh, nv, th2, tv, kh, kv);
@@ -828,8 +829,8 @@ int main(int argc, char** argv) {
             ComPtr<ID3D11RenderTargetView> rightRtv;
             g_device->CreateRenderTargetView(scImages[1][0], &rd, &rightRtv);
             px = drawPassTo(rightRtv.Get(), scImages[1][0], true);
-            sameness(px, (col(1, -0.55) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
-            sameness(px, (col(1, 0.55) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
+            sameness(px, (col(1, -0.42) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
+            sameness(px, (col(1, 0.42) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
             printf("vrs binocular right: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 0/1)\n", nh, nv, th2,
                    tv);
             CHECK(nh < 0.05 && nv < 0.05, "binocular: right nasal side not full rate");
