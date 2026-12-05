@@ -507,7 +507,6 @@ struct App {
     int previewW = 0, previewH = 0;
     std::string previewKey;
     float share[2][3] = {};
-    bool present[7] = {};  // rates that occur in the preview
 };
 
 double now() {
@@ -578,7 +577,7 @@ void poll(App& a) {
     if (ft != a.iniTime && !a.pending) {
         loadFromDisk(a);
         a.statusTitle = "Settings reloaded";
-        a.status = "oxring.ini was changed outside the app; showing its new values.";
+        a.status = "The settings were changed outside the app; showing the new values.";
     }
     a.reg = readLayerReg();
     a.dcs = dcsRunning();
@@ -616,8 +615,6 @@ void updatePreview(App& a) {
             }
         for (int i = 0; i < 3; i++) a.share[e][i] = total ? float(100 * n[i] / total) : 0;
     }
-    for (bool& b : a.present) b = false;
-    for (uint8_t r : px) a.present[r < 7 ? r : 6] = true;
     std::vector<uint32_t> rgba((size_t)tw * th);
     for (size_t i = 0; i < px.size(); i++) {
         ImU32 col = kRateColour[px[i] < 7 ? px[i] : 6];
@@ -763,7 +760,7 @@ void pageFoveation(App& a, float width) {
     ImGui::TextUnformatted("Foveation");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    if (labelledSwitch("##vrs", c.vrs ? "On" : "Off", c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f)) {
+    if (labelledSwitch("##vrs", "Turn on", c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f)) {
         c.vrs = !c.vrs;
         writeIni(a);
         a.status = c.vrs ? "Foveated rendering is on." : "Foveated rendering is off: DCS renders everything in full detail.";
@@ -782,44 +779,34 @@ void pageFoveation(App& a, float width) {
     }
     // Right of the picture: legend and shares at the top, "Show in VR" at the bottom.
     {
-        float colX = top.x + imgW + S(22), colW = inner - imgW - S(22);
+        float colX = top.x + imgW + S(22);
         ImGui::SetCursorScreenPos(ImVec2(colX, top.y));
         ImGui::BeginGroup();
+        // A fixed legend in the colours of the default rates.
         struct Chip {
             ImU32 col;
             const char* name;
-        } chips[] = {{kRateColour[0], "Full detail"},       {kRateColour[2], "Half (1x2)"},
-                     {kRateColour[1], "Half (2x1)"},        {kRateColour[3], "Quarter (2x2)"},
-                     {kRateColour[4], "Eighth (4x2, 2x4)"}, {kRateColour[6], "Sixteenth (4x4)"}};
+        } chips[] = {{kRateColour[0], "No VRS (full detail)"},
+                     {kRateColour[2], "VRS x2"},
+                     {kRateColour[3], "VRS x4 (least work)"}};
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const int chipRate[] = {k1x1, k1x2, k2x1, k2x2, k4x2, k4x4};
-        for (int i = 0; i < 6; i++) {
-            const Chip& ch = chips[i];
-            // Only the rates the mask uses (4x2 and 2x4 share a chip).
-            if (!a.present[chipRate[i]] && !(chipRate[i] == k4x2 && a.present[k2x4])) continue;
+        for (const Chip& ch : chips) {
             ImVec2 p = ImGui::GetCursorScreenPos();
             dl->AddRectFilled(ImVec2(p.x, p.y + S(4)), ImVec2(p.x + S(14), p.y + S(18)), ch.col, S(2));
             dl->AddText(ImVec2(p.x + S(22), p.y), kInkSoft, ch.name);
             ImGui::Dummy(ImVec2(S(150), S(24)));
         }
         ImGui::Dummy(ImVec2(0, S(4)));
-        char line[200];
-        snprintf(line, sizeof(line), "Per eye: %.0f%% full detail, %.0f%% half, %.0f%% a quarter or less.%s",
-                 a.share[0][0], a.share[0][1], a.share[0][2],
-                 a.log.haveTan ? "" : " Shown for a Quest 3 until you've flown with oxring.");
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + colW);
-        softText(line);
-        ImGui::PopTextWrapPos();
         ImGui::EndGroup();
         bool hov = false;
-        if (labelledSwitch("##showvr", "Show in VR", c.vrsDebug, top.x + inner, top.y + imgH - S(28), &hov)) {
+        if (labelledSwitch("##showvr", "Show mask in headset", c.vrsDebug, top.x + inner, top.y + imgH - S(28), &hov)) {
             c.vrsDebug = !c.vrsDebug;
             writeIni(a);
             a.status = c.vrsDebug ? "Your headset now shows the rings in color." : "Rings hidden in the headset.";
         }
         if (hov)
-            a.helpNext = "Show in VR: colors the rings in your headset like the preview, so you can see them while "
-                         "you tune. Turn it off before you fly.";
+            a.helpNext = "Show mask in headset: colors the rings in your headset like the preview, so you can see "
+                         "them while you tune. Turn it off before you fly.";
     }
     ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + imgH + S(14)));
     // Help line: the hovered control's help, else what the mask does. Two lines tall, so nothing jumps.
@@ -838,19 +825,17 @@ void pageFoveation(App& a, float width) {
                     "Full detail: everything within this angle of the ring center is rendered at full resolution.",
                     "##inner", &c.vrsInner, 0.0f, 50.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsOuter = c.vrsInner;
-    ch |= sliderRow(a, "Middle ring",
-                    "Middle ring: out to this angle the image gets the middle ring's detail (half, by default). "
-                    "Beyond it, the edges get the least.",
+    ch |= sliderRow(a, "VRS x2",
+                    "VRS x2: out to this angle the image is rendered at half detail. Beyond it, the edges get VRS x4.",
                     "##outer", &c.vrsOuter, 0.0f, 60.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
-    ch |= sliderRow(a, "Ring height",
-                    "Ring height: how far below (negative) or above straight ahead the rings are centered. "
-                    "Instruments sit low in a cockpit, so a little below works well.",
+    ch |= sliderRow(a, "Vertical offset",
+                    "Vertical offset: how far below (negative) or above straight ahead the mask is centered. "
+                    "Instruments sit low, so a little below works well.",
                     "##cy", &c.vrsCenterY, -25.0f, 25.0f, "%.0f\xC2\xB0", inner);
-    ch |= sliderRow(a, "Match both eyes from",
-                    "Match both eyes from: anything at least this far away gets the same detail in both eyes, so a "
-                    "gauge never looks sharp in one eye and soft in the other. Lower widens the sharp area toward "
-                    "the nose.",
+    ch |= sliderRow(a, "Instrument distance",
+                    "Instrument distance: how close your nearest instruments are. Anything at least this far away "
+                    "gets the same detail in both eyes.",
                     "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
     if (ch) {
         // Whole degrees, as written to the ini.
@@ -904,14 +889,6 @@ void drawFrame(App& a) {
     navItem(a, "Foveation", Page::kFoveation, navW - S(36));
     ImGui::EndGroup();
     {
-        ImGui::PushFont(g_small);
-        ImGui::SetCursorPos(ImVec2(S(18), io.DisplaySize.y - S(92)));
-        ImGui::PushTextWrapPos(navW - S(18));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
-        ImGui::TextWrapped("More options are in oxring.ini.");
-        ImGui::PopStyleColor();
-        ImGui::PopTextWrapPos();
-        ImGui::PopFont();
         ImGui::SetCursorPos(ImVec2(S(18), io.DisplaySize.y - S(40)));
         ImGui::PushFont(g_bodyBold);
         ImGui::TextUnformatted("oxring");
