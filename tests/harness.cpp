@@ -752,7 +752,7 @@ int main(int argc, char** argv) {
         // swapchain image written, then right eye passes, all with the same
         // colour and depth buffers, so only the order tells the eyes apart.
         // The first frame shows the order; in the second, a pass after the left
-        // image must get the right eye's rings. Probe: 530 px left of the right
+        // image must get the right eye's rings. Probe: 530 px (at PD 1) left of the right
         // eye's centre is on its nose side, inside its 1x1 region (0.36 ring
         // units after the nose stretch), but on the left eye's temple side in
         // its far ring (0.85).
@@ -769,15 +769,16 @@ int main(int argc, char** argv) {
                 g_ctx->OMSetRenderTargets(1, &none, nullptr);
             };
             const int rcx = (int)sw - ecx;
+            const int probe = (int)(530.0 * sw / kRecW);  // 530 px at PD 1, scaled
             double ph, pv2, lh, lv;
             for (int f = 0; f < 2; f++) {
                 XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
                 xrBeginFrame(session, &fbi);
                 px = drawPass(true);  // left eye pass
-                sameness(px, (rcx - 530 - 16) & ~1, (ecy - 16) & ~1, 32, lh, lv);
+                sameness(px, (rcx - probe - 16) & ~1, (ecy - 16) & ~1, 32, lh, lv);
                 bindOnly(leftImg.Get());
                 px = drawPass(true);  // right eye pass: same buffers
-                sameness(px, (rcx - 530 - 16) & ~1, (ecy - 16) & ~1, 32, ph, pv2);
+                sameness(px, (rcx - probe - 16) & ~1, (ecy - 16) & ~1, 32, ph, pv2);
                 bindOnly(rightImg.Get());
                 XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
                 xrEndFrame(session, &fei);
