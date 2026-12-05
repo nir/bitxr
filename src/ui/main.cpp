@@ -496,7 +496,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation };
+enum class Page { kHome, kFoveation, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -818,6 +818,42 @@ void pageHome(App& a, float width) {
     ImGui::PopTextWrapPos();
 }
 
+void pageAbout(App&, float width) {
+    CardScope c = beginCard(width);
+    float inner = width - 2 * padX();
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("About");
+    ImGui::PopFont();
+    softText("oxring is a free, open-source OpenXR layer by Nir Aides, a DCS pilot, for DCS pilots in VR. It started as "
+             "an experiment to see how much GPU time foveated shading could save without lowering the resolution, and "
+             "it turned into a tool I fly with.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    if (button("##github", "oxring on GitHub", ImGui::GetCursorScreenPos(), true, false))
+        ShellExecuteW(nullptr, L"open", L"https://github.com/nir/oxring", nullptr, nullptr, SW_SHOWNORMAL);
+    ImGui::Dummy(ImVec2(0, S(6)));
+    divider(inner);
+    ImGui::Dummy(ImVec2(0, S(2)));
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("Fly with us");
+    ImGui::PopFont();
+    softText("If you enjoy WWII aviation, come join us on 4AA Project Overlord, a historically accurate server that "
+             "recreates the air war over Normandy in June and July 1944. Expect authentic aircraft, real missions, a "
+             "welcoming community and busy evenings.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    if (button("##discord", "Join our Discord", ImGui::GetCursorScreenPos(), true, true))
+        ShellExecuteW(nullptr, L"open", L"https://discord.com/invite/4aa", nullptr, nullptr, SW_SHOWNORMAL);
+    ImGui::Dummy(ImVec2(0, S(6)));
+    softText("4AA and its Discord are not connected with oxring. For help with the app, use its GitHub page above.");
+    divider(inner);
+    ImGui::Dummy(ImVec2(0, S(2)));
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("Credits");
+    ImGui::PopFont();
+    softText("Built with Claude, Dear ImGui, MinHook, NVIDIA NVAPI and the Khronos OpenXR headers. oxring is not affiliated with "
+             "Eagle Dynamics or NVIDIA.");
+    endCard(c);
+}
+
 // One compact row: label on the left, slider on the right. Its help shows in
 // the help line above the sliders while the mouse is on the row.
 bool sliderRow(App& a, const char* title, const char* help, const char* id, float* v, float lo, float hi,
@@ -1007,6 +1043,8 @@ void drawFrame(App& a) {
     navItem(a, "Home", Page::kHome, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Foveation", Page::kFoveation, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "About", Page::kAbout, navW - S(36));
     ImGui::EndGroup();
     {
         ImGui::SetCursorPos(ImVec2(S(18), io.DisplaySize.y - S(40)));
@@ -1031,8 +1069,10 @@ void drawFrame(App& a) {
                       ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     if (a.page == Page::kHome)
         pageHome(a, w);
-    else
+    else if (a.page == Page::kFoveation)
         pageFoveation(a, w);
+    else
+        pageAbout(a, w);
     ImGui::EndChild();
 
     // Bottom bar.
@@ -1225,8 +1265,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         if (!wcscmp(argv[i], L"--click") && i + 1 < argc && swscanf_s(argv[++i], L"%f,%f", &cx, &cy) == 2)
             clicks.push_back(ImVec2(cx, cy));
         if (!wcscmp(argv[i], L"--screenshot") && i + 1 < argc) screenshot = argv[++i];
-        if (!wcscmp(argv[i], L"--page") && i + 1 < argc && !wcscmp(argv[++i], L"foveation"))
-            startPage = Page::kFoveation;
+        if (!wcscmp(argv[i], L"--page") && i + 1 < argc) {
+            i++;
+            if (!wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
+            if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;
+        }
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
