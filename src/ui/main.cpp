@@ -1324,6 +1324,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     createRtv();
     ShowWindow(hwnd, screenshot.empty() ? show : SW_SHOWNOACTIVATE);
+    // A launcher may ask for a hidden or minimised window (the first ShowWindow
+    // then follows its STARTUPINFO, e.g. after SmartScreen's "Run anyway"), and
+    // a settings window nobody can see is useless: show it, in front.
+    if (screenshot.empty() && (!IsWindowVisible(hwnd) || IsIconic(hwnd))) ShowWindow(hwnd, SW_SHOWNORMAL);
+    if (screenshot.empty()) SetForegroundWindow(hwnd);
     UpdateWindow(hwnd);
 
     IMGUI_CHECKVERSION();
