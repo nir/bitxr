@@ -1284,8 +1284,35 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             return err.empty() ? 0 : 1;
         }
 
+    // One window per copy of the app: starting it again brings the open window
+    // to the front. Keyed by the exe's path, so a newly downloaded copy still
+    // opens (to install an update) while the installed one is open.
+    wchar_t self[MAX_PATH];
+    DWORD selfLen = GetModuleFileNameW(nullptr, self, MAX_PATH);
+    uint32_t pathHash = 2166136261u;  // FNV-1a of the lower-case path
+    for (DWORD i = 0; i < selfLen; i++) pathHash = (pathHash ^ (uint32_t)towlower(self[i])) * 16777619u;
+    wchar_t className[64], mutexName[64];
+    swprintf(className, 64, L"oxring_ui_%08x", pathHash);
+    swprintf(mutexName, 64, L"Local\\oxring_ui_%08x", pathHash);
+    HANDLE single = nullptr;
+    if (screenshot.empty()) {
+        single = CreateMutexW(nullptr, TRUE, mutexName);
+        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+            for (int tries = 0; tries < 20; tries++) {  // the first copy may still be creating its window
+                if (HWND other = FindWindowW(className, nullptr)) {
+                    if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
+                    else ShowWindow(other, SW_SHOW);
+                    SetForegroundWindow(other);
+                    break;
+                }
+                Sleep(100);
+            }
+            return 0;
+        }
+    }
+
     WNDCLASSEXW wc = {sizeof(wc), CS_CLASSDC, wndProc, 0, 0, inst, nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr,
-                      nullptr, L"oxring_ui", nullptr};
+                      nullptr, className, nullptr};
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.hIconSm = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
                                    GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
@@ -1301,7 +1328,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int winW = std::min<int>(wr.right - wr.left, work.right - work.left);
     int winH = std::min<int>(wr.bottom - wr.top, work.bottom - work.top);
     int winX = work.left + (work.right - work.left - winW) / 2, winY = work.top + (work.bottom - work.top - winH) / 2;
-    HWND hwnd = CreateWindowW(L"oxring_ui", L"oxring", WS_OVERLAPPEDWINDOW, winX, winY, winW, winH, nullptr, nullptr,
+    HWND hwnd = CreateWindowW(className, L"oxring", WS_OVERLAPPEDWINDOW, winX, winY, winW, winH, nullptr, nullptr,
                               inst, nullptr);
     g_scale = GetDpiForWindow(hwnd) / 96.0f;
 
