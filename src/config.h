@@ -24,7 +24,7 @@ struct Config {
     float vrsOuter = 0.60f;  // between inner and outer: vrsMid; beyond: vrsFar
     VrsRing vrsMid = VrsRing::k1x2;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals
     VrsRing vrsFar = VrsRing::k2x2;  // radial here = 4x2 / 2x4 / 4x4
-    // Ring centre: up, as a fraction of the image height (negative = down).
+    // Ring centre: up, as a fraction of a Quest 3 view's height (negative = down).
     float vrsCenterY = -0.125f;
     // Only apply to render targets that have a depth buffer bound (skips most
     // post-processing and UI passes).

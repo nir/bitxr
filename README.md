@@ -62,7 +62,9 @@ rate in both eyes, instead of 1x1 in one eye and 2x2 in the other. Any rate
 works in either ring (e.g. `far_rate=4x4` or `2x4` for more savings at the
 edges). `radial` coarsens only along the direction away from the centre: 2x1
 left/right, 1x2 above/below, 2x2 on the diagonals (4x2/2x4/4x4 in the far
-ring). `center_y` moves the rings up or down.
+ring). `center_y` moves the rings up or down, as a fraction of the image
+height of a fixed reference view (Quest 3 through VD), so the rings' position
+doesn't move when VD's FOV tangents change.
 
 Whenever the mask is (re)built, the log gets one line per eye with the share of
 the image at each rate, and a colour-coded PNG of the mask
@@ -211,7 +213,7 @@ The mask's shape is in `[mask.binocular]`:
 |---|---|---|
 | `inner`, `outer` | `0.40`, `0.60` | Ring radii as a fraction of the average half-FOV (1 = about the edge of the view straight out from the centre). |
 | `mid_rate`, `far_rate` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2`, `4x2`, `2x4` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
-| `center_y` | `-0.125` | Shift up, as a fraction of the image height (negative = down). |
+| `center_y` | `-0.125` | Shift up, as a fraction of the image height of a Quest 3 view (fixed, so it doesn't follow FOV changes; negative = down). |
 | `near` | `0.35` | Nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
 
 `vrs_mask`, `[mask.radial]` and the old flat `vrs_inner`, `vrs_outer`, ...

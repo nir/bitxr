@@ -96,7 +96,8 @@ dump_frame=0
 ; and mid regions stretched towards the nose so that anything at least 'near'
 ; metres away gets the same rate in both eyes (no "bad eye" on cockpit dials).
 ; Any rate (e.g. far_rate=4x4 or 2x4 for more savings at the edges).
-; center_y: positive = up, negative = down, as a fraction of the image height.
+; center_y: positive = up, negative = down, as a fraction of the image height
+; of a Quest 3 view (fixed, so the rings don't move when VD's FOV tangents change).
 inner=0.40
 outer=0.60
 mid_rate=1x2
