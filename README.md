@@ -163,13 +163,14 @@ After a rebuild, run `install.ps1` again to copy the new DLL (DCS must be closed
 else stays in the ini.
 
 - **Home:** status (installed, layer on/off, DCS running, and while DCS runs
-  the per-eye size, fps and VRS state from the log) and the **OpenXR layer**
-  switch (the registry value above; takes effect the next time DCS starts).
+  the per-eye size, fps and VRS state from the log) and the **Use oxring in
+  DCS** switch (the registry value above; takes effect the next time DCS starts).
 - **Foveation:** the **On/Off** switch next to the title is `vrs=` (live). One
   card holds a preview of both eyes with the share of each rate, a **Show in
   VR** switch (`vrs_debug`, the rate tint in the headset, live) and sliders for
-  `[mask.binocular]`: full-detail radius, middle ring edge, vertical centre and
-  nearest matched distance. The rates stay in the ini. It uses your headset's
+  `[mask.binocular]`: **Full detail** (`inner_deg`), **Middle ring**
+  (`outer_deg`), **Ring height** (`center_y_deg`) and **Match both eyes from**
+  (`near`). The rates stay in the ini. It uses your headset's
   field of view from the log once DCS has run with oxring, Quest 3 values until
   then. **Reset to defaults** puts the mask back to oxring's defaults.
 

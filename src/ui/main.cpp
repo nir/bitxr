@@ -493,8 +493,8 @@ struct App {
     uint64_t iniTime = 0;  // mtime after our last read or write
     bool pending = false;  // edits not yet written
     double lastWrite = 0;
-    std::string status = "Config matches disk.";
-    std::string statusTitle = "All changes saved";
+    std::string status = "Changes take effect right away, even in flight.";
+    std::string statusTitle = "Settings saved";
     LayerReg reg;
     bool dcs = false;
     LogState log;
@@ -542,8 +542,11 @@ void writeIni(App& a) {
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
-    a.statusTitle = "Applied live";
-    a.status = "Saved to oxring.ini; a running DCS picks it up within a moment.";
+    a.statusTitle = "Saved";
+    a.status = !a.reg.enabled                     ? "oxring is off, so DCS won't use this until you turn it on (Home)."
+               : a.dcs && a.log.fresh && a.log.attached ? "Applied in DCS."
+               : a.dcs                            ? "Restart DCS to use oxring."
+                                                  : "Ready for your next flight.";
 }
 
 // The mask's shape as oxring ships it (Config's defaults).
@@ -574,8 +577,8 @@ void poll(App& a) {
     uint64_t ft = fileTime(iniPath());
     if (ft != a.iniTime && !a.pending) {
         loadFromDisk(a);
-        a.statusTitle = "Reloaded";
-        a.status = "oxring.ini changed on disk; showing its values.";
+        a.statusTitle = "Settings reloaded";
+        a.status = "oxring.ini was changed outside the app; showing its new values.";
     }
     a.reg = readLayerReg();
     a.dcs = dcsRunning();
@@ -651,20 +654,20 @@ void pageHome(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("oxring");
     ImGui::PopFont();
-    softText("Foveated rendering for DCS in VR. The middle of each eye is drawn at full detail and the edges, "
-             "which the lenses blur anyway, at a lower shading rate. That frees up GPU time for a higher "
-             "resolution or a steadier frame rate.");
+    softText("Foveated rendering for DCS in VR. oxring renders the middle of your view in full detail and the "
+             "edges, which the lenses blur anyway, in less. That frees GPU time for a higher resolution or a "
+             "steadier frame rate.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
     {
         ImVec2 p = ImGui::GetCursorScreenPos();
         sectionLabel("STATUS");
         // Badges on the right.
-        const char* b1 = !a.reg.found ? "NOT INSTALLED" : a.reg.enabled ? "LAYER ENABLED" : "LAYER DISABLED";
+        const char* b1 = !a.reg.found ? "NOT INSTALLED" : a.reg.enabled ? "ENABLED" : "DISABLED";
         const char* b2 = !a.dcs ? "DCS NOT RUNNING" : (a.log.fresh && a.log.attached) ? "ACTIVE IN DCS" : "DCS RUNNING";
         // Each badge keeps the width of its longest state, and is lit (like the
         // Reset button) when on: layer enabled, DCS running.
-        float w1 = std::max({badgeWidth("NOT INSTALLED"), badgeWidth("LAYER ENABLED"), badgeWidth("LAYER DISABLED")});
+        float w1 = std::max({badgeWidth("NOT INSTALLED"), badgeWidth("ENABLED"), badgeWidth("DISABLED")});
         float w2 = std::max({badgeWidth("DCS NOT RUNNING"), badgeWidth("ACTIVE IN DCS"), badgeWidth("DCS RUNNING")});
         const ImU32 white = rgb(255, 255, 255);
         float x = p.x + inner - w2;
@@ -675,34 +678,33 @@ void pageHome(App& a, float width) {
     ImGui::Dummy(ImVec2(0, S(8)));
     if (a.dcs && a.log.fresh && a.log.attached && !a.log.stats.empty()) {
         char line[160];
-        snprintf(line, sizeof(line), "Running in %s: %dx%d per eye, %.0f fps, %s.", a.log.app.c_str(), a.log.eyeW,
-                 a.log.eyeH, a.log.fps, a.log.vrsOn ? "VRS on" : "VRS off");
+        snprintf(line, sizeof(line), "Active in %s: %dx%d per eye, %.0f fps, foveated rendering %s.", a.log.app.c_str(),
+                 a.log.eyeW, a.log.eyeH, a.log.fps, a.log.vrsOn ? "on" : "off");
         ImGui::TextWrapped("%s", line);
     } else if (a.dcs) {
-        ImGui::TextWrapped("DCS is running. %s", a.reg.enabled ? "If oxring was enabled before DCS started, its status "
-                                                                 "shows here once you are in the cockpit."
-                                                               : "oxring is disabled, so it is not loaded.");
+        ImGui::TextWrapped("%s", a.reg.enabled ? "DCS is running. oxring's status shows here once you're in the "
+                                                 "cockpit. If you only just enabled oxring, restart DCS."
+                                               : "DCS is running without oxring.");
     } else {
-        ImGui::TextWrapped("%s", !a.reg.found    ? "oxring is not installed yet. Run scripts\\install.ps1 once."
-                                 : a.reg.enabled ? "Ready for the next time you start DCS."
-                                                 : "The layer is off, so DCS will start without oxring.");
+        ImGui::TextWrapped("%s", !a.reg.found    ? "oxring isn't installed yet. Run install.ps1 from the oxring folder once."
+                                 : a.reg.enabled ? "Ready. oxring loads the next time you start DCS."
+                                                 : "oxring is off. DCS will start without it.");
     }
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
-    if (switchRow("##layer", "OpenXR layer",
-                  a.reg.found ? "Loads oxring into DCS. Takes effect the next time DCS starts."
-                              : "Not installed: run scripts\\install.ps1 once, then switch it here.",
+    if (switchRow("##layer", "Use oxring in DCS",
+                  a.reg.found ? "Takes effect the next time DCS starts."
+                              : "Run install.ps1 from the oxring folder first.",
                   a.reg.enabled, a.reg.found, inner)) {
         if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
-        a.statusTitle = "Layer setting saved";
+        a.statusTitle = a.reg.enabled ? "oxring enabled" : "oxring disabled";
         a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
     }
     endCard(c);
 
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + padX());
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - 2 * padX());
-    softText("Needs an NVIDIA RTX 20 series or newer. Turn foveation on or off and shape it on the Foveation "
-             "page; everything is saved to oxring.ini, where the less common options live too.");
+    softText("Needs an NVIDIA RTX 20 series card or newer.");
     ImGui::PopTextWrapPos();
 }
 
@@ -764,9 +766,9 @@ void pageFoveation(App& a, float width) {
     if (labelledSwitch("##vrs", c.vrs ? "On" : "Off", c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f)) {
         c.vrs = !c.vrs;
         writeIni(a);
-        a.status = c.vrs ? "Foveated rendering is on (vrs=1)." : "Foveated rendering is off (vrs=0).";
+        a.status = c.vrs ? "Foveated rendering is on." : "Foveated rendering is off: DCS renders everything in full detail.";
     }
-    softText("Drag a slider and watch the preview. Everything applies live, also mid-flight.");
+    softText("Drag a slider and watch the preview.");
     ImGui::Dummy(ImVec2(0, S(8)));
     ImVec2 top = ImGui::GetCursorScreenPos();
     float imgW = 0, imgH = S(150);
@@ -786,9 +788,9 @@ void pageFoveation(App& a, float width) {
         struct Chip {
             ImU32 col;
             const char* name;
-        } chips[] = {{kRateColour[0], "1x1  full"},      {kRateColour[2], "1x2  half"},
-                     {kRateColour[1], "2x1  half"},      {kRateColour[3], "2x2  quarter"},
-                     {kRateColour[4], "4x2/2x4  eighth"}, {kRateColour[6], "4x4  sixteenth"}};
+        } chips[] = {{kRateColour[0], "Full detail"},       {kRateColour[2], "Half (1x2)"},
+                     {kRateColour[1], "Half (2x1)"},        {kRateColour[3], "Quarter (2x2)"},
+                     {kRateColour[4], "Eighth (4x2, 2x4)"}, {kRateColour[6], "Sixteenth (4x4)"}};
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const int chipRate[] = {k1x1, k1x2, k2x1, k2x2, k4x2, k4x4};
         for (int i = 0; i < 6; i++) {
@@ -802,8 +804,9 @@ void pageFoveation(App& a, float width) {
         }
         ImGui::Dummy(ImVec2(0, S(4)));
         char line[200];
-        snprintf(line, sizeof(line), "Per eye: %.0f%% full, %.0f%% half, %.0f%% quarter or less.%s", a.share[0][0],
-                 a.share[0][1], a.share[0][2], a.log.haveTan ? "" : " Quest 3 view until DCS has run with oxring.");
+        snprintf(line, sizeof(line), "Per eye: %.0f%% full detail, %.0f%% half, %.0f%% a quarter or less.%s",
+                 a.share[0][0], a.share[0][1], a.share[0][2],
+                 a.log.haveTan ? "" : " Shown for a Quest 3 until you've flown with oxring.");
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + colW);
         softText(line);
         ImGui::PopTextWrapPos();
@@ -812,19 +815,18 @@ void pageFoveation(App& a, float width) {
         if (labelledSwitch("##showvr", "Show in VR", c.vrsDebug, top.x + inner, top.y + imgH - S(28), &hov)) {
             c.vrsDebug = !c.vrsDebug;
             writeIni(a);
-            a.status = c.vrsDebug ? "The headset now tints the regions by rate (vrs_debug=1)."
-                                  : "Tint off (vrs_debug=0).";
+            a.status = c.vrsDebug ? "Your headset now shows the rings in color." : "Rings hidden in the headset.";
         }
         if (hov)
-            a.helpNext = "Show in VR: tints the image in the headset by rate (the colours of the preview), so you "
-                         "can see the regions while you tune. Turn it off before you fly.";
+            a.helpNext = "Show in VR: colors the rings in your headset like the preview, so you can see them while "
+                         "you tune. Turn it off before you fly.";
     }
     ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + imgH + S(14)));
     // Help line: the hovered control's help, else what the mask does. Two lines tall, so nothing jumps.
     {
         const char* text = a.help ? a.help
-                                  : "Rings by viewing direction, the same for both eyes, widened towards the nose so "
-                                    "that a cockpit dial is never sharp in one eye and coarse in the other.";
+                                  : "The rings sit at fixed angles around your forward view, the same in both eyes, "
+                                    "and widen toward your nose so nearby gauges look the same in each eye.";
         ImVec2 p = ImGui::GetCursorScreenPos();
         float lineH = ImGui::GetTextLineHeightWithSpacing();
         softText(text);
@@ -832,21 +834,23 @@ void pageFoveation(App& a, float width) {
         ImGui::Dummy(ImVec2(0, 0));
     }
     bool ch = false;
-    ch |= sliderRow(a, "Full-detail radius",
-                    "Full-detail radius: inside this many degrees from the ring centre everything is drawn at "
-                    "full detail.",
+    ch |= sliderRow(a, "Full detail",
+                    "Full detail: everything within this angle of the ring center is rendered at full resolution.",
                     "##inner", &c.vrsInner, 0.0f, 50.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsOuter = c.vrsInner;
-    ch |= sliderRow(a, "Middle ring edge",
-                    "Middle ring edge: between the two radii the image is drawn at half rate, beyond it at a quarter.",
+    ch |= sliderRow(a, "Middle ring",
+                    "Middle ring: out to this angle the image gets the middle ring's detail (half, by default). "
+                    "Beyond it, the edges get the least.",
                     "##outer", &c.vrsOuter, 0.0f, 60.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
-    ch |= sliderRow(a, "Vertical centre",
-                    "Vertical centre: degrees above (positive) or below straight ahead. A little below suits a cockpit.",
+    ch |= sliderRow(a, "Ring height",
+                    "Ring height: how far below (negative) or above straight ahead the rings are centered. "
+                    "Instruments sit low in a cockpit, so a little below works well.",
                     "##cy", &c.vrsCenterY, -25.0f, 25.0f, "%.0f\xC2\xB0", inner);
-    ch |= sliderRow(a, "Nearest matched distance",
-                    "Nearest matched distance: anything at least this far away (metres) gets the same rate in both "
-                    "eyes. Smaller widens the sharp area towards the nose.",
+    ch |= sliderRow(a, "Match both eyes from",
+                    "Match both eyes from: anything at least this far away gets the same detail in both eyes, so a "
+                    "gauge never looks sharp in one eye and soft in the other. Lower widens the sharp area toward "
+                    "the nose.",
                     "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
     if (ch) {
         // Whole degrees, as written to the ini.
@@ -904,7 +908,7 @@ void drawFrame(App& a) {
         ImGui::SetCursorPos(ImVec2(S(18), io.DisplaySize.y - S(92)));
         ImGui::PushTextWrapPos(navW - S(18));
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
-        ImGui::TextWrapped("Changes apply live. Less common options are in oxring.ini.");
+        ImGui::TextWrapped("More options are in oxring.ini.");
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
         ImGui::PopFont();
@@ -968,7 +972,7 @@ void drawFrame(App& a) {
             resetMask(a.cfg);
             writeIni(a);
             a.statusTitle = "Defaults restored";
-            a.status = "The mask is back to oxring's defaults.";
+            a.status = "The rings are back to oxring's defaults.";
         }
     }
     ImGui::End();
