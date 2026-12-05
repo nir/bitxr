@@ -45,7 +45,6 @@ std::wstring configPath() {
     return dataDir() + L"\\oxring.ini";
 }
 
-const char* toString(VrsMask m) { return m == VrsMask::kBinocular ? "binocular" : "radial"; }
 
 VrsRing parseRing(const std::string& s, VrsRing def) {
     std::string v = lower(trim(s));
@@ -85,27 +84,15 @@ Config loadConfig() {
     cfg.statsIntervalSec = (float)atof(readString(file, L"stats_interval_sec", "0").c_str());
 
     cfg.vrs = readString(file, L"vrs", "1") != "0";
-    {
-        std::string m = lower(trim(readString(file, L"vrs_mask", "radial")));
-        cfg.vrsMask = m == "binocular" ? VrsMask::kBinocular : VrsMask::kRadial;
-        if (m != "binocular" && m != "radial") logf("config: vrs_mask=%s unknown, using radial", m.c_str());
-    }
-    // Ring settings come from the selected mask's own section, [mask.radial] or
-    // [mask.binocular], so each keeps its tuning when you switch. For the radial
-    // mask, the old flat vrs_* keys in [oxring] still work when its section
-    // doesn't set a key.
-    const bool bino = cfg.vrsMask == VrsMask::kBinocular;
-    const wchar_t* section = bino ? L"mask.binocular" : L"mask.radial";
+    // The mask's settings live in [mask.binocular].
     auto maskKey = [&](const wchar_t* key, const char* def) {
-        std::string v = trim(readString(file, key, "", section));
-        if (v.empty() && !bino) v = trim(readString(file, (std::wstring(L"vrs_") + key).c_str(), ""));
+        std::string v = trim(readString(file, key, "", L"mask.binocular"));
         return v.empty() ? std::string(def) : v;
     };
     cfg.vrsInner = (float)atof(maskKey(L"inner", "0.40").c_str());
-    cfg.vrsOuter = (float)atof(maskKey(L"outer", bino ? "0.60" : "0.75").c_str());
-    cfg.vrsMid = parseRing(maskKey(L"mid_rate", bino ? "1x2" : "radial"), bino ? VrsRing::k1x2 : VrsRing::kRadial);
+    cfg.vrsOuter = (float)atof(maskKey(L"outer", "0.60").c_str());
+    cfg.vrsMid = parseRing(maskKey(L"mid_rate", "1x2"), VrsRing::k1x2);
     cfg.vrsFar = parseRing(maskKey(L"far_rate", "2x2"), VrsRing::k2x2);
-    cfg.vrsCenterX = (float)atof(maskKey(L"center_x", "-0.05").c_str());
     cfg.vrsCenterY = (float)atof(maskKey(L"center_y", "-0.125").c_str());
     cfg.vrsNear = (float)atof(maskKey(L"near", "0.35").c_str());
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
@@ -145,24 +132,21 @@ Config loadConfig() {
     cfg.vrsInner = std::clamp(cfg.vrsInner, 0.0f, 3.0f);
     cfg.vrsOuter = std::clamp(cfg.vrsOuter, cfg.vrsInner, 3.0f);
     cfg.vrsDebugAlpha = std::clamp(cfg.vrsDebugAlpha, 0.01f, 1.0f);
-    cfg.vrsCenterX = std::clamp(cfg.vrsCenterX, -0.5f, 0.5f);
     cfg.vrsCenterY = std::clamp(cfg.vrsCenterY, -0.5f, 0.5f);
     cfg.downsampleScale = std::clamp(cfg.downsampleScale, 0.25f, 1.0f);
     cfg.vrsNear = std::clamp(cfg.vrsNear, 0.2f, 100.0f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
     logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
-         "center_x=%.3f center_y=%.3f",
+         "center_y=%.3f near=%.2f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,
-         cfg.vrsDebugAlpha, cfg.vrsCenterX, cfg.vrsCenterY);
+         cfg.vrsDebugAlpha, cfg.vrsCenterY, cfg.vrsNear);
     {
         std::string skip;
         for (auto& s : cfg.vrsSkip) skip += (skip.empty() ? "" : ",") + s;
         logf("config: vrs_skip=%s vrs_cycle=%d vrs_cycle_sec=%.1f", skip.empty() ? "(none)" : skip.c_str(), cfg.vrsCycle,
              cfg.vrsCycleSec);
     }
-    logf("config: vrs_mask=%s (from [mask.%s]) center %.2f/%.2f near=%.2f", toString(cfg.vrsMask), toString(cfg.vrsMask),
-         cfg.vrsCenterX, cfg.vrsCenterY, cfg.vrsNear);
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
     return cfg;

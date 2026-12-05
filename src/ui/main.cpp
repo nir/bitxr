@@ -157,6 +157,24 @@ void writeKey(const wchar_t* section, const wchar_t* key, const std::string& val
     WritePrivateProfileStringW(section, key, widen(value).c_str(), iniPath().c_str());
 }
 
+// Removes settings oxring no longer reads: vrs_mask, the radial mask's
+// [mask.radial] section and its old flat vrs_* keys, and binocular center_x.
+void dropObsoleteKeys() {
+    const std::wstring ini = iniPath();
+    wchar_t buf[64];
+    auto has = [&](const wchar_t* sec, const wchar_t* key) {
+        GetPrivateProfileStringW(sec, key, L"", buf, 64, ini.c_str());
+        return wcscmp(buf, L"") != 0;
+    };
+    for (const wchar_t* k : {L"vrs_mask", L"vrs_inner", L"vrs_outer", L"vrs_mid_rate", L"vrs_far_rate", L"vrs_center_x",
+                             L"vrs_center_y"})
+        if (has(L"oxring", k)) WritePrivateProfileStringW(L"oxring", k, nullptr, ini.c_str());
+    if (has(L"mask.binocular", L"center_x")) WritePrivateProfileStringW(L"mask.binocular", L"center_x", nullptr, ini.c_str());
+    wchar_t keys[256];
+    if (GetPrivateProfileSectionW(L"mask.radial", keys, 256, ini.c_str()) > 0)
+        WritePrivateProfileStringW(L"mask.radial", nullptr, nullptr, ini.c_str());
+}
+
 std::string fmt(const char* f, double v) {
     char b[32];
     snprintf(b, sizeof(b), f, v);
@@ -479,17 +497,11 @@ double now() {
 }
 
 void loadFromDisk(App& a) {
+    dropObsoleteKeys();
     a.cfg = loadConfig();
-    if (a.cfg.vrsMask != VrsMask::kBinocular) {
-        // The app only offers the binocular mask: select it (its own section keeps its settings).
-        writeKey(L"oxring", L"vrs_mask", toString(VrsMask::kBinocular));
-        a.cfg = loadConfig();
-    }
     a.iniTime = fileTime(iniPath());
     a.pending = false;
 }
-
-const char* maskSection(const Config& c) { return c.vrsMask == VrsMask::kBinocular ? "mask.binocular" : "mask.radial"; }
 
 // Writes the keys this app edits. Only keys whose value differs from the
 // file are rewritten, so the user's layout and comments stay.
@@ -498,28 +510,21 @@ void writeIni(App& a) {
     const Config& c = a.cfg;
     if (c.vrs != disk.vrs) writeKey(L"oxring", L"vrs", c.vrs ? "1" : "0");
     if (c.vrsDebug != disk.vrsDebug) writeKey(L"oxring", L"vrs_debug", c.vrsDebug ? "1" : "0");
-    if (c.vrsMask != disk.vrsMask) {
-        writeKey(L"oxring", L"vrs_mask", toString(c.vrsMask));
-        disk = loadConfig();  // now holds the selected mask's section
-    }
-    std::wstring sec = widen(maskSection(c));
+    const wchar_t* sec = L"mask.binocular";
     auto put = [&](const wchar_t* key, float v, float old) {
         if (std::fabs(v - old) > 1e-4f) {
             // Three decimals (e.g. -0.125), trailing zeros trimmed to two (0.40).
             std::string s = fmt("%.3f", v);
             if (s.back() == '0') s.pop_back();
-            writeKey(sec.c_str(), key, s);
+            writeKey(sec, key, s);
         }
     };
     put(L"inner", c.vrsInner, disk.vrsInner);
     put(L"outer", c.vrsOuter, disk.vrsOuter);
     put(L"center_y", c.vrsCenterY, disk.vrsCenterY);
-    if (c.vrsMask == VrsMask::kBinocular)
-        put(L"near", c.vrsNear, disk.vrsNear);
-    else
-        put(L"center_x", c.vrsCenterX, disk.vrsCenterX);
-    if (c.vrsMid != disk.vrsMid) writeKey(sec.c_str(), L"mid_rate", toString(c.vrsMid));
-    if (c.vrsFar != disk.vrsFar) writeKey(sec.c_str(), L"far_rate", toString(c.vrsFar));
+    put(L"near", c.vrsNear, disk.vrsNear);
+    if (c.vrsMid != disk.vrsMid) writeKey(sec, L"mid_rate", toString(c.vrsMid));
+    if (c.vrsFar != disk.vrsFar) writeKey(sec, L"far_rate", toString(c.vrsFar));
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -527,20 +532,15 @@ void writeIni(App& a) {
     a.status = "Saved to oxring.ini; a running DCS picks it up within a moment.";
 }
 
-// The selected mask's shape as oxring ships it (the same values config.cpp
-// falls back to). Written out in full, so legacy [oxring] vrs_* keys can't
-// take over for the radial mask.
+// The mask's shape as oxring ships it (Config's defaults).
 void resetMask(Config& c) {
-    bool bino = c.vrsMask == VrsMask::kBinocular;
-    c.vrsInner = 0.40f;
-    c.vrsOuter = bino ? 0.60f : 0.75f;
-    c.vrsMid = bino ? VrsRing::k1x2 : VrsRing::kRadial;
-    c.vrsFar = VrsRing::k2x2;
-    c.vrsCenterY = -0.125f;
-    if (bino)
-        c.vrsNear = 0.35f;
-    else
-        c.vrsCenterX = -0.05f;
+    const Config d;
+    c.vrsInner = d.vrsInner;
+    c.vrsOuter = d.vrsOuter;
+    c.vrsMid = d.vrsMid;
+    c.vrsFar = d.vrsFar;
+    c.vrsCenterY = d.vrsCenterY;
+    c.vrsNear = d.vrsNear;
 }
 
 bool isDefaultMask(const Config& c) {
@@ -548,18 +548,7 @@ bool isDefaultMask(const Config& c) {
     resetMask(d);
     auto eq = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
     return eq(c.vrsInner, d.vrsInner) && eq(c.vrsOuter, d.vrsOuter) && c.vrsMid == d.vrsMid && c.vrsFar == d.vrsFar &&
-           eq(c.vrsCenterY, d.vrsCenterY) && eq(c.vrsNear, d.vrsNear) && eq(c.vrsCenterX, d.vrsCenterX);
-}
-
-// Switching mask: load that mask's own settings from the file.
-void selectMask(App& a, VrsMask m) {
-    if (a.pending) writeIni(a);
-    a.cfg.vrsMask = m;
-    writeKey(L"oxring", L"vrs_mask", toString(m));
-    a.cfg = loadConfig();
-    a.iniTime = fileTime(iniPath());
-    a.statusTitle = "Applied live";
-    a.status = std::string("Switched to the ") + toString(m) + " mask, with its own saved settings.";
+           eq(c.vrsCenterY, d.vrsCenterY) && eq(c.vrsNear, d.vrsNear);
 }
 
 void poll(App& a) {
@@ -588,16 +577,10 @@ void updatePreview(App& a) {
     const float(*tan)[4] = a.log.haveTan ? a.log.tan : q3;
     memcpy(geo.tan, tan, sizeof(geo.tan));
     geo.ipd = a.log.haveTan ? a.log.ipd : 0.063f;
-    geo.haveTan = true;
-    for (int e = 0; e < 2; e++) {
-        const float* t = geo.tan[e];
-        geo.cx[e] = -t[0] / (t[1] - t[0]);
-        geo.cy[e] = t[2] / (t[2] - t[3]);
-    }
     const Config& c = a.cfg;
     char key[256];
-    snprintf(key, sizeof(key), "%d %d %d %d %.3f %.3f %d %d %.3f %.3f %.3f %.4f %f", eyeW, eyeH, (int)c.vrsMask,
-             (int)c.vrs, c.vrsInner, c.vrsOuter, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterX, c.vrsCenterY, c.vrsNear,
+    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %d %d %.3f %.3f %.4f %f", eyeW, eyeH,
+             (int)c.vrs, c.vrsInner, c.vrsOuter, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterY, c.vrsNear,
              geo.ipd, geo.tan[0][0]);
     if (key == a.previewKey && a.previewSrv) return;
     a.previewKey = key;
@@ -964,7 +947,7 @@ void drawFrame(App& a) {
             resetMask(a.cfg);
             writeIni(a);
             a.statusTitle = "Defaults restored";
-            a.status = std::string("The ") + toString(a.cfg.vrsMask) + " mask is back to oxring's defaults.";
+            a.status = "The mask is back to oxring's defaults.";
         }
     }
     ImGui::End();

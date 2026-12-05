@@ -261,8 +261,8 @@ int main(int argc, char** argv) {
     // OXRING_HARNESS_DOWNSAMPLE: same ini with downsample=1; the test also
     // switches dump_frame on once.
     const bool downMode = getenv("OXRING_HARNESS_DOWNSAMPLE") != nullptr;
-    // OXRING_HARNESS_BINOCULAR (with OXRING_HARNESS_VRS): starts with the radial
-    // mask, then switches the ini to vrs_mask=binocular live.
+    // OXRING_HARNESS_BINOCULAR (with OXRING_HARNESS_VRS): writes the mask's
+    // section to the ini live and checks the nose-side stretch in both eyes.
     const bool binoMode = getenv("OXRING_HARNESS_BINOCULAR") != nullptr;
     // OXRING_HARNESS_CYCLE (with OXRING_HARNESS_VRS): switches vrs_cycle on live.
     const bool cycleMode = getenv("OXRING_HARNESS_CYCLE") != nullptr;
@@ -271,7 +271,7 @@ int main(int argc, char** argv) {
         fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
                 downMode ? 1 : 0, dump);
         fputs(extra, f);
-        if (binocular) fprintf(f, "vrs_mask=binocular\n\n[mask.binocular]\nnear=0.35\n");
+        if (binocular) fprintf(f, "\n[mask.binocular]\nnear=0.35\n");
         fclose(f);
     };
     if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode || cycleMode) {
@@ -642,20 +642,20 @@ int main(int argc, char** argv) {
         auto px = drawPass(true);
         double ch, cv, kh, kv, mh, mv;
         // A target that isn't a swapchain image, first in the frame: treated as the
-        // left eye, whose centre comes from the FOV rt_LocateViews reports.
+        // left eye, whose straight-ahead direction comes from the FOV rt_LocateViews
+        // reports, moved down by the default center_y=-0.125 of the image height.
         const double l = std::tan(0.95), r = std::tan(0.80), u = std::tan(0.85), dn = std::tan(0.90);
-        // plus the default vrs_center_x=-0.05 (outwards) and vrs_center_y=-0.125 (down)
-        const int ecx = (int)(sw * (l / (l + r) - 0.05)), ecy = (int)(sh * (u / (u + dn) + 0.125));
+        const int ecx = (int)(sw * (l / (l + r))), ecy = (int)(sh * (u / (u + dn) + 0.125));
         sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);  // centre: 1x1
         sameness(px, 0, 0, 64, kh, kv);                              // top-left corner: far ring (2x2)
-        // Mid ring (default 0.40..0.75 of the half-image), straight left of centre:
-        // radial -> 2x1 (horizontal pairs shared only).
+        // Mid ring (default 0.40..0.60 of the average half-FOV), straight left of
+        // centre, on the temple side (no nose stretch): 1x2 (vertical pairs shared only).
         sameness(px, (int)(ecx - 0.575 * sw * 0.5) & ~1, (ecy - 32) & ~1, 64, mh, mv);
         printf("vrs centre  same h/v = %.2f/%.2f (expect 0/0)\n", ch, cv);
-        printf("vrs mid-left same h/v = %.2f/%.2f (expect 1/0, 2x1)\n", mh, mv);
+        printf("vrs mid-left same h/v = %.2f/%.2f (expect 0/1, 1x2)\n", mh, mv);
         printf("vrs corner  same h/v = %.2f/%.2f (expect 1/1, 2x2)\n", kh, kv);
         CHECK(ch < 0.05 && cv < 0.05, "centre is not full rate");
-        CHECK(mh > 0.95 && mv < 0.05, "mid ring is not 2x1");
+        CHECK(mh < 0.05 && mv > 0.95, "mid ring is not 1x2");
         CHECK(kh > 0.95 && kv > 0.95, "corner is not 2x2");
 
         px = drawPass(false);
@@ -715,16 +715,16 @@ int main(int argc, char** argv) {
             px = drawSlice(dsv.Get());  // left eye
             sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
             sameness(px, (ecx - mid - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
-            printf("vrs array slice, left depth: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 1/0)\n", ch,
+            printf("vrs array slice, left depth: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 0/1)\n", ch,
                    cv, mh, mv);
-            CHECK(ch < 0.05 && cv < 0.05 && mh > 0.95 && mv < 0.05, "array slice: left eye rings wrong");
+            CHECK(ch < 0.05 && cv < 0.05 && mh < 0.05 && mv > 0.95, "array slice: left eye rings wrong");
             px = drawSlice(dsvR.Get());  // right eye: other depth buffer
             const int rcx = (int)sw - ecx;
             sameness(px, (rcx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
             sameness(px, (rcx + mid - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
-            printf("vrs array slice, right depth: centre %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 1/0)\n",
+            printf("vrs array slice, right depth: centre %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 0/1)\n",
                    ch, cv, mh, mv);
-            CHECK(ch < 0.05 && cv < 0.05 && mh > 0.95 && mv < 0.05, "array slice: right eye rings wrong");
+            CHECK(ch < 0.05 && cv < 0.05 && mh < 0.05 && mv > 0.95, "array slice: right eye rings wrong");
         }
 
         // Rendering straight into the right eye's swapchain image: the hook knows
@@ -739,11 +739,11 @@ int main(int argc, char** argv) {
             px = drawPassTo(rightRtv.Get(), scImages[1][0], true);
             const int rcx = (int)sw - ecx;
             sameness(px, (rcx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
-            sameness(px, (int)(rcx + 0.575 * sw * 0.5) & ~1, (ecy - 32) & ~1, 64, mh, mv);
-            printf("vrs right-eye image: centre same h/v = %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 1/0)\n",
+            sameness(px, (int)(rcx + 0.575 * sw * 0.5 - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
+            printf("vrs right-eye image: centre same h/v = %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 0/1)\n",
                    ch, cv, mh, mv);
             CHECK(ch < 0.05 && cv < 0.05, "right eye: centre is not full rate");
-            CHECK(mh > 0.95 && mv < 0.05, "right eye: mid ring is not 2x1");
+            CHECK(mh < 0.05 && mv > 0.95, "right eye: mid ring is not 1x2");
         }
 
         // Eye by drawing order (DCS with MSAA): left eye passes, the left
@@ -751,8 +751,9 @@ int main(int argc, char** argv) {
         // colour and depth buffers, so only the order tells the eyes apart.
         // The first frame shows the order; in the second, a pass after the left
         // image must get the right eye's rings. Probe: 530 px left of the right
-        // eye's centre is inside the right eye's 1x1 circle but in the left
-        // eye's mid ring (its centre is ~160 px further right).
+        // eye's centre is on its nose side, inside its 1x1 region (0.27 of the
+        // half-FOV after the nose stretch), but on the left eye's temple side in
+        // its far ring (0.65).
         if (!doubleWide) {
             D3D11_RENDER_TARGET_VIEW_DESC rd = {};
             rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -779,9 +780,9 @@ int main(int argc, char** argv) {
                 XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
                 xrEndFrame(session, &fei);
             }
-            printf("vrs drawing order: probe in left pass %.2f/%.2f (expect 1/0), in right pass %.2f/%.2f (expect 0/0)\n",
+            printf("vrs drawing order: probe in left pass %.2f/%.2f (expect 1/1), in right pass %.2f/%.2f (expect 0/0)\n",
                    lh, lv, ph, pv2);
-            CHECK(lh > 0.95 && lv < 0.05, "drawing order: left pass did not get the left eye's rings");
+            CHECK(lh > 0.95 && lv > 0.95, "drawing order: left pass did not get the left eye's rings");
             CHECK(ph < 0.05 && pv2 < 0.05, "drawing order: pass after the left image did not get the right eye's rings");
         }
 

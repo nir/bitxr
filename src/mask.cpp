@@ -29,47 +29,14 @@ uint8_t ringRate(VrsRing mode, float dx, float dy, bool coarse) {
     }
 }
 
-void fillRadial(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t>& px, int tw, int th, int w, int h,
-                int kind) {
-    const bool doubleWide = kind == kMaskPair;
-    const int T = kTile;
-    int eyeW = doubleWide ? w / 2 : w;
-    // Eye centres from the FOV plus the user's offsets: vrs_center_x moves both
-    // towards the nose (mirrored per eye), vrs_center_y moves both up.
-    float ecx[2], ecy[2];
-    for (int e = 0; e < 2; e++) {
-        ecx[e] = g.cx[e] + (e == 0 ? 1.0f : -1.0f) * cfg.vrsCenterX;
-        ecy[e] = g.cy[e] - cfg.vrsCenterY;
-    }
-
-    for (int ty = 0; ty < th; ty++)
-        for (int tx = 0; tx < tw; tx++) {
-            float x = (tx + 0.5f) * T, y = (ty + 0.5f) * T;
-            float cx, cy;
-            int eye = doubleWide ? (x >= eyeW ? 1 : 0) : kind;
-            if (doubleWide) x -= eye * eyeW;
-            cx = ecx[eye] * eyeW;
-            cy = ecy[eye] * h;
-            float dx = (x - cx) / (0.5f * eyeW), dy = (y - cy) / (0.5f * h);
-            float r = std::sqrt(dx * dx + dy * dy);
-            uint8_t rate = k1x1;
-            if (r >= cfg.vrsOuter)
-                rate = ringRate(cfg.vrsFar, dx, dy, true);
-            else if (r >= cfg.vrsInner)
-                rate = ringRate(cfg.vrsMid, dx, dy, false);
-            px[(size_t)ty * tw + tx] = rate;
-        }
-}
-
-// vrs_mask=binocular. Everything is in viewing-direction space (tangents of the
+// The mask. Everything is in viewing-direction space (tangents of the
 // angle from straight ahead, from the FOV VD reports), so the rings are the same
 // directions for both eyes, not the same image positions. Each eye's 1x1 and mid
 // regions are then stretched towards the nose by the parallax of an object at
 // vrs_near: such an object appears (ipd/2)/near further towards the nose in each
 // eye than from the point between the eyes, so anything at least that far away
 // gets the same rate in both eyes. Any rate works in either ring; radial gives
-// 2x1/1x2/2x2 in the middle ring and 4x2/2x4/4x4 in the far ring, as for the
-// radial mask.
+// 2x1/1x2/2x2 in the middle ring and 4x2/2x4/4x4 in the far ring.
 void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t>& px, int tw, int th, int w, int h,
                    int kind) {
     const bool doubleWide = kind == kMaskPair;
@@ -108,10 +75,7 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
 void buildMask(const Config& cfg, const MaskGeometry& geo, std::vector<uint8_t>& px, int tw, int th, int w, int h,
                int kind) {
     px.assign((size_t)tw * th, k1x1);
-    if (cfg.vrsMask == VrsMask::kBinocular && geo.haveTan)
-        fillBinocular(cfg, geo, px, tw, th, w, h, kind);
-    else
-        fillRadial(cfg, geo, px, tw, th, w, h, kind);
+    fillBinocular(cfg, geo, px, tw, th, w, h, kind);
 }
 
 }  // namespace oxring

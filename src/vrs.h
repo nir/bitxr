@@ -43,7 +43,7 @@ public:
     // Projection centre of each eye in [0,1] image coordinates (from the FOV).
     void setEyeCenters(float cxL, float cyL, float cxR, float cyR);
     // Per-eye FOV as tangents {left, right, up, down} (left/down negative) and
-    // the distance between the eyes in metres, for vrs_mask=binocular.
+    // the distance between the eyes in metres, for the mask.
     void setEyeGeometry(const float tan[2][4], float ipd);
     // Tells the hook which eye a swapchain image shows, so an app that renders
     // straight into per-eye swapchain images gets the right eye's mask.

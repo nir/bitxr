@@ -215,8 +215,8 @@ bool Vrs::active() const { return m_ready && m_supported && m_cfg.vrs; }
 void Vrs::configure(const Config& cfg) {
     std::lock_guard lock(m_mutex);
     bool shape = cfg.vrsInner != m_cfg.vrsInner || cfg.vrsOuter != m_cfg.vrsOuter || cfg.vrsMid != m_cfg.vrsMid ||
-                 cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterX != m_cfg.vrsCenterX ||
-                 cfg.vrsCenterY != m_cfg.vrsCenterY || cfg.vrsMask != m_cfg.vrsMask || cfg.vrsNear != m_cfg.vrsNear;
+                 cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterY != m_cfg.vrsCenterY ||
+                 cfg.vrsNear != m_cfg.vrsNear;
     // vrs_trace: 1 = log the next frame's binds, 2 = the next 3 frames' (once
     // per change of the value); 3 = per-pass GPU timing for as long as it is 3.
     if ((cfg.vrsTrace == 1 || cfg.vrsTrace == 2) && cfg.vrsTrace != m_cfg.vrsTrace)
@@ -269,7 +269,7 @@ void Vrs::setEyeGeometry(const float tan[2][4], float ipd) {
     memcpy(m_tan, tan, sizeof(m_tan));
     m_ipd = ipd;
     m_haveGeometry = true;
-    if (m_cfg.vrsMask == VrsMask::kBinocular) m_version++;
+    m_version++;
     logf("vrs: eye FOV tangents L %.3f/%.3f/%.3f/%.3f R %.3f/%.3f/%.3f/%.3f, IPD %.1f mm", tan[0][0], tan[0][1],
          tan[0][2], tan[0][3], tan[1][0], tan[1][1], tan[1][2], tan[1][3], ipd * 1000.0f);
 }
@@ -357,8 +357,7 @@ int Vrs::eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how) {
 // Logs the share of each rate per eye and saves the mask as a PNG next to the
 // log, so a mask can be checked without the headset.
 void Vrs::reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind) {
-    const bool binocular = m_cfg.vrsMask == VrsMask::kBinocular && m_haveGeometry;
-    const char* mode = binocular ? "binocular" : "radial";
+    const char* mode = "binocular";
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int split = kind == kPair ? (w / 2 + T - 1) / T : tw;  // first tile column of the right eye
     for (int part = 0; part < (kind == kPair ? 2 : 1); part++) {
@@ -386,13 +385,12 @@ void Vrs::fill(Mask& m, int w, int h, int kind) {
     int tw = (w + T - 1) / T, th = (h + T - 1) / T;
     std::vector<uint8_t> px((size_t)tw * th);
     MaskGeometry geo;
-    memcpy(geo.cx, m_cx, sizeof(geo.cx));
-    memcpy(geo.cy, m_cy, sizeof(geo.cy));
-    memcpy(geo.tan, m_tan, sizeof(geo.tan));
-    geo.ipd = m_ipd;
-    geo.haveTan = m_haveGeometry;
+    if (m_haveGeometry) {  // else MaskGeometry's 90 degree default
+        memcpy(geo.tan, m_tan, sizeof(geo.tan));
+        geo.ipd = m_ipd;
+    }
     buildMask(m_cfg, geo, px, tw, th, w, h, kind);
-    if (m_cfg.vrsMask == VrsMask::kBinocular && m_haveGeometry && !m_loggedBinocular) {
+    if (m_haveGeometry && !m_loggedBinocular) {
         m_loggedBinocular = true;
         logf("vrs: binocular mask, nose margin %.3f (tan) for %.2f m", 0.5f * m_ipd / m_cfg.vrsNear, m_cfg.vrsNear);
     }

@@ -8,13 +8,6 @@ namespace oxring {
 // 1x2 = full rate horizontally, half vertically (one shade per 1 wide x 2 tall).
 enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4, k4x2, k2x4 };
 
-// Shape of the VRS mask.
-//   radial:    rings around each eye's own centre (per eye).
-//   binocular: rings in viewing-direction space, the same for both eyes, each
-//              eye's stretched towards the nose by near-object parallax;
-//              rates 1x1, 2x1/1x2, 2x2 only.
-enum class VrsMask { kRadial, kBinocular };
-
 struct Config {
     // Case-insensitive substrings matched against the exe file name and the
     // OpenXR applicationName. Empty list matches nothing.
@@ -24,15 +17,14 @@ struct Config {
 
     // Foveated variable rate shading (NVIDIA, via NVAPI). All live.
     bool vrs = true;
-    // Ring radii as a fraction of the half-image size from the eye centre
-    // (1.0 = the middle of the image edges).
+    // The mask ([mask.binocular]): rings in viewing-direction space, the same
+    // for both eyes, each eye's stretched towards the nose by the parallax of
+    // an object at vrsNear. Radii as a fraction of the average half-FOV.
     float vrsInner = 0.40f;  // inside: full rate
-    float vrsOuter = 0.75f;  // between inner and outer: vrsMid; beyond: vrsFar
-    VrsRing vrsMid = VrsRing::kRadial;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals
-    VrsRing vrsFar = VrsRing::k2x2;     // radial here = 4x2 / 2x4 / 4x4
-    // Offsets added to the FOV-derived eye centres, as a fraction of the eye
-    // image: x towards the nose (mirrored per eye), y up.
-    float vrsCenterX = -0.05f;
+    float vrsOuter = 0.60f;  // between inner and outer: vrsMid; beyond: vrsFar
+    VrsRing vrsMid = VrsRing::k1x2;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals
+    VrsRing vrsFar = VrsRing::k2x2;  // radial here = 4x2 / 2x4 / 4x4
+    // Ring centre: up, as a fraction of the image height (negative = down).
     float vrsCenterY = -0.125f;
     // Only apply to render targets that have a depth buffer bound (skips most
     // post-processing and UI passes).
@@ -40,8 +32,7 @@ struct Config {
     // Also VRS eye-size passes that render into one slice of a texture array
     // (DCS's main geometry pass).
     bool vrsArrayTargets = true;
-    VrsMask vrsMask = VrsMask::kRadial;
-    // binocular: closest distance (metres) that gets the same rate in both eyes.
+    // Closest distance (metres) that gets the same rate in both eyes.
     float vrsNear = 0.35f;
     // When this changes to N > 0, the next N frames' render-target binds are
     // all written to the log (size, formats, depth, order, VRS decision).
@@ -68,7 +59,6 @@ struct Config {
 };
 
 const char* toString(VrsRing r);
-const char* toString(VrsMask m);
 
 // Reads %LOCALAPPDATA%\oxring\oxring.ini; missing keys keep their defaults.
 Config loadConfig();

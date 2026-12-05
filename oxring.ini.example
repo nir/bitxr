@@ -23,11 +23,6 @@ stats_interval_sec=0
 ; 0 = off.
 vrs=1
 
-; Which mask to use: radial or binocular. Each one's settings live in its own
-; section at the end of this file ([mask.radial], [mask.binocular]), so each
-; keeps its tuning when you switch between them, live.
-vrs_mask=binocular
-
 ; 1 = only passes with a depth buffer (the 3D scene). 0 = any eye-size pass,
 ; which may include post-processing and make text/HUD blockier at the edges.
 vrs_require_depth=1
@@ -85,36 +80,23 @@ downsample_scale=1.0
 ; downsampled one. Causes one short stutter.
 dump_frame=0
 
-; ===================================================================== masks
-; Ring radii (inner, outer) are a fraction of the half-image (0 = eye centre,
-; 1 = the edge straight left/right or up/down of it; corners are ~1.4).
+; ====================================================================== mask
+; Ring radii (inner, outer) are a fraction of the average half-FOV (0 = straight
+; ahead, 1 = about the edge of the view straight left/right or up/down).
 ; Inside inner: full rate. Between inner and outer: mid_rate. Beyond: far_rate.
 ; Rates: 1x1 (full), radial, 1x2 (full horizontal, half vertical), 2x1, 2x2,
 ; 4x2, 2x4, 4x4. radial = coarsen along the direction away from the centre only: 2x1 at
 ; the left/right, 1x2 at the top/bottom, 2x2 on the diagonals (as far_rate:
 ; 4x2 / 2x4 / 4x4).
-; Every time a mask is rebuilt, the log gets the share of each rate per eye,
+; Every time the mask is rebuilt, the log gets the share of each rate per eye,
 ; and a colour-coded mask_*.png is saved next to the log.
-
-[mask.radial]
-; Rings around each eye's own centre: where that eye looks straight ahead
-; (from the lens FOV, a bit towards the nose), shifted by center_x/center_y as
-; a fraction of the eye image. center_x: positive = towards the nose (mirrored
-; per eye). center_y: positive = up, negative = down.
-; (The old vrs_inner, vrs_outer, ... keys in [oxring] still work for this mask
-; when this section doesn't set them.)
-inner=0.40
-outer=0.75
-mid_rate=radial
-far_rate=2x2
-center_x=-0.05
-center_y=-0.125
 
 [mask.binocular]
 ; Rings by viewing direction, the same for both eyes, with each eye's full-rate
 ; and mid regions stretched towards the nose so that anything at least 'near'
 ; metres away gets the same rate in both eyes (no "bad eye" on cockpit dials).
-; Any rate (e.g. far_rate=4x4 or 2x4 for more savings at the edges). No center_x.
+; Any rate (e.g. far_rate=4x4 or 2x4 for more savings at the edges).
+; center_y: positive = up, negative = down, as a fraction of the image height.
 inner=0.40
 outer=0.60
 mid_rate=1x2
