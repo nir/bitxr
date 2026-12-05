@@ -58,6 +58,7 @@ add_shader(overlay_ps    ps_5_0)
 add_shader(downscale_h_ps ps_5_0)
 add_shader(downscale_v_ps ps_5_0)
 
+configure_file(src/oxring_version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/oxring_version.rc @ONLY)
 add_library(oxring SHARED
   src/layer.cpp
   src/gpu.cpp
@@ -69,6 +70,7 @@ add_library(oxring SHARED
   src/dump.cpp
   src/d3d11_offsets.c
   src/oxring.def
+  ${CMAKE_CURRENT_BINARY_DIR}/oxring_version.rc
   ${SHADER_HEADERS})
 target_include_directories(oxring PRIVATE ${OPENXR_INCLUDE_DIR} ${SHADER_OUT} src ${nvapi_SOURCE_DIR})
 target_compile_definitions(oxring PRIVATE
@@ -106,7 +108,7 @@ target_include_directories(oxring_ui PRIVATE src ${imgui_SOURCE_DIR} ${imgui_SOU
 target_compile_definitions(oxring_ui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS
   OXRING_VERSION="${PROJECT_VERSION}")
 target_compile_options(oxring_ui PRIVATE /utf-8)
-target_link_libraries(oxring_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32 uuid)
+target_link_libraries(oxring_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32 uuid version)
 
 # The app carries the layer so it can install it: the DLL, its manifest and the
 # example ini go in as resources, and the resource is rebuilt when they change.

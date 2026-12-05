@@ -151,7 +151,9 @@ your user account:
 - an `oxring` Start menu shortcut and an Apps & features entry.
 
 When the app carries a different build than the installed one (and not an
-older version), Home offers **Update**, which keeps the layer's enabled state.
+older version, by the installed DLL's version), Home offers **Update**, which
+keeps the layer's enabled state. An install without the app copy or the Apps &
+features entry (from `install.ps1`) gets **Finish**, which adds them.
 **Uninstall** (or Apps & features, which runs `oxring_ui.exe --uninstall`)
 removes all of the above except the ini and the log. Both need DCS closed,
 since DCS keeps the DLL loaded. Files that other OpenXR apps still hold are

@@ -25,7 +25,10 @@ bool dcsRunning();
 
 struct InstallState {
     bool installed = false;        // the OpenXR layer is registered
-    bool updateAvailable = false;  // this app carries a different build than the installed one
+    bool updateAvailable = false;  // this app carries a different layer than the installed one, not an older version
+    bool newer = false;            // ... and a newer version (else the same version, another build)
+    bool incomplete = false;       // installed without the app copy or Apps & features entry (install.ps1)
+    std::string installedVersion;  // of the installed DLL, e.g. "0.3.0"; empty if it has no version
     bool canInstall = false;       // this app carries the layer
     bool runningInstalled = false; // this process is the installed copy of the app
 };

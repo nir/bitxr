@@ -661,16 +661,21 @@ void updatePreview(App& a) {
 }
 
 // ------------------------------------------------------------------ install
-void runInstall(App& a, bool update) {
+enum InstallMode { kInstall, kUpdate, kFinish };
+
+void runInstall(App& a, InstallMode mode) {
     std::string err = installLayer();
     a.reg = readLayerReg();
     a.inst = checkInstall(a.reg);
     if (!err.empty()) {
-        a.statusTitle = update ? "Couldn't update" : "Couldn't install";
+        a.statusTitle = mode == kInstall ? "Couldn't install" : mode == kUpdate ? "Couldn't update" : "Couldn't finish";
         a.status = err;
-    } else if (update) {
+    } else if (mode == kUpdate) {
         a.statusTitle = "Layer updated";
         a.status = "The new version loads the next time DCS starts.";
+    } else if (mode == kFinish) {
+        a.statusTitle = "Installed";
+        a.status = "oxring is in the Start menu and in Apps & features now.";
     } else {
         a.statusTitle = "oxring installed";
         a.status = "The layer is enabled. Start DCS to use it.";
@@ -718,39 +723,6 @@ void pageHome(App& a, float width) {
              "VRS x4 shades once for four pixels. That saves about 5 to 10% of GPU load, for a flight with fewer stutters, "
              "or room for a higher resolution or better graphics settings.");
     divider(inner);
-    ImGui::Dummy(ImVec2(0, S(4)));
-    {
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        sectionLabel("STATUS");
-        // Badges on the right.
-        const char* b1 = !a.reg.found ? "LAYER NOT INSTALLED" : a.reg.enabled ? "LAYER ENABLED" : "LAYER DISABLED";
-        const char* b2 = !a.dcs ? "DCS NOT RUNNING" : (a.log.fresh && a.log.attached) ? "ACTIVE IN DCS" : "DCS RUNNING";
-        // Each badge keeps the width of its longest state, and is lit (like the
-        // Reset button) when on: layer enabled, DCS running.
-        float w1 = std::max({badgeWidth("LAYER NOT INSTALLED"), badgeWidth("LAYER ENABLED"), badgeWidth("LAYER DISABLED")});
-        float w2 = std::max({badgeWidth("DCS NOT RUNNING"), badgeWidth("ACTIVE IN DCS"), badgeWidth("DCS RUNNING")});
-        const ImU32 white = rgb(255, 255, 255);
-        float x = p.x + inner - w2;
-        badge(ImVec2(x, p.y - S(6)), b2, a.dcs ? kPeach : kGrey, a.dcs ? white : kGreyText, w2);
-        x -= w1 + S(8);
-        badge(ImVec2(x, p.y - S(6)), b1, a.reg.enabled ? kPeach : kGrey, a.reg.enabled ? white : kGreyText, w1);
-    }
-    ImGui::Dummy(ImVec2(0, S(8)));
-    if (a.dcs && a.log.fresh && a.log.attached && !a.log.stats.empty()) {
-        char line[160];
-        snprintf(line, sizeof(line), "Active in %s: %dx%d per eye, %.0f fps, foveated rendering %s.", a.log.app.c_str(),
-                 a.log.eyeW, a.log.eyeH, a.log.fps, a.log.vrsOn ? "on" : "off");
-        ImGui::TextWrapped("%s", line);
-    } else if (a.dcs) {
-        ImGui::TextWrapped("%s", a.reg.enabled ? "DCS is running. The layer's status shows here once you're in the "
-                                                 "cockpit. If you only just enabled the layer, restart DCS."
-                                               : "DCS is running without the oxring layer.");
-    } else {
-        ImGui::TextWrapped("%s", !a.reg.found    ? "The oxring OpenXR layer isn't installed yet. Install it below."
-                                 : a.reg.enabled ? "The layer is enabled. DCS loads it the next time it starts."
-                                                 : "The layer is disabled. DCS will start without it.");
-    }
-    divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
     if (!a.reg.found) {
         const RowButton install[] = {{"Install", true}};
@@ -760,8 +732,76 @@ void pageHome(App& a, float width) {
                                                 "oxring to the Start menu. No admin rights needed.";
         if (buttonRow("##install", "Install the oxring OpenXR layer", desc, install, 1, a.inst.canInstall && !a.dcs,
                       inner) == 0)
-            runInstall(a, false);
+            runInstall(a, kInstall);
     } else {
+        const bool update = a.inst.updateAvailable, finish = !update && a.inst.incomplete && a.inst.canInstall;
+        const RowButton buttons[] = {{update ? "Update" : "Finish", true}, {"Uninstall", false}};
+        const std::string& iv = a.inst.installedVersion;
+        char title[96], desc[256];
+        if (update && a.inst.newer) {
+            snprintf(title, sizeof(title), "Install the newer layer");
+            snprintf(desc, sizeof(desc),
+                     "This app has oxring %s; the installed layer is %s. Update replaces it and keeps your settings.",
+                     OXRING_VERSION, iv.c_str());
+        } else if (update) {
+            snprintf(title, sizeof(title), "Install this build of the layer");
+            snprintf(desc, sizeof(desc), "This app has a different build of the layer. Update replaces it and keeps "
+                                         "your settings.");
+        } else if (finish) {
+            snprintf(title, sizeof(title), "Finish installing");
+            snprintf(desc, sizeof(desc), "Adds the settings app to the Start menu and to Apps & features.");
+        } else {
+            snprintf(title, sizeof(title), iv.empty() ? "Installed" : "Installed, version %s", iv.c_str());
+            snprintf(desc, sizeof(desc), "The installed layer is up to date.");
+        }
+        if (a.dcs) snprintf(desc, sizeof(desc), "Close DCS first to update or uninstall the layer.");
+        const bool two = update || finish;
+        int b = buttonRow("##manage", title, desc, two ? buttons : buttons + 1, two ? 2 : 1, !a.dcs, inner);
+        if (b == 0 && two) runInstall(a, update ? kUpdate : kFinish);
+        else if (b >= 0) runUninstall(a);
+    }
+    divider(inner);
+    ImGui::Dummy(ImVec2(0, S(2)));
+    {
+        // A row like the others: bold title, soft description, badges on the right.
+        char line[200];
+        if (a.dcs && a.log.fresh && a.log.attached && !a.log.stats.empty())
+            snprintf(line, sizeof(line), "Active in %s: %dx%d per eye, %.0f fps, foveated rendering %s.",
+                     a.log.app.c_str(), a.log.eyeW, a.log.eyeH, a.log.fps, a.log.vrsOn ? "on" : "off");
+        else if (a.dcs)
+            snprintf(line, sizeof(line), "%s",
+                     a.reg.enabled ? "DCS is running. The layer's status shows here once you're in the cockpit. If you "
+                                     "only just enabled the layer, restart DCS."
+                                   : "DCS is running without the oxring layer.");
+        else
+            snprintf(line, sizeof(line), "%s",
+                     !a.reg.found    ? "The oxring OpenXR layer isn't installed yet. Install it above."
+                     : a.reg.enabled ? "The layer is enabled. DCS loads it the next time it starts."
+                                     : "The layer is disabled. DCS will start without it.");
+        const char* b1 = !a.reg.found ? "LAYER NOT INSTALLED" : a.reg.enabled ? "LAYER ENABLED" : "LAYER DISABLED";
+        const char* b2 = !a.dcs ? "DCS NOT RUNNING" : (a.log.fresh && a.log.attached) ? "ACTIVE IN DCS" : "DCS RUNNING";
+        // Each badge keeps the width of its longest state, and is lit (like the
+        // Reset button) when on: layer enabled, DCS running.
+        float w1 = std::max({badgeWidth("LAYER NOT INSTALLED"), badgeWidth("LAYER ENABLED"), badgeWidth("LAYER DISABLED")});
+        float w2 = std::max({badgeWidth("DCS NOT RUNNING"), badgeWidth("ACTIVE IN DCS"), badgeWidth("DCS RUNNING")});
+        ImVec2 start = ImGui::GetCursorScreenPos();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - w1 - w2 - S(32));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted("Status");
+        ImGui::PopFont();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+        ImGui::TextUnformatted(line);
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+        const ImU32 white = rgb(255, 255, 255);
+        float x = start.x + inner - w2;
+        badge(ImVec2(x, start.y + S(2)), b2, a.dcs ? kPeach : kGrey, a.dcs ? white : kGreyText, w2);
+        x -= w1 + S(8);
+        badge(ImVec2(x, start.y + S(2)), b1, a.reg.enabled ? kPeach : kGrey, a.reg.enabled ? white : kGreyText, w1);
+    }
+    if (a.reg.found) {
+        divider(inner);
+        ImGui::Dummy(ImVec2(0, S(2)));
         if (switchRow("##layer", "Enable the oxring OpenXR layer",
                       "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts.",
                       a.reg.enabled, true, inner)) {
@@ -769,17 +809,6 @@ void pageHome(App& a, float width) {
             a.statusTitle = a.reg.enabled ? "Layer enabled" : "Layer disabled";
             a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
         }
-        divider(inner);
-        ImGui::Dummy(ImVec2(0, S(2)));
-        const RowButton both[] = {{"Update", true}, {"Uninstall", false}};
-        const bool update = a.inst.updateAvailable;
-        const char* desc = a.dcs   ? "Close DCS first to update or uninstall the layer."
-                           : update ? "This app has a newer version of the layer than the one installed."
-                                    : "The installed layer is up to date.";
-        int b = buttonRow("##manage", update ? "Update available" : "Installed", desc, update ? both : both + 1,
-                          update ? 2 : 1, !a.dcs, inner);
-        if (b >= 0 && update && b == 0) runInstall(a, true);
-        else if (b >= 0) runUninstall(a);
     }
     endCard(c);
 

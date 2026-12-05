@@ -144,19 +144,26 @@ bool makeDirs(const std::wstring& dir) {
 }
 
 // Major * 1e6 + minor * 1e3 + patch, or -1.
-long long parseVersion(const std::wstring& v) {
+long long parseVersion(const std::string& v) {
     int a = 0, b = 0, c = 0;
-    if (swscanf_s(v.c_str(), L"%d.%d.%d", &a, &b, &c) < 1) return -1;
+    if (v.empty() || sscanf_s(v.c_str(), "%d.%d.%d", &a, &b, &c) < 1) return -1;
     return a * 1000000ll + b * 1000ll + c;
 }
 
-std::wstring installedVersion() {
-    wchar_t buf[64];
-    DWORD len = sizeof(buf);
-    if (RegGetValueW(HKEY_CURRENT_USER, uninstallKey().c_str(), L"DisplayVersion", RRF_RT_REG_SZ, nullptr, buf,
-                     &len) != ERROR_SUCCESS)
+// FileVersion of a DLL as "a.b.c", or empty.
+std::string fileVersion(const std::wstring& path) {
+    DWORD h = 0, n = GetFileVersionInfoSizeW(path.c_str(), &h);
+    if (!n) return {};
+    std::vector<char> buf(n);
+    VS_FIXEDFILEINFO* fi = nullptr;
+    UINT len = 0;
+    if (!GetFileVersionInfoW(path.c_str(), 0, n, buf.data()) || !VerQueryValueW(buf.data(), L"\\", (void**)&fi, &len) ||
+        !fi)
         return {};
-    return buf;
+    char v[48];
+    snprintf(v, sizeof(v), "%u.%u.%u", HIWORD(fi->dwFileVersionMS), LOWORD(fi->dwFileVersionMS),
+             HIWORD(fi->dwFileVersionLS));
+    return v;
 }
 
 std::wstring widen(const char* s) {
@@ -277,18 +284,19 @@ InstallState checkInstall(const LayerReg& r) {
     s.installed = r.found;
     s.runningInstalled = samePath(selfPath(), installedExe());
     if (!s.installed || !s.canInstall) return s;
-    // Never offer to go back to an older version.
-    long long theirs = parseVersion(installedVersion()), ours = parseVersion(widen(OXRING_VERSION));
-    if (theirs > ours) return s;
-    const std::wstring manifest = layerDir() + L"\\oxring.json";
+    // The installed layer is the DLL next to the registered manifest.
+    const std::wstring dllPath = parentDir(r.valueName) + L"\\oxring.dll";
+    s.installedVersion = fileVersion(dllPath);
+    long long theirs = parseVersion(s.installedVersion), ours = parseVersion(OXRING_VERSION);
+    if (theirs > ours) return s;  // never offer to go back to an older version
     std::string have;
-    if (!samePath(r.valueName, manifest)) s.updateAvailable = true;  // registered from elsewhere (install.ps1, a build)
-    else if (!readFile(layerDir() + L"\\oxring.dll", have) || have != dll) s.updateAvailable = true;
-    else if (!readFile(manifest, have) || have != json) s.updateAvailable = true;
-    else if (!s.runningInstalled) {
-        std::string self;
-        s.updateAvailable = !readFile(installedExe(), have) || !readFile(selfPath(), self) || have != self;
-    }
+    s.updateAvailable = !samePath(r.valueName, layerDir() + L"\\oxring.json") ||  // registered from elsewhere
+                        !readFile(dllPath, have) || have != dll || !readFile(r.valueName, have) || have != json;
+    s.newer = s.updateAvailable && theirs >= 0 && theirs < ours;
+    HKEY k;
+    bool entry = RegOpenKeyExW(HKEY_CURRENT_USER, uninstallKey().c_str(), 0, KEY_READ, &k) == ERROR_SUCCESS;
+    if (entry) RegCloseKey(k);
+    s.incomplete = !entry || GetFileAttributesW(installedExe().c_str()) == INVALID_FILE_ATTRIBUTES;
     return s;
 }
 
