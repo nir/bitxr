@@ -768,7 +768,7 @@ void pageFoveation(App& a, float width) {
         writeIni(a);
         a.status = c.vrs ? "Foveated rendering is on." : "Foveated rendering is off: DCS renders everything in full detail.";
     }
-    softText("Drag a slider and watch the preview.");
+    softText("Use the sliders below to change the foveation mask.");
     ImGui::Dummy(ImVec2(0, S(8)));
     ImVec2 top = ImGui::GetCursorScreenPos();
     float imgW = 0, imgH = S(150);
