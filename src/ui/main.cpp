@@ -542,9 +542,9 @@ void writeIni(App& a) {
     a.pending = false;
     a.lastWrite = now();
     a.statusTitle = "Saved";
-    a.status = !a.reg.enabled                     ? "oxring is off, so DCS won't use this until you turn it on (Home)."
+    a.status = !a.reg.enabled                     ? "The oxring OpenXR layer is disabled; enable it on Home to use this."
                : a.dcs && a.log.fresh && a.log.attached ? "Applied in DCS."
-               : a.dcs                            ? "Restart DCS to use oxring."
+               : a.dcs                            ? "Restart DCS to load the oxring layer."
                                                   : "Ready for your next flight.";
 }
 
@@ -651,20 +651,23 @@ void pageHome(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("oxring");
     ImGui::PopFont();
-    softText("Foveated rendering for DCS in VR. oxring renders the middle of your view in full detail and the "
-             "edges, which the lenses blur anyway, in less. That frees GPU time for a higher resolution or a "
-             "steadier frame rate.");
+    softText("oxring is an OpenXR layer that adds soft foveated rendering to DCS in VR. Unlike Quad Views, it never "
+             "lowers the resolution, so geometry edges stay sharp everywhere. Toward the edges of your view it uses "
+             "Variable Rate Shading (VRS) to shade less often, which softens textures and surfaces where the lenses "
+             "blur anyway. Think of it as MSAA in reverse: MSAA x4 checks edges four times per shaded pixel, while "
+             "VRS x4 shades once for four pixels. That saves about 5% of GPU load, for a flight with fewer stutters, "
+             "or room for a higher resolution or better graphics settings.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
     {
         ImVec2 p = ImGui::GetCursorScreenPos();
         sectionLabel("STATUS");
         // Badges on the right.
-        const char* b1 = !a.reg.found ? "NOT INSTALLED" : a.reg.enabled ? "ENABLED" : "DISABLED";
+        const char* b1 = !a.reg.found ? "LAYER NOT INSTALLED" : a.reg.enabled ? "LAYER ENABLED" : "LAYER DISABLED";
         const char* b2 = !a.dcs ? "DCS NOT RUNNING" : (a.log.fresh && a.log.attached) ? "ACTIVE IN DCS" : "DCS RUNNING";
         // Each badge keeps the width of its longest state, and is lit (like the
         // Reset button) when on: layer enabled, DCS running.
-        float w1 = std::max({badgeWidth("NOT INSTALLED"), badgeWidth("ENABLED"), badgeWidth("DISABLED")});
+        float w1 = std::max({badgeWidth("LAYER NOT INSTALLED"), badgeWidth("LAYER ENABLED"), badgeWidth("LAYER DISABLED")});
         float w2 = std::max({badgeWidth("DCS NOT RUNNING"), badgeWidth("ACTIVE IN DCS"), badgeWidth("DCS RUNNING")});
         const ImU32 white = rgb(255, 255, 255);
         float x = p.x + inner - w2;
@@ -679,22 +682,23 @@ void pageHome(App& a, float width) {
                  a.log.eyeW, a.log.eyeH, a.log.fps, a.log.vrsOn ? "on" : "off");
         ImGui::TextWrapped("%s", line);
     } else if (a.dcs) {
-        ImGui::TextWrapped("%s", a.reg.enabled ? "DCS is running. oxring's status shows here once you're in the "
-                                                 "cockpit. If you only just enabled oxring, restart DCS."
-                                               : "DCS is running without oxring.");
+        ImGui::TextWrapped("%s", a.reg.enabled ? "DCS is running. The layer's status shows here once you're in the "
+                                                 "cockpit. If you only just enabled the layer, restart DCS."
+                                               : "DCS is running without the oxring layer.");
     } else {
-        ImGui::TextWrapped("%s", !a.reg.found    ? "oxring isn't installed yet. Run install.ps1 from the oxring folder once."
-                                 : a.reg.enabled ? "Ready. oxring loads the next time you start DCS."
-                                                 : "oxring is off. DCS will start without it.");
+        ImGui::TextWrapped("%s", !a.reg.found    ? "The oxring OpenXR layer isn't installed yet. Run install.ps1 from the "
+                                                   "oxring folder once."
+                                 : a.reg.enabled ? "The layer is enabled. DCS loads it the next time it starts."
+                                                 : "The layer is disabled. DCS will start without it.");
     }
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
-    if (switchRow("##layer", "Use oxring in DCS",
-                  a.reg.found ? "Takes effect the next time DCS starts."
+    if (switchRow("##layer", "Enable the oxring OpenXR layer",
+                  a.reg.found ? "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts."
                               : "Run install.ps1 from the oxring folder first.",
                   a.reg.enabled, a.reg.found, inner)) {
         if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
-        a.statusTitle = a.reg.enabled ? "oxring enabled" : "oxring disabled";
+        a.statusTitle = a.reg.enabled ? "Layer enabled" : "Layer disabled";
         a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
     }
     endCard(c);
