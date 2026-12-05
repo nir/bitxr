@@ -269,12 +269,14 @@ void sectionLabel(const char* text) {
 }
 
 // Pill badge, right-aligned when 'right' > 0 (x of its right edge).
-float badge(ImVec2 at, const char* text, ImU32 bg, ImU32 fg) {
+// Pill with letter-spaced text; at least minW wide, text centred.
+float badge(ImVec2 at, const char* text, ImU32 bg, ImU32 fg, float minW = 0) {
     ImGui::PushFont(g_small);
-    float w = spacedWidth(text, S(1.6f)) + S(28), h = ImGui::GetFontSize() + S(12);
+    float tw = spacedWidth(text, S(1.6f));
+    float w = std::max(tw + S(28), minW), h = ImGui::GetFontSize() + S(12);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), bg, h * 0.5f);
-    spacedText(dl, ImVec2(at.x + S(14), at.y + S(6)), fg, text, S(1.6f));
+    spacedText(dl, ImVec2(at.x + (w - tw) * 0.5f, at.y + S(6)), fg, text, S(1.6f));
     ImGui::PopFont();
     return w;
 }
@@ -617,12 +619,15 @@ void pageHome(App& a, float width) {
         // Badges on the right.
         const char* b1 = !a.reg.found ? "NOT INSTALLED" : a.reg.enabled ? "LAYER ENABLED" : "LAYER DISABLED";
         const char* b2 = !a.dcs ? "DCS NOT RUNNING" : (a.log.fresh && a.log.attached) ? "ACTIVE IN DCS" : "DCS RUNNING";
-        float x = p.x + inner;
-        x -= badgeWidth(b2);
-        badge(ImVec2(x, p.y - S(6)), b2, a.dcs && a.log.fresh && a.log.attached ? kMint : kGrey,
-              a.dcs && a.log.fresh && a.log.attached ? kMintText : kGreyText);
-        x -= badgeWidth(b1) + S(8);
-        badge(ImVec2(x, p.y - S(6)), b1, a.reg.enabled ? kMint : kGrey, a.reg.enabled ? kMintText : kGreyText);
+        // Each badge keeps the width of its longest state, and is lit (like the
+        // Reset button) when on: layer enabled, DCS running.
+        float w1 = std::max({badgeWidth("NOT INSTALLED"), badgeWidth("LAYER ENABLED"), badgeWidth("LAYER DISABLED")});
+        float w2 = std::max({badgeWidth("DCS NOT RUNNING"), badgeWidth("ACTIVE IN DCS"), badgeWidth("DCS RUNNING")});
+        const ImU32 white = rgb(255, 255, 255);
+        float x = p.x + inner - w2;
+        badge(ImVec2(x, p.y - S(6)), b2, a.dcs ? kPeach : kGrey, a.dcs ? white : kGreyText, w2);
+        x -= w1 + S(8);
+        badge(ImVec2(x, p.y - S(6)), b1, a.reg.enabled ? kPeach : kGrey, a.reg.enabled ? white : kGreyText, w1);
     }
     ImGui::Dummy(ImVec2(0, S(8)));
     if (a.dcs && a.log.fresh && a.log.attached && !a.log.stats.empty()) {
