@@ -1286,11 +1286,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
 
     // One window per copy of the app: starting it again brings the open window
     // to the front. Keyed by the exe's path, so a newly downloaded copy still
-    // opens (to install an update) while the installed one is open.
+    // opens (to install an update) while the installed one is open, ...
     wchar_t self[MAX_PATH];
     DWORD selfLen = GetModuleFileNameW(nullptr, self, MAX_PATH);
     uint32_t pathHash = 2166136261u;  // FNV-1a of the lower-case path
     for (DWORD i = 0; i < selfLen; i++) pathHash = (pathHash ^ (uint32_t)towlower(self[i])) * 16777619u;
+    // ... and by the exe's write time: after an update replaces the file, the new
+    // version opens even while the old one still runs.
+    WIN32_FILE_ATTRIBUTE_DATA selfInfo;
+    if (GetFileAttributesExW(self, GetFileExInfoStandard, &selfInfo)) {
+        const uint8_t* t = (const uint8_t*)&selfInfo.ftLastWriteTime;
+        for (size_t i = 0; i < sizeof(FILETIME); i++) pathHash = (pathHash ^ t[i]) * 16777619u;
+    }
     wchar_t className[64], mutexName[64];
     swprintf(className, 64, L"oxring_ui_%08x", pathHash);
     swprintf(mutexName, 64, L"Local\\oxring_ui_%08x", pathHash);
