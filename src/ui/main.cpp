@@ -1117,8 +1117,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     RegisterClassExW(&wc);
     UINT dpi = GetDpiForSystem();
     g_scale = dpi / 96.0f;
-    HWND hwnd = CreateWindowW(L"oxring_ui", L"oxring", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                              (int)S(1000), (int)S(860), nullptr, nullptr, inst, nullptr);
+    // Just big enough for the Foveation page, centred in the work area (above the
+    // taskbar) and never larger than it.
+    RECT wr = {0, 0, (int)S(980), (int)S(674)};
+    AdjustWindowRectExForDpi(&wr, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    RECT work;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    int winW = std::min<int>(wr.right - wr.left, work.right - work.left);
+    int winH = std::min<int>(wr.bottom - wr.top, work.bottom - work.top);
+    int winX = work.left + (work.right - work.left - winW) / 2, winY = work.top + (work.bottom - work.top - winH) / 2;
+    HWND hwnd = CreateWindowW(L"oxring_ui", L"oxring", WS_OVERLAPPEDWINDOW, winX, winY, winW, winH, nullptr, nullptr,
+                              inst, nullptr);
     g_scale = GetDpiForWindow(hwnd) / 96.0f;
 
     DXGI_SWAP_CHAIN_DESC sd = {};
