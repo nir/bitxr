@@ -42,12 +42,13 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
     const bool doubleWide = kind == kMaskPair;
     const int T = kTile;
     int eyeW = doubleWide ? w / 2 : w;
-    // Ring units: the half-FOV of a fixed reference view (Quest 3 through VD, about
-    // 0.922 in tangents both ways), not the runtime's FOV. Cropping the view (e.g.
-    // VD's FOV tangents) then leaves the rings at the same directions and sizes.
-    constexpr float kRefHalfFov = 0.922f;
-    const float hx = kRefHalfFov, hy = kRefHalfFov;
-    float cyT = cfg.vrsCenterY * 2.0f * hy;  // center_y: up, as a fraction of the reference height
+    // Rings are angles (degrees) from the ring centre, a direction center_y degrees
+    // up from straight ahead. They don't depend on the runtime's FOV or resolution,
+    // so cropping the view (e.g. VD's FOV tangents) leaves them where they are.
+    constexpr float kDeg = 3.14159265f / 180.0f;
+    const float cyT = std::tan(cfg.vrsCenterY * kDeg);
+    const float cosInner = std::cos(cfg.vrsInner * kDeg), cosOuter = std::cos(cfg.vrsOuter * kDeg);
+    const float cn = 1.0f / std::sqrt(1.0f + cyT * cyT);  // normalises the centre direction (0, cyT, 1)
     float margin = 0.5f * g.ipd / cfg.vrsNear;
     for (int ty = 0; ty < th; ty++)
         for (int tx = 0; tx < tw; tx++) {
@@ -60,12 +61,13 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
             float s = eye == 0 ? 1.0f : -1.0f;  // +: towards the nose
             float a = s * dirX;
             a -= std::clamp(a, 0.0f, margin);
-            float dx = s * a / hx, dy = (dirY - cyT) / hy;
-            float r = std::sqrt(dx * dx + dy * dy);
+            float dx = s * a, dy = dirY - cyT;  // for radial: the direction away from the centre
+            // Cosine of the angle between this (nose-shifted) direction and the centre.
+            float c = (dirY * cyT + 1.0f) * cn / std::sqrt(a * a + dirY * dirY + 1.0f);
             uint8_t rate = k1x1;
-            if (r >= cfg.vrsOuter)
+            if (c <= cosOuter)
                 rate = ringRate(cfg.vrsFar, dx, dy, true);
-            else if (r >= cfg.vrsInner)
+            else if (c <= cosInner)
                 rate = ringRate(cfg.vrsMid, dx, dy, false);
             px[(size_t)ty * tw + tx] = rate;
         }

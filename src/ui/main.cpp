@@ -157,14 +157,15 @@ void writeKey(const wchar_t* section, const wchar_t* key, const std::string& val
     WritePrivateProfileStringW(section, key, widen(value).c_str(), iniPath().c_str());
 }
 
-// Removes settings oxring no longer reads: vrs_mask, the radial mask's
-// [mask.radial] section and its old flat vrs_* keys, and binocular center_x.
+// Tidies the ini: removes settings oxring no longer reads (vrs_mask, the radial
+// mask's [mask.radial] section and its old flat vrs_* keys, binocular center_x),
+// and rewrites the old fraction keys inner/outer/center_y as degrees.
 void dropObsoleteKeys() {
     const std::wstring ini = iniPath();
     wchar_t buf[64];
     auto has = [&](const wchar_t* sec, const wchar_t* key) {
-        GetPrivateProfileStringW(sec, key, L"", buf, 64, ini.c_str());
-        return wcscmp(buf, L"") != 0;
+        GetPrivateProfileStringW(sec, key, L"", buf, 64, ini.c_str());
+        return buf[0] != 0;
     };
     for (const wchar_t* k : {L"vrs_mask", L"vrs_inner", L"vrs_outer", L"vrs_mid_rate", L"vrs_far_rate", L"vrs_center_x",
                              L"vrs_center_y"})
@@ -173,6 +174,24 @@ void dropObsoleteKeys() {
     wchar_t keys[256];
     if (GetPrivateProfileSectionW(L"mask.radial", keys, 256, ini.c_str()) > 0)
         WritePrivateProfileStringW(L"mask.radial", nullptr, nullptr, ini.c_str());
+    const wchar_t* sec = L"mask.binocular";
+    if (has(sec, L"inner") || has(sec, L"outer") || has(sec, L"center_y")) {
+        const Config c = loadConfig();  // converts the old keys
+        struct {
+            const wchar_t *oldKey, *newKey;
+            float deg;
+        } keys2[] = {{L"inner", L"inner_deg", c.vrsInner}, {L"outer", L"outer_deg", c.vrsOuter},
+                     {L"center_y", L"center_y_deg", c.vrsCenterY}};
+        for (auto& k : keys2) {
+            if (!has(sec, k.oldKey)) continue;
+            if (!has(sec, k.newKey)) {
+                wchar_t v[32];
+                swprintf(v, 32, L"%.0f", k.deg);
+                WritePrivateProfileStringW(sec, k.newKey, v, ini.c_str());
+            }
+            WritePrivateProfileStringW(sec, k.oldKey, nullptr, ini.c_str());
+        }
+    }
 }
 
 std::string fmt(const char* f, double v) {
@@ -511,18 +530,13 @@ void writeIni(App& a) {
     if (c.vrs != disk.vrs) writeKey(L"oxring", L"vrs", c.vrs ? "1" : "0");
     if (c.vrsDebug != disk.vrsDebug) writeKey(L"oxring", L"vrs_debug", c.vrsDebug ? "1" : "0");
     const wchar_t* sec = L"mask.binocular";
-    auto put = [&](const wchar_t* key, float v, float old) {
-        if (std::fabs(v - old) > 1e-4f) {
-            // Three decimals (e.g. -0.125), trailing zeros trimmed to two (0.40).
-            std::string s = fmt("%.3f", v);
-            if (s.back() == '0') s.pop_back();
-            writeKey(sec, key, s);
-        }
+    auto put = [&](const wchar_t* key, float v, float old, const char* f) {
+        if (std::fabs(v - old) > 1e-4f) writeKey(sec, key, fmt(f, v));
     };
-    put(L"inner", c.vrsInner, disk.vrsInner);
-    put(L"outer", c.vrsOuter, disk.vrsOuter);
-    put(L"center_y", c.vrsCenterY, disk.vrsCenterY);
-    put(L"near", c.vrsNear, disk.vrsNear);
+    put(L"inner_deg", c.vrsInner, disk.vrsInner, "%.0f");
+    put(L"outer_deg", c.vrsOuter, disk.vrsOuter, "%.0f");
+    put(L"center_y_deg", c.vrsCenterY, disk.vrsCenterY, "%.0f");
+    put(L"near", c.vrsNear, disk.vrsNear, "%.2f");
     if (c.vrsMid != disk.vrsMid) writeKey(sec, L"mid_rate", toString(c.vrsMid));
     if (c.vrsFar != disk.vrsFar) writeKey(sec, L"far_rate", toString(c.vrsFar));
     a.iniTime = fileTime(iniPath());
@@ -819,21 +833,28 @@ void pageFoveation(App& a, float width) {
     }
     bool ch = false;
     ch |= sliderRow(a, "Full-detail radius",
-                    "Full-detail radius: inside this circle everything is drawn at full rate. A fraction of the half "
-                    "image (1 = the edge straight left or right of the centre).",
-                    "##inner", &c.vrsInner, 0.0f, 1.0f, "%.2f", inner);
+                    "Full-detail radius: inside this many degrees from the ring centre everything is drawn at "
+                    "full detail.",
+                    "##inner", &c.vrsInner, 0.0f, 50.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsOuter = c.vrsInner;
     ch |= sliderRow(a, "Middle ring edge",
                     "Middle ring edge: between the two radii the image is drawn at half rate, beyond it at a quarter.",
-                    "##outer", &c.vrsOuter, 0.0f, 1.5f, "%.2f", inner);
+                    "##outer", &c.vrsOuter, 0.0f, 60.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
-    ch |= sliderRow(a, "Vertical centre", "Vertical centre: moves the rings up (positive) or down. Slightly down suits a cockpit.",
-                    "##cy", &c.vrsCenterY, -0.3f, 0.3f, "%.3f", inner);
+    ch |= sliderRow(a, "Vertical centre",
+                    "Vertical centre: degrees above (positive) or below straight ahead. A little below suits a cockpit.",
+                    "##cy", &c.vrsCenterY, -25.0f, 25.0f, "%.0f\xC2\xB0", inner);
     ch |= sliderRow(a, "Nearest matched distance",
                     "Nearest matched distance: anything at least this far away (metres) gets the same rate in both "
                     "eyes. Smaller widens the sharp area towards the nose.",
                     "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
-    if (ch) a.pending = true;
+    if (ch) {
+        // Whole degrees, as written to the ini.
+        c.vrsInner = std::round(c.vrsInner);
+        c.vrsOuter = std::round(c.vrsOuter);
+        c.vrsCenterY = std::round(c.vrsCenterY);
+        a.pending = true;
+    }
     endCard(card);
 }
 

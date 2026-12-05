@@ -643,15 +643,15 @@ int main(int argc, char** argv) {
         double ch, cv, kh, kv, mh, mv;
         // A target that isn't a swapchain image, first in the frame: treated as the
         // left eye, whose straight-ahead direction comes from the FOV rt_LocateViews
-        // reports, moved down by the default center_y=-0.125, which is a fraction of
-        // a fixed reference view's height (half-height 0.922 in tangents).
+        // reports, with the ring centre the default 13 degrees below it.
         const double l = std::tan(0.95), r = std::tan(0.80), u = std::tan(0.85), dn = std::tan(0.90);
-        const int ecx = (int)(sw * (l / (l + r))), ecy = (int)(sh * (u + 0.125 * 2 * 0.922) / (u + dn));
+        const double ty = std::tan(13.0 * 3.14159265 / 180);  // ring centre: 13 degrees down
+        const int ecx = (int)(sw * (l / (l + r))), ecy = (int)(sh * (u + ty) / (u + dn));
         sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);  // centre: 1x1
         sameness(px, 0, 0, 64, kh, kv);                              // top-left corner: far ring (2x2)
-        // Mid ring (default 0.40..0.60 of the reference half-FOV 0.922), straight left of
-        // centre, on the temple side (no nose stretch): 1x2 (vertical pairs shared only).
-        const int midPx = (int)(0.5 * 0.922 / (l + r) * sw);  // 0.5 ring units, in pixels
+        // Mid ring (default 20..29 degrees), straight left of the centre at 25 degrees,
+        // on the temple side (no nose stretch): 1x2 (vertical pairs shared only).
+        const int midPx = (int)(std::tan(25.0 * 3.14159265 / 180) * std::sqrt(1 + ty * ty) / (l + r) * sw);
         sameness(px, (ecx - midPx - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
         printf("vrs centre  same h/v = %.2f/%.2f (expect 0/0)\n", ch, cv);
         printf("vrs mid-left same h/v = %.2f/%.2f (expect 0/1, 1x2)\n", mh, mv);
@@ -753,9 +753,9 @@ int main(int argc, char** argv) {
         // colour and depth buffers, so only the order tells the eyes apart.
         // The first frame shows the order; in the second, a pass after the left
         // image must get the right eye's rings. Probe: 530 px (at PD 1) left of the right
-        // eye's centre is on its nose side, inside its 1x1 region (0.36 ring
-        // units after the nose stretch), but on the left eye's temple side in
-        // its far ring (0.85).
+        // eye's centre is on its nose side, inside its 1x1 region (18 degrees
+        // after the nose stretch), but on the left eye's temple side in its far
+        // ring (37 degrees).
         if (!doubleWide) {
             D3D11_RENDER_TARGET_VIEW_DESC rd = {};
             rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -792,11 +792,11 @@ int main(int argc, char** argv) {
         // Binocular mask, switched on live. Rings are in viewing directions from
         // the FOV tangents rt_LocateViews reports; the harness gives no eye
         // positions, so IPD falls back to 63 mm, and vrs_near=0.35 gives a nose
-        // margin of 0.0315/0.35 = 0.09 (tan). Inner ring 0.40 x the reference
-        // half-FOV 0.922 = 0.369, outer 0.60 x 0.922 = 0.553. So at 0.42 (tan)
-        // from straight ahead each eye is full rate on the nose side
-        // (0.42 - 0.09 < 0.369) but 1x2 (the default mid rate) on the
-        // temple side, mirrored per eye; at 0.85 on the temple side it is 2x2.
+        // margin of 0.0315/0.35 = 0.09 (tan). Rings at 20 and 29 degrees from the
+        // centre (13 degrees down). So at 0.42 (tan) left or right of it each eye is
+        // full rate on the nose side (0.42 - 0.09 = 0.33, 18 degrees) but 1x2 (the
+        // default mid rate) on the temple side (22 degrees), mirrored per eye; at
+        // 0.85 on the temple side (40 degrees) it is 2x2.
         if (binoMode && !doubleWide) {
             writeIni(0, 0, true);
             for (int i = 0; i < 12; i++) {  // let the watcher pick it up (debounced)
@@ -808,7 +808,7 @@ int main(int argc, char** argv) {
             }
             XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
             xrBeginFrame(session, &fbi);
-            const double dirY = -0.125 * 2 * 0.922;  // default center_y, of the fixed reference view
+            const double dirY = -std::tan(13.0 * 3.14159265 / 180);  // default ring centre, 13 degrees down
             const int y = (int)((std::tan(0.85) - dirY) / (std::tan(0.85) + std::tan(0.90)) * sh);
             auto col = [&](int eye, double t) {  // image column of direction tan t
                 double l = eye == 0 ? -std::tan(0.95) : -std::tan(0.80), r = eye == 0 ? std::tan(0.80) : std::tan(0.95);

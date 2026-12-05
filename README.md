@@ -45,13 +45,13 @@ it with `NvAPI_D3D11_RSSetViewportsPixelShadingRates`. Any other render target
 (shadow maps, UI, most post-processing) turns it off again.
 
 The shading-rate image has one byte per 16x16 tile, in three rings
-(`inner`, `outer` in `[mask.binocular]`):
+(`inner_deg`, `outer_deg` in `[mask.binocular]`, degrees from the ring centre):
 
 | Ring | Default rate |
 | --- | --- |
-| inside `inner` | 1x1 |
+| inside `inner_deg` (20°) | 1x1 |
 | between | 1x2 (full horizontal, half vertical resolution) |
-| outside `outer` | 2x2 |
+| outside `outer_deg` (29°) | 2x2 |
 
 The rings are defined by viewing direction (the tangent of the angle from
 straight ahead, from each eye's FOV), the same for both eyes, and each eye's
@@ -62,10 +62,10 @@ rate in both eyes, instead of 1x1 in one eye and 2x2 in the other. Any rate
 works in either ring (e.g. `far_rate=4x4` or `2x4` for more savings at the
 edges). `radial` coarsens only along the direction away from the centre: 2x1
 left/right, 1x2 above/below, 2x2 on the diagonals (4x2/2x4/4x4 in the far
-ring). `center_y` moves the rings up or down. Radii and `center_y` are measured
-against a fixed reference view (Quest 3 through VD, half-FOV about 0.922 in
-tangents), not the runtime's FOV, so cropping the view with VD's FOV tangents
-doesn't move or resize the rings.
+ring). `center_y_deg` puts the ring centre that many degrees above straight
+ahead (default -13, below). All of these are angles, independent of the
+headset's FOV and the resolution, so cropping the view with VD's FOV tangents
+or changing the resolution doesn't move or resize the rings.
 
 Whenever the mask is (re)built, the log gets one line per eye with the share of
 the image at each rate, and a colour-coded PNG of the mask
@@ -212,14 +212,16 @@ The mask's shape is in `[mask.binocular]`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `inner`, `outer` | `0.40`, `0.60` | Ring radii as a fraction of a Quest 3 view's half-FOV (1 = about the edge of that view straight out from the centre). Fixed, so FOV cropping doesn't resize them. |
+| `inner_deg`, `outer_deg` | `20`, `29` | Ring radii in degrees from the ring centre. 0 to 80. |
 | `mid_rate`, `far_rate` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2`, `4x2`, `2x4` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
-| `center_y` | `-0.125` | Shift up, as a fraction of the image height of a Quest 3 view (fixed, so it doesn't follow FOV changes; negative = down). |
+| `center_y_deg` | `-13` | Ring centre, degrees above straight ahead (negative = below). -45 to 45. |
 | `near` | `0.35` | Nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
 
-`vrs_mask`, `[mask.radial]` and the old flat `vrs_inner`, `vrs_outer`, ...
-keys in `[oxring]` are no longer read; the settings app removes them from the
-ini when it opens it.
+The older fraction keys `inner`, `outer` and `center_y` still work when the
+degree keys aren't set (fractions of a Quest 3 view, half-FOV 0.922 in
+tangents); the settings app rewrites them as degrees. `vrs_mask`,
+`[mask.radial]` and the old flat `vrs_inner`, `vrs_outer`, ... keys in
+`[oxring]` are no longer read; the settings app removes them from the ini.
 
 ## Log
 

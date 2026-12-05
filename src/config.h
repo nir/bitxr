@@ -19,13 +19,13 @@ struct Config {
     bool vrs = true;
     // The mask ([mask.binocular]): rings in viewing-direction space, the same
     // for both eyes, each eye's stretched towards the nose by the parallax of
-    // an object at vrsNear. Radii as a fraction of a fixed Quest 3 half-FOV.
-    float vrsInner = 0.40f;  // inside: full rate
-    float vrsOuter = 0.60f;  // between inner and outer: vrsMid; beyond: vrsFar
+    // an object at vrsNear. Ring radii in degrees from the ring centre.
+    float vrsInner = 20.0f;  // inside: full rate
+    float vrsOuter = 29.0f;  // between inner and outer: vrsMid; beyond: vrsFar
     VrsRing vrsMid = VrsRing::k1x2;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals
     VrsRing vrsFar = VrsRing::k2x2;  // radial here = 4x2 / 2x4 / 4x4
-    // Ring centre: up, as a fraction of a Quest 3 view's height (negative = down).
-    float vrsCenterY = -0.125f;
+    // Ring centre: degrees up from straight ahead (negative = down).
+    float vrsCenterY = -13.0f;
     // Only apply to render targets that have a depth buffer bound (skips most
     // post-processing and UI passes).
     bool vrsRequireDepth = true;

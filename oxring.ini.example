@@ -81,10 +81,11 @@ downsample_scale=1.0
 dump_frame=0
 
 ; ====================================================================== mask
-; Ring radii (inner, outer) are a fraction of a Quest 3 view's half-FOV (0 =
-; straight ahead, 1 = about the edge of that view straight left/right or up/down),
-; fixed, so cropping the view with VD's FOV tangents doesn't move or resize them.
-; Inside inner: full rate. Between inner and outer: mid_rate. Beyond: far_rate.
+; All angles are in degrees. The rings are circles around the ring centre, a
+; direction center_y_deg up from straight ahead (negative = down), with radii
+; inner_deg and outer_deg. They don't depend on the headset's FOV or the
+; resolution, so cropping the view (VD's FOV tangents) doesn't move or resize them.
+; Inside inner_deg: full rate. Between the two: mid_rate. Beyond: far_rate.
 ; Rates: 1x1 (full), radial, 1x2 (full horizontal, half vertical), 2x1, 2x2,
 ; 4x2, 2x4, 4x4. radial = coarsen along the direction away from the centre only: 2x1 at
 ; the left/right, 1x2 at the top/bottom, 2x2 on the diagonals (as far_rate:
@@ -97,13 +98,13 @@ dump_frame=0
 ; and mid regions stretched towards the nose so that anything at least 'near'
 ; metres away gets the same rate in both eyes (no "bad eye" on cockpit dials).
 ; Any rate (e.g. far_rate=4x4 or 2x4 for more savings at the edges).
-; center_y: positive = up, negative = down, as a fraction of the image height
-; of a Quest 3 view (fixed, so the rings don't move when VD's FOV tangents change).
-inner=0.40
-outer=0.60
+; (Older inis used fractions in inner/outer/center_y; those still work, and the
+; settings app rewrites them as degrees.)
+inner_deg=20
+outer_deg=29
 mid_rate=1x2
 far_rate=2x2
-center_y=-0.125
+center_y_deg=-13
 ; Nearest distance (metres) that matches in both eyes. Cockpit dials are
 ; around 0.35-0.8 m; smaller = more full-rate area towards the nose.
 near=0.35

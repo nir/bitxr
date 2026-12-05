@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <mutex>
 #include <thread>
@@ -89,11 +90,21 @@ Config loadConfig() {
         std::string v = trim(readString(file, key, "", L"mask.binocular"));
         return v.empty() ? std::string(def) : v;
     };
-    cfg.vrsInner = (float)atof(maskKey(L"inner", "0.40").c_str());
-    cfg.vrsOuter = (float)atof(maskKey(L"outer", "0.60").c_str());
+    // Angles in degrees. The old fraction keys (inner, outer, center_y: fractions
+    // of a Quest 3 view, half-FOV 0.922 in tangents) still work when the degree
+    // keys aren't set.
+    auto degKey = [&](const wchar_t* key, const wchar_t* oldKey, float oldScale, float def) {
+        std::string v = trim(readString(file, key, "", L"mask.binocular"));
+        if (!v.empty()) return (float)atof(v.c_str());
+        std::string o = trim(readString(file, oldKey, "", L"mask.binocular"));
+        if (!o.empty()) return std::atan((float)atof(o.c_str()) * oldScale) * 57.29578f;
+        return def;
+    };
+    cfg.vrsInner = degKey(L"inner_deg", L"inner", 0.922f, 20.0f);
+    cfg.vrsOuter = degKey(L"outer_deg", L"outer", 0.922f, 29.0f);
     cfg.vrsMid = parseRing(maskKey(L"mid_rate", "1x2"), VrsRing::k1x2);
     cfg.vrsFar = parseRing(maskKey(L"far_rate", "2x2"), VrsRing::k2x2);
-    cfg.vrsCenterY = (float)atof(maskKey(L"center_y", "-0.125").c_str());
+    cfg.vrsCenterY = degKey(L"center_y_deg", L"center_y", 2 * 0.922f, -13.0f);
     cfg.vrsNear = (float)atof(maskKey(L"near", "0.35").c_str());
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
     cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";
@@ -129,16 +140,16 @@ Config loadConfig() {
     }
 
     cfg.statsIntervalSec = std::max(cfg.statsIntervalSec, 0.0f);
-    cfg.vrsInner = std::clamp(cfg.vrsInner, 0.0f, 3.0f);
-    cfg.vrsOuter = std::clamp(cfg.vrsOuter, cfg.vrsInner, 3.0f);
+    cfg.vrsInner = std::clamp(cfg.vrsInner, 0.0f, 80.0f);
+    cfg.vrsOuter = std::clamp(cfg.vrsOuter, cfg.vrsInner, 80.0f);
     cfg.vrsDebugAlpha = std::clamp(cfg.vrsDebugAlpha, 0.01f, 1.0f);
-    cfg.vrsCenterY = std::clamp(cfg.vrsCenterY, -0.5f, 0.5f);
+    cfg.vrsCenterY = std::clamp(cfg.vrsCenterY, -45.0f, 45.0f);
     cfg.downsampleScale = std::clamp(cfg.downsampleScale, 0.25f, 1.0f);
     cfg.vrsNear = std::clamp(cfg.vrsNear, 0.2f, 100.0f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
-    logf("config: vrs=%d inner=%.2f outer=%.2f mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
-         "center_y=%.3f near=%.2f",
+    logf("config: vrs=%d inner=%.1fdeg outer=%.1fdeg mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
+         "center_y=%.1fdeg near=%.2f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,
          cfg.vrsDebugAlpha, cfg.vrsCenterY, cfg.vrsNear);
     {
