@@ -45,14 +45,43 @@ namespace {
 ImU32 rgb(int r, int g, int b, int a = 255) { return IM_COL32(r, g, b, a); }
 ImVec4 rgbv(int r, int g, int b, int a = 255) { return ImVec4(r / 255.f, g / 255.f, b / 255.f, a / 255.f); }
 
-const ImU32 kSageTop = rgb(190, 208, 194), kSageBottom = rgb(146, 179, 160);
-const ImU32 kNavBg = rgb(236, 238, 228), kCard = rgb(250, 248, 240), kCardEdge = rgb(225, 226, 214);
-const ImU32 kInk = rgb(30, 38, 33), kInkSoft = rgb(92, 104, 96), kOrange = rgb(206, 104, 48);
-const ImU32 kPine = rgb(47, 75, 59), kPineText = rgb(244, 246, 240);
-const ImU32 kMint = rgb(218, 238, 226), kMintText = rgb(38, 120, 78);
-const ImU32 kGrey = rgb(222, 226, 220), kGreyText = rgb(110, 118, 112);
-const ImU32 kPeach = rgb(232, 170, 134), kPeachHot = rgb(214, 128, 82);
-const ImU32 kWell = rgb(205, 224, 212);  // tinted inner panel, like VectorXR's binding box
+// Palette (the default; --theme picks another, see applyTheme).
+ImU32 kSageTop = rgb(190, 208, 194), kSageBottom = rgb(146, 179, 160);  // window background gradient
+ImU32 kNavBg = rgb(236, 238, 228), kCard = rgb(250, 248, 240), kCardEdge = rgb(225, 226, 214);
+ImU32 kInk = rgb(30, 38, 33), kInkSoft = rgb(92, 104, 96), kOrange = rgb(206, 104, 48);  // text, labels
+ImU32 kPine = rgb(47, 75, 59), kPineText = rgb(244, 246, 240);  // active nav item, switch on
+ImU32 kMint = rgb(218, 238, 226), kMintText = rgb(38, 120, 78);
+ImU32 kGrey = rgb(222, 226, 220), kGreyText = rgb(110, 118, 112);  // inactive badge/button
+ImU32 kPeach = rgb(232, 170, 134), kPeachHot = rgb(214, 128, 82);  // lit button/badge
+ImU32 kWell = rgb(205, 224, 212);
+
+ImU32 hex(uint32_t v) { return rgb((v >> 16) & 255, (v >> 8) & 255, v & 255); }
+
+// Light themes from well-known open palettes, mapped onto the roles above.
+void applyTheme(const std::wstring& name) {
+    struct Theme {
+        const wchar_t* name;
+        uint32_t top, bottom, nav, card, edge, ink, soft, label, active, activeText, grey, greyText, lit, litHot;
+    };
+    static const Theme themes[] = {
+        // Everforest light (sainnhe): cream, sage, soft green, orange.
+        {L"everforest", 0xe6e2cc, 0xbdc3af, 0xf4f0d9, 0xfdf6e3, 0xe0dcc7, 0x5c6a72, 0x829181, 0xf57d26, 0x35a77c,
+         0xfdf6e3, 0xefebd4, 0x939f91, 0xf57d26, 0xe06a12},
+        // Gruvbox light (morhetz): warm cream, earthy orange, aqua green.
+        {L"gruvbox", 0xebdbb2, 0xd5c4a1, 0xf2e5bc, 0xfbf1c7, 0xd5c4a1, 0x3c3836, 0x7c6f64, 0xaf3a03, 0x427b58,
+         0xfbf1c7, 0xebdbb2, 0x928374, 0xd65d0e, 0xaf3a03},
+        // Rose Pine Dawn: cream, dusty rose, pine.
+        {L"rosepine", 0xf2e9e1, 0xdfdad9, 0xf4ede8, 0xfffaf3, 0xdfdad9, 0x575279, 0x797593, 0xb4637a, 0x286983,
+         0xfffaf3, 0xf2e9e1, 0x9893a5, 0xd7827e, 0xb4637a},
+    };
+    for (const Theme& th : themes) {
+        if (name != th.name) continue;
+        kSageTop = hex(th.top), kSageBottom = hex(th.bottom), kNavBg = hex(th.nav), kCard = hex(th.card);
+        kCardEdge = hex(th.edge), kInk = hex(th.ink), kInkSoft = hex(th.soft), kOrange = hex(th.label);
+        kPine = hex(th.active), kPineText = hex(th.activeText), kGrey = hex(th.grey), kGreyText = hex(th.greyText);
+        kPeach = hex(th.lit), kPeachHot = hex(th.litHot);
+    }
+}
 
 // Debug tint colours per rate, as in the layer's overlay and mask PNGs.
 const ImU32 kRateColour[7] = {rgb(70, 74, 72),   rgb(64, 96, 230),  rgb(70, 186, 92), rgb(236, 206, 60),
@@ -1076,6 +1105,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     for (int i = 1; i < argc; i++) {
         float cx, cy;
         if (!wcscmp(argv[i], L"--scroll") && i + 1 < argc) scroll = (float)_wtof(argv[++i]);
+        if (!wcscmp(argv[i], L"--theme") && i + 1 < argc) applyTheme(argv[++i]);
         if (!wcscmp(argv[i], L"--click") && i + 1 < argc && swscanf_s(argv[++i], L"%f,%f", &cx, &cy) == 2)
             clicks.push_back(ImVec2(cx, cy));
         if (!wcscmp(argv[i], L"--screenshot") && i + 1 < argc) screenshot = argv[++i];
