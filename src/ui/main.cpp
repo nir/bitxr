@@ -54,6 +54,14 @@ ImU32 kGrey = rgb(222, 226, 220), kGreyText = rgb(110, 118, 112);  // inactive b
 ImU32 kPeach = rgb(232, 170, 134), kPeachHot = rgb(214, 128, 82);  // lit button/badge
 
 ImU32 hex(uint32_t v) { return rgb((v >> 16) & 255, (v >> 8) & 255, v & 255); }
+// Blend of two palette colours (t = 0: a, 1: b), so hover shades follow the theme.
+ImU32 mix(ImU32 a, ImU32 b, float t) {
+    ImVec4 x = ImGui::ColorConvertU32ToFloat4(a), y = ImGui::ColorConvertU32ToFloat4(b);
+    return ImGui::ColorConvertFloat4ToU32(
+        ImVec4(x.x + (y.x - x.x) * t, x.y + (y.y - x.y) * t, x.z + (y.z - x.z) * t, x.w + (y.w - x.w) * t));
+}
+// Card shadow: the theme's ink, very faint.
+ImU32 shadow() { return (kInk & ~IM_COL32_A_MASK) | (28u << IM_COL32_A_SHIFT); }
 
 // Light themes from well-known open palettes, mapped onto the roles above.
 void applyTheme(const std::wstring& name) {
@@ -395,7 +403,7 @@ void endCard(const CardScope& c, ImU32 fill = kCard) {
     dl->ChannelsSetCurrent(0);
     ImVec2 max(c.start.x + c.width, end.y + padY());
     dl->AddRectFilled(ImVec2(c.start.x + S(1), c.start.y + S(3)), ImVec2(max.x + S(1), max.y + S(3)),
-                      rgb(60, 90, 70, 28), S(kCardR));  // soft shadow
+                      shadow(), S(kCardR));  // soft shadow
     dl->AddRectFilled(c.start, max, fill, S(kCardR));
     dl->AddRect(c.start, max, kCardEdge, S(kCardR));
     dl->ChannelsMerge();
@@ -411,7 +419,7 @@ bool toggle(const char* id, bool on, bool enabled = true) {
     bool clicked = enabled && ImGui::IsItemClicked();
     bool hover = enabled && ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImU32 track = !enabled ? kGrey : on ? (hover ? rgb(62, 96, 76) : kPine) : (hover ? rgb(200, 206, 198) : kGrey);
+    ImU32 track = !enabled ? kGrey : on ? (hover ? mix(kPine, kInk, 0.2f) : kPine) : (hover ? mix(kGrey, kInkSoft, 0.15f) : kGrey);
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), track, S(kCtrlR + 1));
     float kx = on ? p.x + w - h * 0.5f : p.x + h * 0.5f, kr = h * 0.5f - S(3);
     dl->AddRectFilled(ImVec2(kx - kr, p.y + S(3)), ImVec2(kx + kr, p.y + h - S(3)),
@@ -469,7 +477,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
         if (i == current)
             dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), kPine, S(kCtrlR - 1));
         else if (hover)
-            dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), rgb(210, 216, 206), S(kCtrlR - 1));
+            dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), mix(kGrey, kInkSoft, 0.1f), S(kCtrlR - 1));
         ImGui::PushFont(g_bodyBold);
         ImVec2 ts = ImGui::CalcTextSize(items[i]);
         dl->AddText(ImVec2(a.x + (itemW - ts.x) * 0.5f, a.y + (h - pad * 2 - ts.y) * 0.5f),
@@ -619,7 +627,7 @@ void updatePreview(App& a) {
     for (size_t i = 0; i < px.size(); i++) {
         ImU32 col = kRateColour[px[i] < 7 ? px[i] : 6];
         int x = int(i % tw);
-        if (x == split - 1 || x == split) col = rgb(250, 248, 240);  // gap between the eyes
+        if (x == split - 1 || x == split) col = kCard;  // gap between the eyes
         rgba[i] = col;  // ImU32 is ABGR = RGBA bytes in memory
     }
     if (!a.previewTex || a.previewW != tw || a.previewH != th) {
@@ -738,16 +746,18 @@ bool sliderRow(App& a, const char* title, const char* help, const char* id, floa
 }
 
 // Small "label + switch" pair, right-aligned at `right`; returns true when clicked.
-bool labelledSwitch(const char* id, const char* label, bool on, float right, float y, bool* hovered = nullptr) {
-    ImGui::PushFont(g_bodyBold);
+// Disabled: greyed out and not clickable, the label in the soft ink.
+bool labelledSwitch(const char* id, const char* label, bool on, float right, float y, bool* hovered = nullptr,
+                    bool enabled = true) {
+    ImGui::PushFont(enabled ? g_bodyBold : g_body);
     float tw = ImGui::CalcTextSize(label).x;
     const float sw = S(52), sh = S(28);
     ImGui::GetWindowDrawList()->AddText(ImVec2(right - sw - S(12) - tw, y + (sh - ImGui::GetFontSize()) * 0.5f),
-                                        kInk, label);
+                                        enabled ? kInk : kInkSoft, label);
     ImGui::PopFont();
     ImVec2 back = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos(ImVec2(right - sw, y));
-    bool clicked = toggle(id, on);
+    bool clicked = toggle(id, on, enabled);
     ImGui::SetCursorScreenPos(back);
     if (hovered) *hovered = ImGui::IsMouseHoveringRect(ImVec2(right - sw - S(12) - tw, y), ImVec2(right, y + sh));
     return clicked;
@@ -764,7 +774,12 @@ void pageFoveation(App& a, float width) {
     ImGui::TextUnformatted("Foveation");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    if (labelledSwitch("##vrs", "Turn on", c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f)) {
+    // With the OpenXR layer off (or not installed) this switch does nothing in DCS: grey it out and say
+    // what to do instead.
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    const char* vrsLabel = layerOn ? "Turn on" : a.reg.found ? "Enable the OpenXR layer on Home first"
+                                                             : "Install the oxring OpenXR layer first";
+    if (labelledSwitch("##vrs", vrsLabel, c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
         c.vrs = !c.vrs;
         writeIni(a);
         a.status = c.vrs ? "Foveated rendering is on." : "Foveated rendering is off: DCS renders everything in full detail.";
@@ -864,7 +879,7 @@ void navItem(App& a, const char* label, Page page, float width) {
     if (cur)
         dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), kPine, S(kCtrlR));
     else if (hover)
-        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), rgb(222, 226, 214), S(kCtrlR));
+        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), mix(kNavBg, kInkSoft, 0.1f), S(kCtrlR));
     ImGui::PushFont(g_bodyBold);
     dl->AddText(ImVec2(p.x + S(16), p.y + (h - ImGui::GetFontSize()) * 0.5f), cur ? kPineText : kInk, label);
     ImGui::PopFont();
@@ -923,7 +938,7 @@ void drawFrame(App& a) {
     ImVec2 b0(contentX, io.DisplaySize.y - barH);
     ImVec2 b1(contentX + w, io.DisplaySize.y - S(14));  // same right edge as the cards
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(ImVec2(b0.x + S(1), b0.y + S(3)), ImVec2(b1.x + S(1), b1.y + S(3)), rgb(60, 90, 70, 28), S(kCardR));
+    dl->AddRectFilled(ImVec2(b0.x + S(1), b0.y + S(3)), ImVec2(b1.x + S(1), b1.y + S(3)), shadow(), S(kCardR));
     dl->AddRectFilled(b0, b1, kCard, S(kCardR));
     dl->AddRect(b0, b1, kCardEdge, S(kCardR));
     ImGui::SetCursorScreenPos(ImVec2(b0.x + padX(), b0.y + (b1.y - b0.y - 2 * ImGui::GetTextLineHeightWithSpacing()) * 0.5f + S(2)));
