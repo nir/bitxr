@@ -709,7 +709,7 @@ void pageHome(App& a, float width) {
 // the help line above the sliders while the mouse is on the row.
 bool sliderRow(App& a, const char* title, const char* help, const char* id, float* v, float lo, float hi,
                const char* f, float inner) {
-    const float labelW = S(200);
+    const float labelW = S(220);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(S(14), S(5)));  // slimmer rows
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::AlignTextToFramePadding();
@@ -786,9 +786,9 @@ void pageFoveation(App& a, float width) {
         struct Chip {
             ImU32 col;
             const char* name;
-        } chips[] = {{kRateColour[0], "No VRS (full detail)"},
+        } chips[] = {{kRateColour[0], "No VRS (full detail area)"},
                      {kRateColour[2], "VRS x2"},
-                     {kRateColour[3], "VRS x4 (least work)"}};
+                     {kRateColour[3], "VRS x4 (least work area)"}};
         ImDrawList* dl = ImGui::GetWindowDrawList();
         for (const Chip& ch : chips) {
             ImVec2 p = ImGui::GetCursorScreenPos();
@@ -822,20 +822,20 @@ void pageFoveation(App& a, float width) {
     }
     bool ch = false;
     ch |= sliderRow(a, "Full detail",
-                    "Full detail: everything within this angle of the ring center is rendered at full resolution.",
+                    "Full detail: size of the full detail area. Larger looks sharper, smaller saves more GPU time.",
                     "##inner", &c.vrsInner, 0.0f, 50.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsOuter = c.vrsInner;
     ch |= sliderRow(a, "VRS x2",
-                    "VRS x2: out to this angle the image is rendered at half detail. Beyond it, the edges get VRS x4.",
+                    "VRS x2: outer edge of the VRS x2 area. Everything beyond it is VRS x4.",
                     "##outer", &c.vrsOuter, 0.0f, 60.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
     ch |= sliderRow(a, "Vertical offset",
-                    "Vertical offset: how far below (negative) or above straight ahead the mask is centered. "
-                    "Instruments sit low, so a little below works well.",
+                    "Vertical offset: moves the mask down (negative) or up. Most pilots look slightly down at their "
+                    "instruments.",
                     "##cy", &c.vrsCenterY, -25.0f, 25.0f, "%.0f\xC2\xB0", inner);
-    ch |= sliderRow(a, "Instrument distance",
-                    "Instrument distance: how close your nearest instruments are. Anything at least this far away "
-                    "gets the same detail in both eyes.",
+    ch |= sliderRow(a, "Instrument panel distance",
+                    "Instrument panel distance: set it to how far away your instrument panel is, so it looks equally "
+                    "sharp in both eyes. Lower widens the full detail area toward the nose.",
                     "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
     if (ch) {
         // Whole degrees, as written to the ini.

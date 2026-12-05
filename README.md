@@ -169,7 +169,7 @@ else stays in the ini.
   card holds a preview of both eyes with a colour legend, a **Show mask
   in headset** switch (`vrs_debug`, the rate tint in the headset, live) and sliders for
   `[mask.binocular]`: **Full detail** (`inner_deg`), **VRS x2**
-  (`outer_deg`), **Vertical offset** (`center_y_deg`) and **Instrument distance**
+  (`outer_deg`), **Vertical offset** (`center_y_deg`) and **Instrument panel distance**
   (`near`). The rates stay in the ini. It uses your headset's
   field of view from the log once DCS has run with oxring, Quest 3 values until
   then. **Reset to defaults** puts the mask back to oxring's defaults.
