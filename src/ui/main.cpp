@@ -45,15 +45,13 @@ namespace {
 ImU32 rgb(int r, int g, int b, int a = 255) { return IM_COL32(r, g, b, a); }
 ImVec4 rgbv(int r, int g, int b, int a = 255) { return ImVec4(r / 255.f, g / 255.f, b / 255.f, a / 255.f); }
 
-// Palette (the default; --theme picks another, see applyTheme).
+// Palette roles; set by applyTheme (rosepine by default, --theme picks another).
 ImU32 kSageTop = rgb(190, 208, 194), kSageBottom = rgb(146, 179, 160);  // window background gradient
 ImU32 kNavBg = rgb(236, 238, 228), kCard = rgb(250, 248, 240), kCardEdge = rgb(225, 226, 214);
 ImU32 kInk = rgb(30, 38, 33), kInkSoft = rgb(92, 104, 96), kOrange = rgb(206, 104, 48);  // text, labels
 ImU32 kPine = rgb(47, 75, 59), kPineText = rgb(244, 246, 240);  // active nav item, switch on
-ImU32 kMint = rgb(218, 238, 226), kMintText = rgb(38, 120, 78);
 ImU32 kGrey = rgb(222, 226, 220), kGreyText = rgb(110, 118, 112);  // inactive badge/button
 ImU32 kPeach = rgb(232, 170, 134), kPeachHot = rgb(214, 128, 82);  // lit button/badge
-ImU32 kWell = rgb(205, 224, 212);
 
 ImU32 hex(uint32_t v) { return rgb((v >> 16) & 255, (v >> 8) & 255, v & 255); }
 
@@ -64,6 +62,9 @@ void applyTheme(const std::wstring& name) {
         uint32_t top, bottom, nav, card, edge, ink, soft, label, active, activeText, grey, greyText, lit, litHot;
     };
     static const Theme themes[] = {
+        // The original sage look.
+        {L"sage", 0xbed0c2, 0x92b3a0, 0xeceee4, 0xfaf8f0, 0xe1e2d6, 0x1e2621, 0x5c6860, 0xce6830, 0x2f4b3b,
+         0xf4f6f0, 0xdee2dc, 0x6e7670, 0xe8aa86, 0xd68052},
         // Everforest light (sainnhe): cream, sage, soft green, orange.
         {L"everforest", 0xe6e2cc, 0xbdc3af, 0xf4f0d9, 0xfdf6e3, 0xe0dcc7, 0x5c6a72, 0x829181, 0xf57d26, 0x35a77c,
          0xfdf6e3, 0xefebd4, 0x939f91, 0xf57d26, 0xe06a12},
@@ -1107,6 +1108,7 @@ bool savePng(ID3D11Texture2D* tex, const std::wstring& path) {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    applyTheme(L"rosepine");
     std::wstring screenshot;
     Page startPage = Page::kHome;
     float scroll = 0;            // --scroll n: mouse-wheel notches down, before the clicks
