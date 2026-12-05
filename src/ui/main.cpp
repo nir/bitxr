@@ -1248,6 +1248,35 @@ bool savePng(ID3D11Texture2D* tex, const std::wstring& path) {
     return SUCCEEDED(hr);
 }
 
+// Closes the windows of other copies of the app (another version, or the same
+// app at another path), so only the one just started stays open and nothing
+// holds the installed exe while it updates it. Waits up to 3 s for each to exit.
+void closeOtherCopies(const wchar_t* ownClass) {
+    struct Ctx {
+        const wchar_t* own;
+        std::vector<HWND> found;
+    } ctx{ownClass, {}};
+    EnumWindows(
+        [](HWND h, LPARAM lp) -> BOOL {
+            auto* c = (Ctx*)lp;
+            wchar_t cls[64];
+            if (GetClassNameW(h, cls, 64) && !wcsncmp(cls, L"oxring_ui", 9) && wcscmp(cls, c->own) != 0)
+                c->found.push_back(h);
+            return TRUE;
+        },
+        (LPARAM)&ctx);
+    for (HWND h : ctx.found) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        HANDLE proc = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        PostMessageW(h, WM_CLOSE, 0, 0);
+        if (proc) {
+            WaitForSingleObject(proc, 3000);
+            CloseHandle(proc);
+        }
+    }
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
@@ -1285,14 +1314,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         }
 
     // One window per copy of the app: starting it again brings the open window
-    // to the front. Keyed by the exe's path, so a newly downloaded copy still
-    // opens (to install an update) while the installed one is open, ...
+    // to the front. Keyed by the exe's path ...
     wchar_t self[MAX_PATH];
     DWORD selfLen = GetModuleFileNameW(nullptr, self, MAX_PATH);
     uint32_t pathHash = 2166136261u;  // FNV-1a of the lower-case path
     for (DWORD i = 0; i < selfLen; i++) pathHash = (pathHash ^ (uint32_t)towlower(self[i])) * 16777619u;
-    // ... and by the exe's write time: after an update replaces the file, the new
-    // version opens even while the old one still runs.
+    // ... and its write time, so a replaced exe counts as another copy. Any other
+    // copy (an older version, a new download) is closed: the last one started wins.
     WIN32_FILE_ATTRIBUTE_DATA selfInfo;
     if (GetFileAttributesExW(self, GetFileExInfoStandard, &selfInfo)) {
         const uint8_t* t = (const uint8_t*)&selfInfo.ftLastWriteTime;
@@ -1316,6 +1344,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             }
             return 0;
         }
+        closeOtherCopies(className);
     }
 
     WNDCLASSEXW wc = {sizeof(wc), CS_CLASSDC, wndProc, 0, 0, inst, nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr,
