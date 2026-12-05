@@ -62,6 +62,12 @@ ImFont *g_body, *g_bodyBold, *g_title, *g_small;
 float g_scale = 1.0f;
 float S(float v) { return v * g_scale; }
 
+// Layout: card padding and corner radii (cards, and controls such as
+// buttons, badges, switches and sliders).
+float padX() { return S(18); }
+float padY() { return S(16); }
+const float kCardR = 10, kCtrlR = 6;
+
 // ------------------------------------------------------------------ files
 std::wstring envOr(const wchar_t* name, const std::wstring& def) {
     wchar_t buf[MAX_PATH];
@@ -275,7 +281,7 @@ float badge(ImVec2 at, const char* text, ImU32 bg, ImU32 fg, float minW = 0) {
     float tw = spacedWidth(text, S(1.6f));
     float w = std::max(tw + S(28), minW), h = ImGui::GetFontSize() + S(12);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), bg, h * 0.5f);
+    dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), bg, S(kCtrlR));
     spacedText(dl, ImVec2(at.x + (w - tw) * 0.5f, at.y + S(6)), fg, text, S(1.6f));
     ImGui::PopFont();
     return w;
@@ -297,11 +303,11 @@ CardScope beginCard(float width) {
     CardScope c{ImGui::GetCursorScreenPos(), width};
     ImGui::GetWindowDrawList()->ChannelsSplit(2);
     ImGui::GetWindowDrawList()->ChannelsSetCurrent(1);
-    ImGui::SetCursorScreenPos(ImVec2(c.start.x + S(26), c.start.y + S(24)));
+    ImGui::SetCursorScreenPos(ImVec2(c.start.x + padX(), c.start.y + padY()));
     ImGui::BeginGroup();
-    ImGui::PushItemWidth(width - S(52));
+    ImGui::PushItemWidth(width - 2 * padX());
     // Wrap text at the card's inner edge (wrap positions are relative to the window).
-    ImGui::PushTextWrapPos(c.start.x + width - S(26) - ImGui::GetWindowPos().x + ImGui::GetScrollX());
+    ImGui::PushTextWrapPos(c.start.x + width - padX() - ImGui::GetWindowPos().x + ImGui::GetScrollX());
     return c;
 }
 void endCard(const CardScope& c, ImU32 fill = kCard) {
@@ -311,13 +317,13 @@ void endCard(const CardScope& c, ImU32 fill = kCard) {
     ImVec2 end = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->ChannelsSetCurrent(0);
-    ImVec2 max(c.start.x + c.width, end.y + S(24));
+    ImVec2 max(c.start.x + c.width, end.y + padY());
     dl->AddRectFilled(ImVec2(c.start.x + S(1), c.start.y + S(3)), ImVec2(max.x + S(1), max.y + S(3)),
-                      rgb(60, 90, 70, 28), S(22));  // soft shadow
-    dl->AddRectFilled(c.start, max, fill, S(22));
-    dl->AddRect(c.start, max, kCardEdge, S(22));
+                      rgb(60, 90, 70, 28), S(kCardR));  // soft shadow
+    dl->AddRectFilled(c.start, max, fill, S(kCardR));
+    dl->AddRect(c.start, max, kCardEdge, S(kCardR));
     dl->ChannelsMerge();
-    ImGui::SetCursorScreenPos(ImVec2(c.start.x, max.y + S(18)));
+    ImGui::SetCursorScreenPos(ImVec2(c.start.x, max.y + S(12)));
     ImGui::Dummy(ImVec2(c.width, 0));
 }
 
@@ -330,9 +336,10 @@ bool toggle(const char* id, bool on, bool enabled = true) {
     bool hover = enabled && ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImU32 track = !enabled ? kGrey : on ? (hover ? rgb(62, 96, 76) : kPine) : (hover ? rgb(200, 206, 198) : kGrey);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), track, h * 0.5f);
-    float kx = on ? p.x + w - h * 0.5f : p.x + h * 0.5f;
-    dl->AddCircleFilled(ImVec2(kx, p.y + h * 0.5f), h * 0.5f - S(3), enabled ? rgb(255, 255, 255) : rgb(240, 240, 236));
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), track, S(kCtrlR + 1));
+    float kx = on ? p.x + w - h * 0.5f : p.x + h * 0.5f, kr = h * 0.5f - S(3);
+    dl->AddRectFilled(ImVec2(kx - kr, p.y + S(3)), ImVec2(kx + kr, p.y + h - S(3)),
+                      enabled ? rgb(255, 255, 255) : rgb(240, 240, 236), S(kCtrlR - 1));
     return clicked;
 }
 
@@ -374,7 +381,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = S(38), pad = S(4);
     float itemW = S(150);
-    dl->AddRectFilled(p, ImVec2(p.x + itemW * count + pad * 2, p.y + h), kGrey, h * 0.5f);
+    dl->AddRectFilled(p, ImVec2(p.x + itemW * count + pad * 2, p.y + h), kGrey, S(kCtrlR));
     int result = current;
     for (int i = 0; i < count; i++) {
         ImVec2 a(p.x + pad + itemW * i, p.y + pad);
@@ -384,9 +391,9 @@ int segmented(const char* id, const char* const* items, int count, int current) 
         bool hover = ImGui::IsItemHovered();
         ImGui::PopID();
         if (i == current)
-            dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), kPine, (h - pad * 2) * 0.5f);
+            dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), kPine, S(kCtrlR - 1));
         else if (hover)
-            dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), rgb(210, 216, 206), (h - pad * 2) * 0.5f);
+            dl->AddRectFilled(a, ImVec2(a.x + itemW, a.y + h - pad * 2), rgb(210, 216, 206), S(kCtrlR - 1));
         ImGui::PushFont(g_bodyBold);
         ImVec2 ts = ImGui::CalcTextSize(items[i]);
         dl->AddText(ImVec2(a.x + (itemW - ts.x) * 0.5f, a.y + (h - pad * 2 - ts.y) * 0.5f),
@@ -603,16 +610,16 @@ void updatePreview(App& a) {
 
 // ------------------------------------------------------------------ pages
 void pageHome(App& a, float width) {
+    CardScope c = beginCard(width);
+    float inner = width - 2 * padX();
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("oxring");
     ImGui::PopFont();
     softText("Foveated rendering for DCS in VR. The middle of each eye is drawn at full detail and the edges, "
              "which the lenses blur anyway, at a lower shading rate. That frees up GPU time for a higher "
              "resolution or a steadier frame rate.");
-    ImGui::Dummy(ImVec2(0, S(10)));
-
-    CardScope c = beginCard(width);
-    float inner = width - S(52);
+    divider(inner);
+    ImGui::Dummy(ImVec2(0, S(4)));
     {
         ImVec2 p = ImGui::GetCursorScreenPos();
         sectionLabel("STATUS");
@@ -656,8 +663,8 @@ void pageHome(App& a, float width) {
     }
     endCard(c);
 
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + S(26));
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - S(52));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + padX());
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - 2 * padX());
     softText("Needs an NVIDIA RTX 20 series or newer. Turn foveation on or off and shape it on the Foveation "
              "page; everything is saved to oxring.ini, where the less common options live too.");
     ImGui::PopTextWrapPos();
@@ -709,23 +716,22 @@ bool labelledSwitch(const char* id, const char* label, bool on, float right, flo
 
 void pageFoveation(App& a, float width) {
     Config& c = a.cfg;
+    updatePreview(a);
+    CardScope card = beginCard(width);
+    float inner = width - 2 * padX();
     // Title, with the live on/off switch at the far right.
     ImVec2 t0 = ImGui::GetCursorScreenPos();
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Foveation");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    if (labelledSwitch("##vrs", c.vrs ? "On" : "Off", c.vrs, t0.x + width - S(26), t0.y + (titleH - S(28)) * 0.5f)) {
+    if (labelledSwitch("##vrs", c.vrs ? "On" : "Off", c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f)) {
         c.vrs = !c.vrs;
         writeIni(a);
         a.status = c.vrs ? "Foveated rendering is on (vrs=1)." : "Foveated rendering is off (vrs=0).";
     }
     softText("Drag a slider and watch the preview. Everything applies live, also mid-flight.");
-    ImGui::Dummy(ImVec2(0, S(6)));
-
-    updatePreview(a);
-    CardScope card = beginCard(width);
-    float inner = width - S(52);
+    ImGui::Dummy(ImVec2(0, S(8)));
     ImVec2 top = ImGui::GetCursorScreenPos();
     float imgW = 0, imgH = S(150);
     if (a.previewSrv) {
@@ -734,7 +740,7 @@ void pageFoveation(App& a, float width) {
         imgW = imgH / aspect;
         ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)a.previewSrv.Get(), top,
                                                    ImVec2(top.x + imgW, top.y + imgH), ImVec2(0, 0), ImVec2(1, 1),
-                                                   IM_COL32_WHITE, S(12));
+                                                   IM_COL32_WHITE, S(kCtrlR));
     }
     // Right of the picture: legend and shares at the top, "Show in VR" at the bottom.
     {
@@ -754,7 +760,7 @@ void pageFoveation(App& a, float width) {
             // Only the rates the mask uses (4x2 and 2x4 share a chip).
             if (!a.present[chipRate[i]] && !(chipRate[i] == k4x2 && a.present[k2x4])) continue;
             ImVec2 p = ImGui::GetCursorScreenPos();
-            dl->AddRectFilled(ImVec2(p.x, p.y + S(4)), ImVec2(p.x + S(14), p.y + S(18)), ch.col, S(4));
+            dl->AddRectFilled(ImVec2(p.x, p.y + S(4)), ImVec2(p.x + S(14), p.y + S(18)), ch.col, S(2));
             dl->AddText(ImVec2(p.x + S(22), p.y), kInkSoft, ch.name);
             ImGui::Dummy(ImVec2(S(150), S(24)));
         }
@@ -820,9 +826,9 @@ void navItem(App& a, const char* label, Page page, float width) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     bool cur = a.page == page;
     if (cur)
-        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), kPine, S(12));
+        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), kPine, S(kCtrlR));
     else if (hover)
-        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), rgb(222, 226, 214), S(12));
+        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), rgb(222, 226, 214), S(kCtrlR));
     ImGui::PushFont(g_bodyBold);
     dl->AddText(ImVec2(p.x + S(16), p.y + (h - ImGui::GetFontSize()) * 0.5f), cur ? kPineText : kInk, label);
     ImGui::PopFont();
@@ -870,12 +876,12 @@ void drawFrame(App& a) {
     }
 
     // Content above the bottom bar (scrolls if the window is too small).
-    float barH = S(78);
-    float contentX = navW + S(28), contentW = io.DisplaySize.x - contentX - S(28);
+    float barH = S(70);
+    float contentX = navW + S(18), contentW = io.DisplaySize.x - contentX - S(18);
     float w = contentW - S(4);
     a.help = a.helpNext;
     a.helpNext = nullptr;
-    float top = S(24);
+    float top = S(16);
     ImGui::SetCursorPos(ImVec2(contentX, top));
     ImGui::BeginChild("content", ImVec2(contentW + S(12), std::max(S(60), io.DisplaySize.y - barH - S(12) - top)),
                       ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
@@ -887,12 +893,12 @@ void drawFrame(App& a) {
 
     // Bottom bar.
     ImVec2 b0(contentX, io.DisplaySize.y - barH);
-    ImVec2 b1(contentX + contentW, io.DisplaySize.y - S(18));
+    ImVec2 b1(contentX + w, io.DisplaySize.y - S(14));  // same right edge as the cards
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(ImVec2(b0.x + S(1), b0.y + S(3)), ImVec2(b1.x + S(1), b1.y + S(3)), rgb(60, 90, 70, 28), S(22));
-    dl->AddRectFilled(b0, b1, kCard, S(22));
-    dl->AddRect(b0, b1, kCardEdge, S(22));
-    ImGui::SetCursorScreenPos(ImVec2(b0.x + S(24), b0.y + (b1.y - b0.y - 2 * ImGui::GetTextLineHeightWithSpacing()) * 0.5f + S(2)));
+    dl->AddRectFilled(ImVec2(b0.x + S(1), b0.y + S(3)), ImVec2(b1.x + S(1), b1.y + S(3)), rgb(60, 90, 70, 28), S(kCardR));
+    dl->AddRectFilled(b0, b1, kCard, S(kCardR));
+    dl->AddRect(b0, b1, kCardEdge, S(kCardR));
+    ImGui::SetCursorScreenPos(ImVec2(b0.x + padX(), b0.y + (b1.y - b0.y - 2 * ImGui::GetTextLineHeightWithSpacing()) * 0.5f + S(2)));
     ImGui::BeginGroup();
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted(a.statusTitle.c_str());
@@ -912,7 +918,7 @@ void drawFrame(App& a) {
         ImGui::SetCursorScreenPos(bp);
         ImGui::InvisibleButton("reset", ImVec2(bw, bh));
         bool hov = canReset && ImGui::IsItemHovered();
-        dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh), canReset ? (hov ? kPeachHot : kPeach) : kGrey, S(14));
+        dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh), canReset ? (hov ? kPeachHot : kPeach) : kGrey, S(kCtrlR));
         dl->AddText(ImVec2(bp.x + S(22), bp.y + (bh - ts.y) * 0.5f), canReset ? rgb(255, 255, 255) : kGreyText, label);
         ImGui::PopFont();
         if (canReset && ImGui::IsItemClicked()) {
@@ -929,15 +935,15 @@ void drawFrame(App& a) {
 void applyStyle() {
     ImGuiStyle& st = ImGui::GetStyle();
     st.WindowRounding = 0;
-    st.FrameRounding = 12;
-    st.GrabRounding = 12;
-    st.PopupRounding = 12;
+    st.FrameRounding = kCtrlR;
+    st.GrabRounding = kCtrlR - 1;
+    st.PopupRounding = kCtrlR;
     st.ChildRounding = 0;
     st.FramePadding = ImVec2(14, 9);
     st.ItemSpacing = ImVec2(10, 8);
     st.GrabMinSize = 22;
     st.ScrollbarSize = 10;
-    st.ScrollbarRounding = 8;
+    st.ScrollbarRounding = 3;
     st.PopupBorderSize = 1;
     st.WindowPadding = ImVec2(0, 0);
     ImVec4* c = st.Colors;
