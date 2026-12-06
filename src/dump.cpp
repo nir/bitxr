@@ -115,7 +115,7 @@ bool dumpPng(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* te
 void dumpMaskPng(const std::vector<uint8_t>& rates, int tw, int th, int scale, const std::wstring& path) {
     // BGRA, by rate: 1x1, 2x1, 1x2, 2x2, 4x2, 2x4, 4x4.
     static const uint8_t kColour[7][3] = {{60, 60, 60},  {255, 80, 40}, {60, 200, 60}, {40, 220, 240},
-                                          {20, 140, 255}, {20, 140, 255}, {40, 40, 230}};
+                                          {20, 140, 255}, {20, 140, 255}, {20, 140, 255}};
     int w = tw * scale, h = th * scale;
     std::vector<uint8_t> bgra((size_t)w * h * 4);
     for (int y = 0; y < h; y++)

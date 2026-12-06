@@ -104,7 +104,7 @@ void applyTheme(const std::wstring& name) {
 
 // Debug tint colours per rate, as in the layer's overlay and mask PNGs.
 const ImU32 kRateColour[7] = {rgb(70, 74, 72),   rgb(64, 96, 230),  rgb(70, 186, 92), rgb(236, 206, 60),
-                              rgb(240, 140, 40), rgb(240, 140, 40), rgb(220, 60, 50)};
+                              rgb(240, 140, 40), rgb(240, 140, 40), rgb(240, 140, 40)};
 
 ImFont *g_body, *g_bodyBold, *g_title, *g_small;
 float g_scale = 1.0f;
