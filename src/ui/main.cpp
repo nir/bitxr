@@ -861,7 +861,7 @@ void pageAbout(App&, float width) {
 bool sliderRow(App& a, const char* title, const char* help, const char* id, float* v, float lo, float hi,
                const char* f, float inner) {
     const float labelW = S(220);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(S(14), S(5)));  // slimmer rows
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(S(14), S(4)));  // slimmer rows
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::AlignTextToFramePadding();
     ImGui::PushFont(g_bodyBold);
@@ -924,12 +924,12 @@ void pageFoveation(App& a, float width) {
         a.status = c.vrs ? "Foveated rendering is on." : "Foveated rendering is off: DCS renders everything in full detail.";
     }
     softText("Use the sliders below to change the foveation mask.");
-    ImGui::Dummy(ImVec2(0, S(8)));
+    ImGui::Dummy(ImVec2(0, S(4)));
     ImVec2 top = ImGui::GetCursorScreenPos();
     float imgW = 0, imgH = S(150);
     if (a.previewSrv) {
         float aspect = float(a.previewH) / a.previewW;
-        imgH = std::min(inner * 0.66f * aspect, S(205));
+        imgH = std::min(inner * 0.66f * aspect, S(165));
         imgW = imgH / aspect;
         ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)a.previewSrv.Get(), top,
                                                    ImVec2(top.x + imgW, top.y + imgH), ImVec2(0, 0), ImVec2(1, 1),
@@ -967,7 +967,7 @@ void pageFoveation(App& a, float width) {
             a.helpNext = "Show mask in headset: colors the rings in your headset like the preview, so you can see "
                          "them while you tune. Turn it off before you fly.";
     }
-    ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + imgH + S(14)));
+    ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + imgH + S(10)));
     // Help line: the hovered control's help, else what the mask does. Two lines tall, so nothing jumps.
     {
         const char* text = a.help ? a.help
