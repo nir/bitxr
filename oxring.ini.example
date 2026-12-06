@@ -104,6 +104,10 @@ inner_deg=20
 outer_deg=29
 mid_rate=1x2
 far_rate=2x2
+; Third ring: beyond edge_deg, edge_rate (default 4x4), for the edges of the
+; view that are hardly seen in the headset. 90 = off.
+edge_deg=40
+edge_rate=4x4
 center_y_deg=-13
 ; Nearest distance (metres) that matches in both eyes. Cockpit dials are
 ; around 0.35-0.8 m; smaller = more full-rate area towards the nose.

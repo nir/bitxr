@@ -548,6 +548,7 @@ void writeIni(App& a) {
     };
     put(L"inner_deg", c.vrsInner, disk.vrsInner, "%.0f");
     put(L"outer_deg", c.vrsOuter, disk.vrsOuter, "%.0f");
+    put(L"edge_deg", c.vrsEdge, disk.vrsEdge, "%.0f");
     put(L"center_y_deg", c.vrsCenterY, disk.vrsCenterY, "%.0f");
     put(L"near", c.vrsNear, disk.vrsNear, "%.2f");
     if (c.vrsMid != disk.vrsMid) writeKey(sec, L"mid_rate", toString(c.vrsMid));
@@ -567,6 +568,7 @@ void resetMask(Config& c) {
     const Config d;
     c.vrsInner = d.vrsInner;
     c.vrsOuter = d.vrsOuter;
+    c.vrsEdge = d.vrsEdge;
     c.vrsMid = d.vrsMid;
     c.vrsFar = d.vrsFar;
     c.vrsCenterY = d.vrsCenterY;
@@ -577,7 +579,7 @@ bool isDefaultMask(const Config& c) {
     Config d = c;
     resetMask(d);
     auto eq = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
-    return eq(c.vrsInner, d.vrsInner) && eq(c.vrsOuter, d.vrsOuter) && c.vrsMid == d.vrsMid && c.vrsFar == d.vrsFar &&
+    return eq(c.vrsInner, d.vrsInner) && eq(c.vrsOuter, d.vrsOuter) && eq(c.vrsEdge, d.vrsEdge) && c.vrsMid == d.vrsMid && c.vrsFar == d.vrsFar &&
            eq(c.vrsCenterY, d.vrsCenterY) && eq(c.vrsNear, d.vrsNear);
 }
 
@@ -611,8 +613,8 @@ void updatePreview(App& a) {
     geo.ipd = a.log.haveTan ? a.log.ipd : 0.063f;
     const Config& c = a.cfg;
     char key[256];
-    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %d %d %.3f %.3f %.4f %f", eyeW, eyeH,
-             (int)c.vrs, c.vrsInner, c.vrsOuter, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterY, c.vrsNear,
+    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %.3f %d %d %.3f %.3f %.4f %f", eyeW, eyeH,
+             (int)c.vrs, c.vrsInner, c.vrsOuter, c.vrsEdge, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterY, c.vrsNear,
              geo.ipd, geo.tan[0][0]);
     if (key == a.previewKey && a.previewSrv) return;
     a.previewKey = key;
@@ -944,7 +946,8 @@ void pageFoveation(App& a, float width) {
             const char* name;
         } chips[] = {{kRateColour[0], "No VRS (full detail area)"},
                      {kRateColour[2], "VRS x2"},
-                     {kRateColour[3], "VRS x4 (least work area)"}};
+                     {kRateColour[3], "VRS x4"},
+                     {kRateColour[6], "VRS x16 (least work area)"}};
         ImDrawList* dl = ImGui::GetWindowDrawList();
         for (const Chip& ch : chips) {
             ImVec2 p = ImGui::GetCursorScreenPos();
@@ -985,6 +988,15 @@ void pageFoveation(App& a, float width) {
                     "VRS x2: outer edge of the VRS x2 area. Everything beyond it is VRS x4.",
                     "##outer", &c.vrsOuter, 0.0f, 60.0f, "%.0f\xC2\xB0", inner);
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
+    if (c.vrsEdge < c.vrsOuter) c.vrsEdge = c.vrsOuter;
+    ch |= sliderRow(a, "VRS x4",
+                    "VRS x4: outer edge of the VRS x4 area. Everything beyond it is VRS x16, for the edges of the view "
+                    "you hardly see in the headset. 90 turns VRS x16 off.",
+                    "##edge", &c.vrsEdge, 0.0f, 90.0f, "%.0f\xC2\xB0", inner);
+    if (c.vrsEdge < c.vrsOuter) {
+        c.vrsOuter = c.vrsEdge;
+        if (c.vrsInner > c.vrsOuter) c.vrsInner = c.vrsOuter;
+    }
     ch |= sliderRow(a, "Vertical offset",
                     "Vertical offset: moves the mask down (negative) or up. Most pilots look slightly down at their "
                     "instruments.",
@@ -997,6 +1009,7 @@ void pageFoveation(App& a, float width) {
         // Whole degrees, as written to the ini.
         c.vrsInner = std::round(c.vrsInner);
         c.vrsOuter = std::round(c.vrsOuter);
+        c.vrsEdge = std::round(c.vrsEdge);
         c.vrsCenterY = std::round(c.vrsCenterY);
         a.pending = true;
     }

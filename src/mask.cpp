@@ -48,6 +48,7 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
     constexpr float kDeg = 3.14159265f / 180.0f;
     const float cyT = std::tan(cfg.vrsCenterY * kDeg);
     const float cosInner = std::cos(cfg.vrsInner * kDeg), cosOuter = std::cos(cfg.vrsOuter * kDeg);
+    const float cosEdge = std::cos(cfg.vrsEdge * kDeg);
     const float cn = 1.0f / std::sqrt(1.0f + cyT * cyT);  // normalises the centre direction (0, cyT, 1)
     float margin = 0.5f * g.ipd / cfg.vrsNear;
     for (int ty = 0; ty < th; ty++)
@@ -65,7 +66,9 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
             // Cosine of the angle between this (nose-shifted) direction and the centre.
             float c = (dirY * cyT + 1.0f) * cn / std::sqrt(a * a + dirY * dirY + 1.0f);
             uint8_t rate = k1x1;
-            if (c <= cosOuter)
+            if (c <= cosEdge && cfg.vrsEdge < 90.0f)
+                rate = ringRate(cfg.vrsEdgeRate, dx, dy, true);
+            else if (c <= cosOuter)
                 rate = ringRate(cfg.vrsFar, dx, dy, true);
             else if (c <= cosInner)
                 rate = ringRate(cfg.vrsMid, dx, dy, false);
