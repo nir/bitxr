@@ -753,9 +753,17 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         const bool eyeSize = w == eyeW && h == eyeH;
         const bool halfSize = (w == eyeW / 2 || w == (eyeW + 1) / 2) && (h == eyeH / 2 || h == (eyeH + 1) / 2);
         if (n == 5 && eyeSize && dsv) {
+            if ((tracing || m_sssDiag < 8) && !m_sssArmed && ++m_sssDiag) logf("effects: SSS armed (G-buffer pass)");
             m_sssArmed = true;
         } else if (m_sssArmed && (eyeSize || halfSize)) {
             m_sssArmed = false;
+            if (tracing || m_sssDiag < 8) {
+                m_sssDiag++;
+                D3D11_RENDER_TARGET_VIEW_DESC d0 = {};
+                if (n && rtvs && rtvs[0]) rtvs[0]->GetDesc(&d0);
+                logf("effects: SSS check on %dx%d rt=%u fmt=%d dim=%d depth=%d", w, h, n, (int)d0.Format,
+                     (int)d0.ViewDimension, dsv != nullptr);
+            }
             D3D11_RENDER_TARGET_VIEW_DESC rd;
             if (eyeSize && n == 1 && !dsv && rtvs && rtvs[0]) {
                 rtvs[0]->GetDesc(&rd);
@@ -771,7 +779,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         }
     }
     if (effect) {
-        const bool sss = effect[1] == 'S';
+        const bool sss = effect[2] == 'S';  // "SSS", not "SSAO"
         if (fxOff) {
             m_skipRtv = rtvs[0];
             beginSkip(ctx);

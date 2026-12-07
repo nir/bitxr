@@ -162,6 +162,7 @@ private:
     std::atomic<bool> m_sssFoveate{false}, m_sssOff{false};
     bool m_sssArmed = false;  // G-buffer pass seen, SSS pass (if any) not yet
     bool m_sssLogged = false;
+    int m_sssDiag = 0;  // SSS detection steps logged (the first few)
 
     Config m_cfg;
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes
