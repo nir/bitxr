@@ -940,51 +940,33 @@ int main(int argc, char** argv) {
             CHECK(vpBack, "ssao off: the app's viewport was not restored");
             endFrame();
 
-            // SSS as DCS draws it: the G-buffer pass (5 RG8 targets with depth),
-            // a depth-only bind, then an eye-size [R8] pass without depth. With
-            // SSS off in DCS a half-size pass comes first: then the next eye-size
-            // [R8] pass is someone else's and is left alone.
-            D3D11_TEXTURE2D_DESC gd = {};
-            gd.Width = sw;
-            gd.Height = sh;
-            gd.MipLevels = 1;
-            gd.ArraySize = 5;
-            gd.Format = DXGI_FORMAT_R8G8_UNORM;
-            gd.SampleDesc.Count = 1;
-            gd.BindFlags = D3D11_BIND_RENDER_TARGET;
-            ComPtr<ID3D11Texture2D> gbuf, sssTex, sssStage;
-            g_device->CreateTexture2D(&gd, nullptr, &gbuf);
-            ComPtr<ID3D11RenderTargetView> gRtv[5];
-            for (UINT i = 0; i < 5; i++) {
-                D3D11_RENDER_TARGET_VIEW_DESC gv = {};
-                gv.Format = DXGI_FORMAT_R8G8_UNORM;
-                gv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
-                gv.Texture2DArray.FirstArraySlice = i;
-                gv.Texture2DArray.ArraySize = 1;
-                g_device->CreateRenderTargetView(gbuf.Get(), &gv, &gRtv[i]);
-            }
-            gd.ArraySize = 1;
-            gd.Format = DXGI_FORMAT_R8_UNORM;
-            g_device->CreateTexture2D(&gd, nullptr, &sssTex);
-            gd.BindFlags = 0;
-            gd.Usage = D3D11_USAGE_STAGING;
-            gd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            g_device->CreateTexture2D(&gd, nullptr, &sssStage);
-            ComPtr<ID3D11RenderTargetView> sssRtv;
-            g_device->CreateRenderTargetView(sssTex.Get(), nullptr, &sssRtv);
-            auto sssFrame = [&](bool withSss) {
-                ID3D11RenderTargetView* g5[5] = {gRtv[0].Get(), gRtv[1].Get(), gRtv[2].Get(), gRtv[3].Get(), gRtv[4].Get()};
-                g_ctx->OMSetRenderTargets(5, g5, dsv.Get());  // left eye (first depth buffer of the frame)
-                g_ctx->OMSetRenderTargets(0, nullptr, dsv.Get());
-                if (!withSss) {  // clouds: a half-size pass
-                    ID3D11RenderTargetView* r = aoRtv.Get();
-                    g_ctx->OMSetRenderTargets(1, &r, nullptr);
-                }
-                ID3D11RenderTargetView* r = sssRtv.Get();
+            // "X" as DCS draws it: one [RGBA16F] target at 2/3 of the eye size,
+            // no depth, after an eye pass (which tells the eye).
+            const int xw = (int)sw * 2 / 3, xh = (int)sh * 2 / 3;
+            D3D11_TEXTURE2D_DESC xd = {};
+            xd.Width = xw;
+            xd.Height = xh;
+            xd.MipLevels = 1;
+            xd.ArraySize = 1;
+            xd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            xd.SampleDesc.Count = 1;
+            xd.BindFlags = D3D11_BIND_RENDER_TARGET;
+            ComPtr<ID3D11Texture2D> xTex, xStage;
+            g_device->CreateTexture2D(&xd, nullptr, &xTex);
+            xd.BindFlags = 0;
+            xd.Usage = D3D11_USAGE_STAGING;
+            xd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            g_device->CreateTexture2D(&xd, nullptr, &xStage);
+            ComPtr<ID3D11RenderTargetView> xRtv;
+            g_device->CreateRenderTargetView(xTex.Get(), nullptr, &xRtv);
+            // Red channel of each pixel (raw half-float bits).
+            auto xFrame = [&]() {
+                drawPass(true);  // eye pass first
+                ID3D11RenderTargetView* r = xRtv.Get();
                 g_ctx->OMSetRenderTargets(1, &r, nullptr);
-                const float black[4] = {0, 0, 0, 0};
-                g_ctx->ClearRenderTargetView(r, black);
-                D3D11_VIEWPORT vp = {0, 0, (float)sw, (float)sh, 0, 1};
+                const float grey[4] = {0.5f, 0.5f, 0.5f, 1};
+                g_ctx->ClearRenderTargetView(r, grey);
+                D3D11_VIEWPORT vp = {0, 0, (float)xw, (float)xh, 0, 1};
                 g_ctx->RSSetViewports(1, &vp);
                 g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 g_ctx->IASetInputLayout(nullptr);
@@ -993,47 +975,45 @@ int main(int argc, char** argv) {
                 g_ctx->Draw(3, 0);
                 ID3D11RenderTargetView* none = nullptr;
                 g_ctx->OMSetRenderTargets(1, &none, nullptr);
-                std::vector<uint8_t> out((size_t)sw * sh);
-                g_ctx->CopyResource(sssStage.Get(), sssTex.Get());
+                std::vector<uint16_t> out((size_t)xw * xh);
+                g_ctx->CopyResource(xStage.Get(), xTex.Get());
                 D3D11_MAPPED_SUBRESOURCE m;
-                if (SUCCEEDED(g_ctx->Map(sssStage.Get(), 0, D3D11_MAP_READ, 0, &m))) {
-                    for (int y = 0; y < (int)sh; y++)
-                        memcpy(&out[(size_t)y * sw], (uint8_t*)m.pData + (size_t)y * m.RowPitch, sw);
-                    g_ctx->Unmap(sssStage.Get(), 0);
+                if (SUCCEEDED(g_ctx->Map(xStage.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                    for (int y = 0; y < xh; y++)
+                        for (int x = 0; x < xw; x++)
+                            out[(size_t)y * xw + x] = ((uint16_t*)((uint8_t*)m.pData + (size_t)y * m.RowPitch))[x * 4];
+                    g_ctx->Unmap(xStage.Get(), 0);
                 }
                 return out;
             };
-            auto sameFull = [&](const std::vector<uint8_t>& p, int x0, int y0, int n, double& horiz, double& vert) {
-                x0 = std::clamp(x0, 0, (int)sw - n - 1) & ~1;
-                y0 = std::clamp(y0, 0, (int)sh - n - 1) & ~1;
+            auto sameX = [&](const std::vector<uint16_t>& p, int x0, int y0, int n, double& horiz, double& vert) {
+                x0 = std::clamp(x0, 0, xw - n - 1) & ~1;
+                y0 = std::clamp(y0, 0, xh - n - 1) & ~1;
                 int hs = 0, vsm = 0, cnt = 0;
                 for (int y = y0; y < y0 + n; y += 2)
                     for (int x = x0; x < x0 + n; x += 2) {
-                        hs += p[(size_t)y * sw + x] == p[(size_t)y * sw + x + 1];
-                        vsm += p[(size_t)y * sw + x] == p[(size_t)(y + 1) * sw + x];
+                        hs += p[(size_t)y * xw + x] == p[(size_t)y * xw + x + 1];
+                        vsm += p[(size_t)y * xw + x] == p[(size_t)(y + 1) * xw + x];
                         cnt++;
                     }
                 horiz = double(hs) / cnt;
                 vert = double(vsm) / cnt;
             };
-            settle("[effects]\nsss_foveate=1\n");
-            auto ss1 = sssFrame(true);
-            sameFull(ss1, ecx - 32, ecy - 32, 64, sch, scv);
-            sameFull(ss1, 0, 0, 64, skh, skv);
-            printf("sss foveated: centre %.2f/%.2f (expect 0/0), corner %.2f/%.2f (expect 1/1)\n", sch, scv, skh, skv);
-            CHECK(sch < 0.05 && scv < 0.05, "sss foveated: centre is not full rate");
-            CHECK(skh > 0.95 && skv > 0.95, "sss foveated: corner is not coarse");
-            auto ss2 = sssFrame(false);
-            sameFull(ss2, 0, 0, 64, skh, skv);
-            printf("sss absent (a half-size pass first): corner %.2f/%.2f (expect 0/0: pass left alone)\n", skh, skv);
-            CHECK(skh < 0.05 && skv < 0.05, "sss: a pass after a half-size pass was taken for SSS");
+            settle("[effects]\nx_foveate=1\n");
+            auto x1 = xFrame();
+            sameX(x1, ecx * 2 / 3 - 16, ecy * 2 / 3 - 16, 32, sch, scv);
+            sameX(x1, 0, 0, 32, skh, skv);
+            printf("x foveated: centre %.2f/%.2f (expect 0/0), corner %.2f/%.2f (expect 1/1)\n", sch, scv, skh, skv);
+            CHECK(sch < 0.05 && scv < 0.05, "x foveated: centre is not full rate");
+            CHECK(skh > 0.95 && skv > 0.95, "x foveated: corner is not coarse");
             endFrame();
-            settle("[effects]\nsss_off=1\n");
-            auto ss3 = sssFrame(true);
-            size_t sWhite = 0;
-            for (uint8_t v : ss3) sWhite += v == 255;
-            printf("sss off: %.4f of the target white (expect 1)\n", double(sWhite) / ss3.size());
-            CHECK(sWhite == ss3.size(), "sss off: target not all white");
+            settle("[effects]\nx_off=1\n");
+            auto x3 = xFrame();
+            size_t black = 0;
+            for (uint16_t v : x3) black += v == 0;
+            printf("x off: %.4f of the target black (expect 1); first %04x, centre %04x\n", double(black) / x3.size(),
+                   x3[0], x3[x3.size() / 2]);
+            CHECK(black == x3.size(), "x off: target not all black");
             endFrame();
             settle("");
             endFrame();

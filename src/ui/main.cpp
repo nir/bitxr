@@ -555,8 +555,8 @@ void writeIni(App& a) {
     if (c.vrsFar != disk.vrsFar) writeKey(sec, L"far_rate", toString(c.vrsFar));
     if (c.ssaoFoveate != disk.ssaoFoveate) writeKey(L"effects", L"ssao_foveate", c.ssaoFoveate ? "1" : "0");
     if (c.ssaoOff != disk.ssaoOff) writeKey(L"effects", L"ssao_off", c.ssaoOff ? "1" : "0");
-    if (c.sssFoveate != disk.sssFoveate) writeKey(L"effects", L"sss_foveate", c.sssFoveate ? "1" : "0");
-    if (c.sssOff != disk.sssOff) writeKey(L"effects", L"sss_off", c.sssOff ? "1" : "0");
+    if (c.xFoveate != disk.xFoveate) writeKey(L"effects", L"x_foveate", c.xFoveate ? "1" : "0");
+    if (c.xOff != disk.xOff) writeKey(L"effects", L"x_off", c.xOff ? "1" : "0");
     if (c.ssaoShowBorder != disk.ssaoShowBorder) writeKey(L"effects", L"show_border", c.ssaoShowBorder ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
@@ -1077,29 +1077,29 @@ void pageEffects(App& a, float width) {
     }
     divider(inner);
     ImGui::PushFont(g_bodyBold);
-    ImGui::TextUnformatted("SSS");
+    ImGui::TextUnformatted("X");
     ImGui::PopFont();
     ImGui::SameLine(0, S(10));
-    softText("screen-space shadows, the small contact shadows under and between objects");
+    softText("an unidentified 2/3-size HDR pass, about 0.7 ms per frame");
     ImGui::Dummy(ImVec2(0, S(4)));
-    if (switchRow("##sssfov", "Foveated SSS",
+    if (switchRow("##xfov", "Foveated X",
                   "The same areas as foveated SSAO: full detail in the middle, VRS x4 and VRS x16 further out.",
-                  c.sssFoveate, inner)) {
-        c.sssFoveate = !c.sssFoveate;
+                  c.xFoveate, inner)) {
+        c.xFoveate = !c.xFoveate;
         writeIni(a);
-        a.status = c.sssFoveate ? "SSS is now foveated." : "SSS is back to full detail everywhere.";
-        if (c.sssOff) a.status += " (Turn off SSS is on, and wins.)";
+        a.status = c.xFoveate ? "X is now foveated." : "X is back to full detail everywhere.";
+        if (c.xOff) a.status += " (Turn off X is on, and wins.)";
     }
-    if (switchRow("##sssoff", "Turn off SSS",
-                  "Skips SSS everywhere and saves its whole cost, as if it were off in DCS, without a restart.",
-                  c.sssOff, inner)) {
-        c.sssOff = !c.sssOff;
+    if (switchRow("##xoff", "Turn off X",
+                  "Skips X everywhere and leaves it black, to see what it draws and what it costs.",
+                  c.xOff, inner)) {
+        c.xOff = !c.xOff;
         writeIni(a);
-        a.status = c.sssOff ? "SSS is off." : c.sssFoveate ? "SSS is on again, foveated." : "SSS is on again.";
+        a.status = c.xOff ? "X is off." : c.xFoveate ? "X is on again, foveated." : "X is on again.";
     }
     divider(inner);
     if (switchRow("##ssaoborder", "Show border in headset",
-                  "Blue lines where foveated SSAO and SSS get coarser (to VRS x4, then VRS x16). Turn it off to fly.",
+                  "Blue lines where foveated SSAO and X get coarser (to VRS x4, then VRS x16). Turn it off to fly.",
                   c.ssaoShowBorder, inner)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
         writeIni(a);

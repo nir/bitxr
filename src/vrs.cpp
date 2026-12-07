@@ -264,8 +264,8 @@ void Vrs::configure(const Config& cfg) {
     m_skipping.store(!cfg.vrsSkip.empty());
     m_ssaoFoveate.store(cfg.ssaoFoveate);
     m_ssaoOff.store(cfg.ssaoOff);
-    m_sssFoveate.store(cfg.sssFoveate);
-    m_sssOff.store(cfg.sssOff);
+    m_xFoveate.store(cfg.xFoveate);
+    m_xOff.store(cfg.xOff);
     if (shape) m_version++;
 }
 
@@ -624,8 +624,8 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     const bool timing = m_timing.load(std::memory_order_relaxed);
     if (!tracing && !timing && !m_wanted.load(std::memory_order_relaxed) &&
         m_ctxOn.load(std::memory_order_relaxed) == 0 && !m_ssaoFoveate.load(std::memory_order_relaxed) &&
-        !m_ssaoOff.load(std::memory_order_relaxed) && !m_sssFoveate.load(std::memory_order_relaxed) &&
-        !m_sssOff.load(std::memory_order_relaxed) && !m_skipCtx.load(std::memory_order_relaxed))
+        !m_ssaoOff.load(std::memory_order_relaxed) && !m_xFoveate.load(std::memory_order_relaxed) &&
+        !m_xOff.load(std::memory_order_relaxed) && !m_skipCtx.load(std::memory_order_relaxed))
         return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
     const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
@@ -725,15 +725,15 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
 
     std::lock_guard lock(m_mutex);
     if (m_skipCtx.load(std::memory_order_relaxed) == ctx) endSkip(ctx);
-    // [effects] SSAO (its half-size passes) and SSS (one eye-size pass per
-    // eye): skipped, or foveated with the soft mask.
+    // [effects] SSAO (its half-size passes) and X (an unidentified 2/3-size
+    // HDR pass, one per eye): skipped, or foveated with the soft mask.
     const char* ssaoNote = "";
     const char* ssaoDecision = nullptr;
     bool ssaoOn = false;
     const bool ssaoOff = m_ssaoOff.load(std::memory_order_relaxed);
     const bool ssaoFov = m_ssaoFoveate.load(std::memory_order_relaxed);
-    const bool sssOff = m_sssOff.load(std::memory_order_relaxed);
-    const bool sssFov = m_sssFoveate.load(std::memory_order_relaxed);
+    const bool xOff = m_xOff.load(std::memory_order_relaxed);
+    const bool xFov = m_xFoveate.load(std::memory_order_relaxed);
     const char* effect = nullptr;
     bool fxOff = false;
     if (ssaoOff || ssaoFov) {
@@ -746,54 +746,33 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             fxOff = ssaoOff;
         }
     }
-    if ((sssOff || sssFov) && !effect && eyeW > 0) {
-        // SSS: the first eye-size [R8] pass without depth after the G-buffer
-        // pass (5 RG8 targets); any other eye- or half-size pass in between
-        // (clouds, when SSS is off in DCS) means there is none this eye.
-        const bool eyeSize = w == eyeW && h == eyeH;
-        const bool halfSize = (w == eyeW / 2 || w == (eyeW + 1) / 2) && (h == eyeH / 2 || h == (eyeH + 1) / 2);
-        if (n == 5 && eyeSize && dsv) {
-            if ((tracing || m_sssDiag < 8) && !m_sssArmed && ++m_sssDiag) logf("effects: SSS armed (G-buffer pass)");
-            m_sssArmed = true;
-        } else if (m_sssArmed && (eyeSize || halfSize)) {
-            m_sssArmed = false;
-            if (tracing || m_sssDiag < 8) {
-                m_sssDiag++;
-                D3D11_RENDER_TARGET_VIEW_DESC d0 = {};
-                if (n && rtvs && rtvs[0]) rtvs[0]->GetDesc(&d0);
-                logf("effects: SSS check on %dx%d rt=%u fmt=%d dim=%d depth=%d", w, h, n, (int)d0.Format,
-                     (int)d0.ViewDimension, dsv != nullptr);
-            }
-            D3D11_RENDER_TARGET_VIEW_DESC rd;
-            if (eyeSize && n == 1 && !dsv && rtvs && rtvs[0]) {
-                rtvs[0]->GetDesc(&rd);
-                if (rd.Format == DXGI_FORMAT_R8_UNORM && rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D) {
-                    if (!m_sssLogged) {
-                        m_sssLogged = true;
-                        logf("effects: SSS pass found, %dx%d", w, h);
-                    }
-                    effect = "SSS";
-                    fxOff = sssOff;
-                }
-            }
+    if ((xOff || xFov) && !effect && xPass(n, rtvs, dsv, w, h, eyeW, eyeH)) {
+        if (!m_xLogged) {
+            m_xLogged = true;
+            logf("effects: X pass found, %dx%d", w, h);
         }
+        effect = "X";
+        fxOff = xOff;
     }
     if (effect) {
-        const bool sss = effect[2] == 'S';  // "SSS", not "SSAO"
+        const bool x = effect[0] == 'X';
         if (fxOff) {
             m_skipRtv = rtvs[0];
+            // SSAO: white = no occlusion. X (colour): black, to show what it drew.
+            const float v = x ? 0.0f : 1.0f;
+            m_skipClear[0] = m_skipClear[1] = m_skipClear[2] = m_skipClear[3] = v;
             beginSkip(ctx);
-            ssaoNote = sss ? " SSS skipped" : " SSAO skipped";
-            ssaoDecision = sss ? "off (SSS skipped)" : "off (SSAO skipped)";
+            ssaoNote = x ? " X skipped" : " SSAO skipped";
+            ssaoDecision = x ? "off (X skipped)" : "off (SSAO skipped)";
         } else if (ctx->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
             int eye = m_phaseOk ? m_phaseEye : m_lastEye;
             Mask* m = maskFor(w, h, kSoft | eye);
             if (m && m->srrv) {
                 setRates(ctx, true, m->srrv);
                 ssaoOn = true;
-                ssaoNote = sss ? " SSS foveated" : " SSAO foveated";
-                ssaoDecision = sss ? (eye ? "VRS on (SSS foveated), right eye" : "VRS on (SSS foveated), left eye")
-                                   : (eye ? "VRS on (SSAO foveated), right eye" : "VRS on (SSAO foveated), left eye");
+                ssaoNote = x ? " X foveated" : " SSAO foveated";
+                ssaoDecision = x ? (eye ? "VRS on (X foveated), right eye" : "VRS on (X foveated), left eye")
+                                 : (eye ? "VRS on (SSAO foveated), right eye" : "VRS on (SSAO foveated), left eye");
             }
         }
     }
@@ -899,6 +878,17 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);
 }
 
+bool Vrs::xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
+                int eyeH) const {
+    // X: one [RGBA16F] target at 2/3 of the eye size (2218x2181 for 3328x3272),
+    // no depth buffer.
+    if (dsv || n != 1 || !rtvs || !rtvs[0] || eyeW <= 0) return false;
+    if (std::abs(w - eyeW * 2 / 3) > 1 || std::abs(h - eyeH * 2 / 3) > 1) return false;
+    D3D11_RENDER_TARGET_VIEW_DESC rd;
+    rtvs[0]->GetDesc(&rd);
+    return rd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D;
+}
+
 Vrs::Ssao Vrs::ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
                         int eyeW, int eyeH) const {
     // DCS: the AO pass writes [R8 AO + R16F] at half the eye size, its blur
@@ -928,10 +918,10 @@ void Vrs::endSkip(ID3D11DeviceContext* ctx) {
     Bypass bypass;
     m_skipCtx.store(nullptr, std::memory_order_relaxed);
     ctx->RSSetViewports(m_appVpCount, m_appVp);
-    // The one pixel the pass did shade, and whatever was there before: no occlusion.
+    // The one pixel the pass did shade, and whatever was there before: the
+    // neutral value (SSAO: no occlusion).
     if (m_skipRtv) {
-        const float white[4] = {1, 1, 1, 1};
-        ctx->ClearRenderTargetView(m_skipRtv.Get(), white);
+        ctx->ClearRenderTargetView(m_skipRtv.Get(), m_skipClear);
         m_skipRtv.Reset();
     }
 }

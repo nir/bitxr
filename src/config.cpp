@@ -131,8 +131,8 @@ Config loadConfig() {
     cfg.dumpFrame = atoi(readString(file, L"dump_frame", "0").c_str());
     cfg.ssaoFoveate = readString(file, L"ssao_foveate", "0", L"effects") != "0";
     cfg.ssaoOff = readString(file, L"ssao_off", "0", L"effects") != "0";
-    cfg.sssFoveate = readString(file, L"sss_foveate", "0", L"effects") != "0";
-    cfg.sssOff = readString(file, L"sss_off", "0", L"effects") != "0";
+    cfg.xFoveate = readString(file, L"x_foveate", "0", L"effects") != "0";
+    cfg.xOff = readString(file, L"x_off", "0", L"effects") != "0";
     cfg.ssaoShowBorder = readString(file, L"show_border", "0", L"effects") != "0";
 
     cfg.apps.clear();
@@ -168,8 +168,8 @@ Config loadConfig() {
     }
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
-    logf("config: ssao_foveate=%d ssao_off=%d sss_foveate=%d sss_off=%d show_border=%d", cfg.ssaoFoveate, cfg.ssaoOff,
-         cfg.sssFoveate, cfg.sssOff, cfg.ssaoShowBorder);
+    logf("config: ssao_foveate=%d ssao_off=%d x_foveate=%d x_off=%d show_border=%d", cfg.ssaoFoveate, cfg.ssaoOff,
+         cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder);
     return cfg;
 }
 

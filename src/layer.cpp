@@ -372,8 +372,8 @@ void applyLiveConfig(const Config& n) {
          "center_y=%.1fdeg near=%.2f",
          c.vrs, c.vrsInner, c.vrsOuter, toString(c.vrsMid), toString(c.vrsFar), c.vrsRequireDepth, c.vrsArrayTargets, c.vrsDebug,
          c.vrsDebugAlpha, c.vrsCenterY, c.vrsNear);
-    logf("config: live now ssao_foveate=%d ssao_off=%d sss_foveate=%d sss_off=%d show_border=%d", c.ssaoFoveate,
-         c.ssaoOff, c.sssFoveate, c.sssOff, c.ssaoShowBorder);
+    logf("config: live now ssao_foveate=%d ssao_off=%d x_foveate=%d x_off=%d show_border=%d", c.ssaoFoveate,
+         c.ssaoOff, c.xFoveate, c.xOff, c.ssaoShowBorder);
 }
 
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {

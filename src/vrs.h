@@ -120,7 +120,7 @@ private:
     };
 
     // Mask kinds: one eye (left or right), or a side-by-side pair. kSoft +
-    // an eye: the SSAO/SSS mask (full rate where the eye mask is, 2x2 out to
+    // an eye: the SSAO/X mask (full rate where the eye mask is, 2x2 out to
     // edge_deg, 4x4 beyond).
     enum Kind { kLeft = 0, kRight = 1, kPair = 2, kSoft = 4 };
     Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
@@ -131,6 +131,8 @@ private:
     enum Ssao { kNotSsao, kSsaoAo, kSsaoBlur };
     Ssao ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
                   int eyeW, int eyeH) const;
+    bool xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
+               int eyeH) const;
     void beginSkip(ID3D11DeviceContext* ctx);  // m_mutex held
     void endSkip(ID3D11DeviceContext* ctx);    // m_mutex held
     int eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how);  // m_mutex held
@@ -159,10 +161,9 @@ private:
     D3D11_VIEWPORT m_appVp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
     UINT m_appVpCount = 0;
     bool m_ssaoLogged = false;
-    std::atomic<bool> m_sssFoveate{false}, m_sssOff{false};
-    bool m_sssArmed = false;  // G-buffer pass seen, SSS pass (if any) not yet
-    bool m_sssLogged = false;
-    int m_sssDiag = 0;  // SSS detection steps logged (the first few)
+    std::atomic<bool> m_xFoveate{false}, m_xOff{false};
+    bool m_xLogged = false;
+    float m_skipClear[4] = {1, 1, 1, 1};  // what a skipped pass's target is cleared to
 
     Config m_cfg;
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes
