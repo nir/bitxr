@@ -204,6 +204,11 @@ bool Vrs::init(ID3D11Device* device) {
         return false;
     }
     if (!installHooks(device)) return false;
+    {
+        ComPtr<ID3D11DeviceContext> imm;
+        device->GetImmediateContext(&imm);
+        m_imm = imm.Get();  // lives as long as the device
+    }
     m_supported = true;
     m_ready = true;
     logf("vrs: ready");
@@ -225,6 +230,8 @@ void Vrs::shutdown() {
     m_skipRtv.Reset();
     m_timing = false;
     releaseTiming();
+    releaseLoad();
+    m_imm = nullptr;
     m_imageEye.clear();
     memset(m_frameKey, 0, sizeof(m_frameKey));
     m_phaseOk = false;
@@ -418,6 +425,11 @@ void Vrs::fill(Mask& m, int w, int h, int kindIn) {
         cfg.vrsMid = cfg.vrsFar = VrsRing::k2x2;
         cfg.vrsEdgeRate = VrsRing::k4x4;
     }
+    const bool down = soft && (kindIn & kStepDown);
+    if (down) {  // adaptive, GPU busy: one rate coarser
+        cfg.vrsInnerRate = VrsRing::k2x2;
+        cfg.vrsMid = cfg.vrsFar = VrsRing::k4x4;
+    }
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int tw = (w + T - 1) / T, th = (h + T - 1) / T;
     std::vector<uint8_t> px((size_t)tw * th);
@@ -431,7 +443,7 @@ void Vrs::fill(Mask& m, int w, int h, int kindIn) {
         m_loggedBinocular = true;
         logf("vrs: binocular mask, nose margin %.3f (tan) for %.2f m", 0.5f * m_ipd / m_cfg.vrsNear, m_cfg.vrsNear);
     }
-    reportMask(px, tw, th, w, kind, soft ? "ssao" : "binocular");
+    reportMask(px, tw, th, w, kind, down ? "ssao_down" : soft ? "ssao" : "binocular");
 
     if (!m.tex) {
         D3D11_TEXTURE2D_DESC td = {};
@@ -456,7 +468,8 @@ void Vrs::fill(Mask& m, int w, int h, int kindIn) {
             logf("vrs: CreateShadingRateResourceView failed (%d)", st);
             m.srrv = nullptr;
         }
-        logf("vrs: shading-rate image %dx%d tiles for %dx%d (%s%s)", tw, th, w, h, soft ? "SSAO, " : "",
+        logf("vrs: shading-rate image %dx%d tiles for %dx%d (%s%s)", tw, th, w, h,
+             down ? "SSAO stepped down, " : soft ? "SSAO, " : "",
              kind == kPair ? "side-by-side pair" : kind == kLeft ? "left eye" : "right eye");
     }
     ComPtr<ID3D11DeviceContext> ctx;
@@ -485,9 +498,10 @@ void Vrs::prepare() {
     maskFor(w, h, kRight);
     maskFor(2 * w, h, kPair);
     if (m_cfg.ssaoShowBorder) {  // the SSAO rings at eye size, for the headset's border lines
-        maskFor(w, h, kSoft | kLeft);
-        maskFor(w, h, kSoft | kRight);
-        maskFor(2 * w, h, kSoft | kPair);
+        const int soft = kSoft | (m_stepDown.load() ? kStepDown : 0);
+        maskFor(w, h, soft | kLeft);
+        maskFor(w, h, soft | kRight);
+        maskFor(2 * w, h, soft | kPair);
     }
 }
 
@@ -497,11 +511,12 @@ ID3D11ShaderResourceView* Vrs::maskSrvForImage(ID3D11Texture2D* image, int w, in
     int eyeW = m_eyeW.load(), eyeH = m_eyeH.load();
     if (!m_device || eyeW <= 0 || h != eyeH) return nullptr;
     Mask* m = nullptr;
+    const int extra = soft ? kSoft | (m_stepDown.load() ? kStepDown : 0) : 0;
     if (w == 2 * eyeW) {
-        m = findMask(w, h, kPair | (soft ? kSoft : 0));
+        m = findMask(w, h, kPair | extra);
     } else if (w == eyeW) {
         auto it = m_imageEye.find(image);
-        m = findMask(w, h, (it != m_imageEye.end() ? it->second : kLeft) | (soft ? kSoft : 0));
+        m = findMask(w, h, (it != m_imageEye.end() ? it->second : kLeft) | extra);
     }
     return m ? m->srv.Get() : nullptr;
 }
@@ -625,8 +640,17 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     if (!tracing && !timing && !m_wanted.load(std::memory_order_relaxed) &&
         m_ctxOn.load(std::memory_order_relaxed) == 0 && !m_ssaoFoveate.load(std::memory_order_relaxed) &&
         !m_ssaoOff.load(std::memory_order_relaxed) && !m_xFoveate.load(std::memory_order_relaxed) &&
-        !m_xOff.load(std::memory_order_relaxed) && !m_skipCtx.load(std::memory_order_relaxed))
+        !m_xOff.load(std::memory_order_relaxed) && !m_skipCtx.load(std::memory_order_relaxed) &&
+        !m_loadArmed.load(std::memory_order_relaxed))
         return;
+    // [effects] adaptive: the frame's GPU work starts at its first bind.
+    if (m_loadArmed.load(std::memory_order_relaxed) && ctx == m_imm) {
+        std::lock_guard lock(m_mutex);
+        if (m_loadArmed.exchange(false) && m_load.begin) {
+            ctx->End(m_load.begin.Get());
+            m_load.begun = true;
+        }
+    }
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
     const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
 
@@ -766,7 +790,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             ssaoDecision = x ? "off (X skipped)" : "off (SSAO skipped)";
         } else if (ctx->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
             int eye = m_phaseOk ? m_phaseEye : m_lastEye;
-            Mask* m = maskFor(w, h, kSoft | eye);
+            Mask* m = maskFor(w, h, kSoft | eye | (m_stepDown.load(std::memory_order_relaxed) ? kStepDown : 0));
             if (m && m->srrv) {
                 setRates(ctx, true, m->srrv);
                 ssaoOn = true;

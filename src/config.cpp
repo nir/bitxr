@@ -134,6 +134,11 @@ Config loadConfig() {
     cfg.xFoveate = readString(file, L"x_foveate", "0", L"effects") != "0";
     cfg.xOff = readString(file, L"x_off", "0", L"effects") != "0";
     cfg.ssaoShowBorder = readString(file, L"show_border", "0", L"effects") != "0";
+    cfg.adaptive = readString(file, L"adaptive", "0", L"effects") != "0";
+    cfg.adaptiveOn = std::clamp((float)atof(readString(file, L"adaptive_on", "0.9", L"effects").c_str()), 0.3f, 2.0f);
+    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_off", "0.8", L"effects").c_str()), 0.2f, cfg.adaptiveOn);
+    cfg.adaptiveQuietSec =
+        std::clamp((float)atof(readString(file, L"adaptive_quiet", "1", L"effects").c_str()), 0.1f, 30.0f);
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -168,8 +173,10 @@ Config loadConfig() {
     }
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
-    logf("config: ssao_foveate=%d ssao_off=%d x_foveate=%d x_off=%d show_border=%d", cfg.ssaoFoveate, cfg.ssaoOff,
-         cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder);
+    logf("config: ssao_foveate=%d ssao_off=%d x_foveate=%d x_off=%d show_border=%d adaptive=%d (on %.2f, off %.2f, "
+         "quiet %.1fs)",
+         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, cfg.adaptive, cfg.adaptiveOn,
+         cfg.adaptiveOff, cfg.adaptiveQuietSec);
     return cfg;
 }
 

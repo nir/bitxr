@@ -56,6 +56,10 @@ public:
     // frame's per-pass GPU timing, collects older frames' results (never
     // waits) and logs a summary every interval. Otherwise does nothing.
     void endFrame();
+    // The runtime's display period (xrWaitFrame), the GPU budget for [effects] adaptive.
+    void setDisplayPeriod(int64_t ns) { m_periodNs.store(ns, std::memory_order_relaxed); }
+    // [effects] adaptive: foveated SSAO/X stepped down one rate right now.
+    bool stepDown() const { return m_stepDown.load(std::memory_order_relaxed); }
 
     // Creates/refreshes the shading-rate images for the current eye size and
     // settings. Uses the immediate context, so call it on the render thread
@@ -121,8 +125,8 @@ private:
 
     // Mask kinds: one eye (left or right), or a side-by-side pair. kSoft +
     // an eye: the SSAO/X mask (full rate where the eye mask is, 2x2 out to
-    // edge_deg, 4x4 beyond).
-    enum Kind { kLeft = 0, kRight = 1, kPair = 2, kSoft = 4 };
+    // edge_deg, 4x4 beyond). kStepDown + kSoft: one rate coarser (2x2, 4x4, 4x4).
+    enum Kind { kLeft = 0, kRight = 1, kPair = 2, kSoft = 4, kStepDown = 8 };
     Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only
     void fill(Mask& m, int w, int h, int kind);
@@ -143,6 +147,10 @@ private:
     void collectTiming(ID3D11DeviceContext* imm, bool final);
     void logTiming(double seconds);
     void releaseTiming();
+    // [effects] adaptive, see vrs_timing.cpp. m_mutex held.
+    void loadFrame(ID3D11DeviceContext* imm);
+    void loadResult(double ms, double budgetMs);
+    void releaseLoad();
 
     std::mutex m_mutex;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
@@ -164,6 +172,29 @@ private:
     std::atomic<bool> m_xFoveate{false}, m_xOff{false};
     bool m_xLogged = false;
     float m_skipClear[4] = {1, 1, 1, 1};  // what a skipped pass's target is cleared to
+    // [effects] adaptive. Each frame's GPU time: a timestamp at the app's first
+    // render-target bind on the immediate context after xrEndFrame (m_loadArmed
+    // until then) to one at the next xrEndFrame, inside a disjoint query.
+    struct LoadFrame {
+        Microsoft::WRL::ComPtr<ID3D11Query> disjoint, begin, end;
+        bool begun = false;
+        int age = 0;
+        int64_t periodNs = 0;
+    };
+    std::atomic<bool> m_loadArmed{false};
+    std::atomic<bool> m_stepDown{false};
+    std::atomic<int64_t> m_periodNs{0};
+    ID3D11DeviceContext* m_imm = nullptr;  // the device's immediate context (not a reference)
+    bool m_loadOn = false;
+    LoadFrame m_load;
+    std::deque<LoadFrame> m_loadPending;
+    std::vector<LoadFrame> m_loadFree;
+    int m_overFrames = 0;
+    unsigned long long m_quietSince = 0;  // 0: not quiet
+    // Per stats interval: GPU time sum/count and frames stepped down.
+    double m_loadSum = 0, m_loadMax = 0;
+    uint64_t m_loadFrames = 0, m_loadDownFrames = 0, m_loadDropped = 0;
+    unsigned long long m_loadWindowStart = 0;
 
     Config m_cfg;
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes

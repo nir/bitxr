@@ -80,10 +80,10 @@ void Vrs::stampBind(ID3D11DeviceContext* ctx, const char* key) {
 void Vrs::endFrame() {
     if (!m_ready) return;
     std::lock_guard lock(m_mutex);
-    if (!m_timingWanted && !m_cur.disjoint && m_timed.empty()) return;  // dormant
-
     ComPtr<ID3D11DeviceContext> imm;
     m_device->GetImmediateContext(&imm);
+    loadFrame(imm.Get());
+    if (!m_timingWanted && !m_cur.disjoint && m_timed.empty()) return;  // dormant
     const unsigned long long now = GetTickCount64();
 
     // Close this frame.
@@ -262,6 +262,133 @@ void Vrs::logTiming(double seconds) {
     m_tFrames = m_tDropped = m_tUnclosed = m_tSkipped = 0;
     m_tSum = m_tMax = 0;
     m_tMin = 1e30;
+}
+
+// ------------------------------------------------------------ [effects] adaptive
+//
+// One disjoint query and two timestamps per frame: the frame's GPU time runs
+// from the app's first render-target bind after xrEndFrame to the next
+// xrEndFrame. When the GPU is the bottleneck its queue never runs dry, so this
+// is the GPU's work for the frame. (When the CPU is, it includes the GPU
+// waiting for the CPU and reads high.) Results are read frames later, never
+// waiting. Off while vrs_trace=3 times passes, and when neither SSAO nor X is
+// foveated.
+void Vrs::loadFrame(ID3D11DeviceContext* imm) {
+    const bool want = m_cfg.adaptive && m_cfg.vrs && (m_cfg.ssaoFoveate || m_cfg.xFoveate) && !m_timingWanted &&
+                      !m_cur.disjoint;
+    // Close this frame.
+    if (m_load.disjoint) {
+        m_loadArmed = false;
+        imm->End(m_load.end.Get());
+        imm->End(m_load.disjoint.Get());
+        m_loadPending.push_back(std::move(m_load));
+        m_load = LoadFrame{};
+    }
+    const unsigned long long now = GetTickCount64();
+    if (want && !m_loadOn) {
+        m_loadOn = true;
+        m_overFrames = 0;
+        m_quietSince = 0;
+        m_loadWindowStart = now;
+        logf("effects: adaptive on; steps foveated SSAO/X down when the GPU frame time stays above %.0f%% of the "
+             "display period, back after %.1f s below %.0f%%",
+             100 * m_cfg.adaptiveOn, m_cfg.adaptiveQuietSec, 100 * m_cfg.adaptiveOff);
+    }
+    // Open the next one.
+    if (want) {
+        LoadFrame f;
+        if (!m_loadFree.empty()) {
+            f = std::move(m_loadFree.back());
+            m_loadFree.pop_back();
+        } else {
+            D3D11_QUERY_DESC dj = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0}, ts = {D3D11_QUERY_TIMESTAMP, 0};
+            m_device->CreateQuery(&dj, &f.disjoint);
+            m_device->CreateQuery(&ts, &f.begin);
+            m_device->CreateQuery(&ts, &f.end);
+        }
+        if (f.disjoint && f.begin && f.end && m_loadPending.size() < 16) {
+            f.begun = false;
+            f.age = 0;
+            f.periodNs = m_periodNs.load(std::memory_order_relaxed);
+            imm->Begin(f.disjoint.Get());
+            m_load = std::move(f);
+            m_loadArmed = true;
+        } else if (f.disjoint) {
+            m_loadFree.push_back(std::move(f));
+        }
+    }
+    // Collect.
+    while (!m_loadPending.empty()) {
+        LoadFrame& f = m_loadPending.front();
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
+        UINT64 t0 = 0, t1 = 0;
+        bool ready = imm->GetData(f.disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                     imm->GetData(f.end.Get(), &t1, sizeof(t1), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                     (!f.begun || imm->GetData(f.begin.Get(), &t0, sizeof(t0), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK);
+        if (!ready && ++f.age < kMaxAge) break;
+        if (ready && f.begun && !dj.Disjoint && dj.Frequency && t1 >= t0 && f.periodNs > 0)
+            loadResult(double(t1 - t0) * 1000.0 / double(dj.Frequency), f.periodNs / 1e6);
+        else if (f.begun)
+            m_loadDropped++;
+        m_loadFree.push_back(std::move(f));
+        m_loadPending.pop_front();
+    }
+    if (!want && m_loadOn && m_loadPending.empty()) {
+        m_loadOn = false;
+        if (m_stepDown.exchange(false)) logf("effects: performance mode off (adaptive stopped)");
+        logf("effects: adaptive off");
+        releaseLoad();
+    }
+    // A summary per stats interval.
+    const double secs = (now - m_loadWindowStart) / 1000.0;
+    if (m_loadOn && secs >= (m_cfg.statsIntervalSec > 0 ? m_cfg.statsIntervalSec : 10.0)) {
+        if (m_loadFrames)
+            logf("effects: GPU %.2f ms avg, %.2f max per frame over %.1f s (budget %.2f ms); performance mode "
+                 "%.0f%% of the time%s",
+                 m_loadSum / m_loadFrames, m_loadMax, secs, m_periodNs.load() / 1e6,
+                 100.0 * m_loadDownFrames / m_loadFrames, m_stepDown.load() ? ", on now" : "");
+        else
+            logf("effects: no GPU frame times in %.1f s (%llu dropped)", secs, (unsigned long long)m_loadDropped);
+        m_loadSum = m_loadMax = 0;
+        m_loadFrames = m_loadDownFrames = m_loadDropped = 0;
+        m_loadWindowStart = now;
+    }
+}
+
+void Vrs::loadResult(double ms, double budgetMs) {
+    m_loadSum += ms;
+    m_loadMax = std::max(m_loadMax, ms);
+    m_loadFrames++;
+    const unsigned long long now = GetTickCount64();
+    if (!m_stepDown.load()) {
+        m_overFrames = ms > m_cfg.adaptiveOn * budgetMs ? m_overFrames + 1 : 0;
+        if (m_overFrames >= 3) {
+            m_stepDown = true;
+            m_quietSince = 0;
+            logf("effects: performance mode on (GPU %.2f ms, budget %.2f ms)", ms, budgetMs);
+        }
+    } else {
+        m_loadDownFrames++;
+        if (ms >= m_cfg.adaptiveOff * budgetMs) {
+            m_quietSince = 0;
+        } else if (!m_quietSince) {
+            m_quietSince = now;
+        } else if (now - m_quietSince >= (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f)) {
+            m_stepDown = false;
+            m_overFrames = 0;
+            logf("effects: performance mode off (GPU %.2f ms, under %.2f ms for %.1f s)", ms,
+                 m_cfg.adaptiveOff * budgetMs, (now - m_quietSince) / 1000.0);
+        }
+    }
+}
+
+void Vrs::releaseLoad() {
+    m_loadArmed = false;
+    m_load = LoadFrame{};
+    m_loadPending.clear();
+    m_loadFree.clear();
+    m_stepDown = false;
+    m_loadOn = false;
 }
 
 void Vrs::releaseTiming() {

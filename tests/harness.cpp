@@ -52,6 +52,7 @@ struct FakeSwapchain {
 };
 std::vector<FakeSwapchain*> g_fakeSwapchains;
 XrFrameEndInfo g_lastEnd{};
+int64_t g_periodNs = 13888889;  // what the fake runtime's xrWaitFrame reports
 std::vector<XrCompositionLayerProjection> g_lastProj;
 std::vector<XrCompositionLayerProjectionView> g_lastViews;
 
@@ -121,6 +122,11 @@ XrResult XRAPI_CALL rt_AcquireSwapchainImage(XrSwapchain h, const XrSwapchainIma
 XrResult XRAPI_CALL rt_WaitSwapchainImage(XrSwapchain, const XrSwapchainImageWaitInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_ReleaseSwapchainImage(XrSwapchain, const XrSwapchainImageReleaseInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_BeginFrame(XrSession, const XrFrameBeginInfo*) { return XR_SUCCESS; }
+XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* st) {
+    st->predictedDisplayPeriod = g_periodNs;
+    st->shouldRender = XR_TRUE;
+    return XR_SUCCESS;
+}
 XrResult XRAPI_CALL rt_LocateViews(XrSession, const XrViewLocateInfo*, XrViewState*, uint32_t cap, uint32_t* count,
                                    XrView* views) {
     *count = 2;
@@ -152,7 +158,7 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(EnumerateViewConfigurationViews) RT(CreateSession) RT(DestroySession) RT(DestroyInstance)
     RT(CreateSwapchain) RT(DestroySwapchain) RT(EnumerateSwapchainImages) RT(AcquireSwapchainImage)
     RT(WaitSwapchainImage) RT(ReleaseSwapchainImage) RT(EndFrame) RT(GetInstanceProcAddr)
-    RT(BeginFrame) RT(LocateViews)
+    RT(BeginFrame) RT(LocateViews) RT(WaitFrame)
 #undef RT
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
@@ -328,6 +334,7 @@ int main(int argc, char** argv) {
     GET(EnumerateViewConfigurationViews) GET(CreateSession) GET(CreateSwapchain) GET(EnumerateSwapchainImages)
     GET(AcquireSwapchainImage) GET(WaitSwapchainImage) GET(ReleaseSwapchainImage) GET(EndFrame)
     GET(DestroySwapchain) GET(DestroySession) GET(DestroyInstance) GET(BeginFrame) GET(LocateViews)
+    GET(WaitFrame)
 #undef GET
     CHECK(xrEndFrame != rt_EndFrame, "layer did not hook xrEndFrame (app not matched?)");
 
@@ -925,6 +932,49 @@ int main(int argc, char** argv) {
             CHECK(smh > 0.95 && smv > 0.95 && mid4 < 0.05, "ssao foveated: mid ring is not 2x2");
             CHECK(skh > 0.95 && skv > 0.95 && corner4 > 0.95, "ssao foveated: corner is not 4x4");
             endFrame();
+            // Adaptive: a tiny display period makes every frame "too slow", so
+            // foveated SSAO steps down (centre 2x2, mid 4x4); a huge one lets it
+            // step back up after the quiet time.
+            CHECK(xrWaitFrame != rt_WaitFrame, "layer did not hook xrWaitFrame");
+            auto adaptiveFrames = [&](int count) {
+                for (int i = 0; i < count; i++) {
+                    XrFrameState fs{XR_TYPE_FRAME_STATE};
+                    xrWaitFrame(session, nullptr, &fs);
+                    XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                    xrBeginFrame(session, &fbi);
+                    drawPass(true);
+                    g_ctx->Flush();
+                    endFrame();
+                    Sleep(30);
+                }
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+                drawPass(true);
+            };
+            const char* adaptiveIni = "[effects]\nssao_foveate=1\nadaptive=1\nadaptive_quiet=0.5\n";
+            g_periodNs = 1000;  // 1 us
+            settle(adaptiveIni);
+            endFrame();
+            adaptiveFrames(15);
+            auto sp3 = ssaoPass();
+            double ach, acv, amh, amv;
+            same8(sp3, ecx / 2 - 16, ecy / 2 - 16, 32, ach, acv);
+            same8(sp3, (ecx - midPx) / 2 - 16, ecy / 2 - 16, 32, amh, amv);
+            const double ac4 = uniform4(sp3, ecx / 2 - 16, ecy / 2 - 16, 32);
+            const double am4 = uniform4(sp3, (ecx - midPx) / 2 - 16, ecy / 2 - 16, 32);
+            printf("ssao adaptive, GPU over budget: centre %.2f/%.2f 4x4 %.2f (expect 1/1, 0), mid 4x4 %.2f (expect 1)\n",
+                   ach, acv, ac4, am4);
+            CHECK(ach > 0.95 && acv > 0.95 && ac4 < 0.05, "ssao adaptive: centre did not step down to 2x2");
+            CHECK(am4 > 0.95, "ssao adaptive: mid ring did not step down to 4x4");
+            endFrame();
+            g_periodNs = 1000000000;  // 1 s
+            adaptiveFrames(40);       // > 0.5 s quiet plus readback latency
+            auto sp4 = ssaoPass();
+            same8(sp4, ecx / 2 - 16, ecy / 2 - 16, 32, ach, acv);
+            printf("ssao adaptive, GPU quiet: centre %.2f/%.2f (expect 0/0)\n", ach, acv);
+            CHECK(ach < 0.05 && acv < 0.05, "ssao adaptive: centre did not go back to full rate");
+            endFrame();
+            g_periodNs = 13888889;
             // Off (wins over foveated).
             settle("[effects]\nssao_foveate=1\nssao_off=1\n");
             auto sp2 = ssaoPass();

@@ -222,6 +222,7 @@ struct LogState {
     bool haveTan = false;
     float tan[2][4] = {};
     float ipd = 0.063f;
+    bool performance = false;  // [effects] adaptive stepped down right now
 };
 
 LogState readLog() {
@@ -244,6 +245,7 @@ LogState readLog() {
             const char* at = strstr(body, "attached to ");
             if (at) {
                 s.attached = true;
+                s.performance = false;
                 s.app = std::string(at + 12);
                 size_t sp = s.app.find(' ');
                 if (sp != std::string::npos) s.app.resize(sp);
@@ -261,6 +263,8 @@ LogState readLog() {
                 while (q > body && q[-1] != '(') q--;
                 s.fps = atof(q);
             }
+        } else if (strncmp(body, "effects: performance mode ", 26) == 0) {
+            s.performance = strncmp(body + 26, "on", 2) == 0;
         } else if (strncmp(body, "first frame: per-eye ", 21) == 0) {
             sscanf(body + 21, "%dx%d", &s.eyeW, &s.eyeH);
         } else if (strncmp(body, "vrs: eye FOV tangents ", 22) == 0) {
@@ -558,6 +562,7 @@ void writeIni(App& a) {
     if (c.xFoveate != disk.xFoveate) writeKey(L"effects", L"x_foveate", c.xFoveate ? "1" : "0");
     if (c.xOff != disk.xOff) writeKey(L"effects", L"x_off", c.xOff ? "1" : "0");
     if (c.ssaoShowBorder != disk.ssaoShowBorder) writeKey(L"effects", L"show_border", c.ssaoShowBorder ? "1" : "0");
+    if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1051,13 +1056,11 @@ void pageEffects(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Effects");
     ImGui::PopFont();
-    softText("DCS's screen-space effects, made cheaper at the edges of the view. Each needs the effect on in DCS.");
-    divider(inner);
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted("SSAO");
     ImGui::PopFont();
     ImGui::SameLine(0, S(10));
-    softText("ambient occlusion, the soft shadows in corners and creases");
+    softText("ambient occlusion, the soft shadows in corners and creases (needs SSAO on in DCS)");
     ImGui::Dummy(ImVec2(0, S(4)));
     if (switchRow("##ssaofov", "Foveated SSAO",
                   "Full detail in the Foveation page's full detail area, VRS x4 out to the VRS x4 ring's edge, VRS x16 "
@@ -1098,6 +1101,30 @@ void pageEffects(App& a, float width) {
         a.status = c.xOff ? "X is off." : c.xFoveate ? "X is on again, foveated." : "X is on again.";
     }
     divider(inner);
+    // The switch, with the live state as a badge after its title (lit, like
+    // Home's DCS badge, while the layer has stepped down).
+    const char* adaptiveTitle = "Adaptive";
+    const ImVec2 adaptiveAt = ImGui::GetCursorScreenPos();
+    const bool adaptiveClicked =
+        switchRow("##adaptive", adaptiveTitle,
+                  "While the GPU falls behind, foveated SSAO and X get one step coarser; back after a quiet second.",
+                  c.adaptive, inner);
+    {
+        const char* label = "PERFORMANCE MODE";
+        const bool lit = c.adaptive && a.dcs && a.log.fresh && a.log.attached && a.log.performance;
+        ImGui::PushFont(g_bodyBold);
+        const float tw = ImGui::CalcTextSize(adaptiveTitle).x;
+        ImGui::PopFont();
+        badge(ImVec2(adaptiveAt.x + tw + S(14), adaptiveAt.y - S(3)), label, lit ? kPeach : kGrey,
+              lit ? rgb(255, 255, 255) : kGreyText);
+    }
+    if (adaptiveClicked) {
+        c.adaptive = !c.adaptive;
+        writeIni(a);
+        a.status = c.adaptive ? "Adaptive is on: foveated SSAO and X step down when the GPU falls behind."
+                              : "Adaptive is off.";
+        if (c.adaptive && !c.ssaoFoveate && !c.xFoveate) a.status += " (Needs Foveated SSAO or Foveated X.)";
+    }
     if (switchRow("##ssaoborder", "Show border in headset",
                   "Blue lines where foveated SSAO and X get coarser (to VRS x4, then VRS x16). Turn it off to fly.",
                   c.ssaoShowBorder, inner)) {

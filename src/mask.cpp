@@ -65,7 +65,7 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
             float dx = s * a, dy = dirY - cyT;  // for radial: the direction away from the centre
             // Cosine of the angle between this (nose-shifted) direction and the centre.
             float c = (dirY * cyT + 1.0f) * cn / std::sqrt(a * a + dirY * dirY + 1.0f);
-            uint8_t rate = k1x1;
+            uint8_t rate = ringRate(cfg.vrsInnerRate, dx, dy, false);
             if (c <= cosEdge && cfg.vrsEdge < 90.0f)
                 rate = ringRate(cfg.vrsEdgeRate, dx, dy, true);
             else if (c <= cosOuter)
