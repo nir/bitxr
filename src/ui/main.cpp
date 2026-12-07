@@ -563,6 +563,7 @@ void writeIni(App& a) {
     if (c.xOff != disk.xOff) writeKey(L"effects", L"x_off", c.xOff ? "1" : "0");
     if (c.ssaoShowBorder != disk.ssaoShowBorder) writeKey(L"effects", L"show_border", c.ssaoShowBorder ? "1" : "0");
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
+    if (std::fabs(c.adaptiveOn - disk.adaptiveOn) > 1e-3f) writeKey(L"effects", L"adaptive_on", fmt("%.2f", c.adaptiveOn).c_str());
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1056,20 +1057,18 @@ void pageEffects(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Effects");
     ImGui::PopFont();
-    ImGui::PushFont(g_bodyBold);
-    ImGui::TextUnformatted("SSAO");
-    ImGui::PopFont();
-    ImGui::SameLine(0, S(10));
-    softText("ambient occlusion, the soft shadows in corners and creases (needs SSAO on in DCS)");
-    ImGui::Dummy(ImVec2(0, S(4)));
-    if (switchRow("##ssaofov", "Foveated SSAO",
+    softText("SSAO (ambient occlusion) and water shading, made cheaper at the edges of the view.");
+    divider(inner);
+    // One switch for both effects (the ini keeps a key for each).
+    const bool fov = c.ssaoFoveate || c.xFoveate;
+    if (switchRow("##fxfov", "Foveate SSAO and water",
                   "Full detail in the Foveation page's full detail area, VRS x4 out to the VRS x4 ring's edge, VRS x16 "
-                  "beyond it.", c.ssaoFoveate,
-                  inner)) {
-        c.ssaoFoveate = !c.ssaoFoveate;
+                  "beyond it. Hard to tell apart from full detail.",
+                  fov, inner)) {
+        c.ssaoFoveate = c.xFoveate = !fov;
         writeIni(a);
-        a.status = c.ssaoFoveate ? "SSAO is now foveated." : "SSAO is back to full detail everywhere.";
-        if (c.ssaoOff) a.status += " (Turn off SSAO is on, and wins.)";
+        a.status = !fov ? "SSAO and water are now foveated." : "SSAO and water are back to full detail everywhere.";
+        if (c.ssaoOff && !fov) a.status += " (Turn off SSAO is on, and wins for SSAO.)";
     }
     if (switchRow("##ssaooff", "Turn off SSAO",
                   "Skips SSAO everywhere and saves its whole cost, as if it were off in DCS, without a restart.",
@@ -1079,35 +1078,14 @@ void pageEffects(App& a, float width) {
         a.status = c.ssaoOff ? "SSAO is off." : c.ssaoFoveate ? "SSAO is on again, foveated." : "SSAO is on again.";
     }
     divider(inner);
-    ImGui::PushFont(g_bodyBold);
-    ImGui::TextUnformatted("X");
-    ImGui::PopFont();
-    ImGui::SameLine(0, S(10));
-    softText("an unidentified 2/3-size HDR pass, about 0.7 ms per frame");
-    ImGui::Dummy(ImVec2(0, S(4)));
-    if (switchRow("##xfov", "Foveated X",
-                  "The same areas as foveated SSAO: full detail in the middle, VRS x4 and VRS x16 further out.",
-                  c.xFoveate, inner)) {
-        c.xFoveate = !c.xFoveate;
-        writeIni(a);
-        a.status = c.xFoveate ? "X is now foveated." : "X is back to full detail everywhere.";
-        if (c.xOff) a.status += " (Turn off X is on, and wins.)";
-    }
-    if (switchRow("##xoff", "Turn off X",
-                  "Skips X everywhere and leaves it black, to see what it draws and what it costs.",
-                  c.xOff, inner)) {
-        c.xOff = !c.xOff;
-        writeIni(a);
-        a.status = c.xOff ? "X is off." : c.xFoveate ? "X is on again, foveated." : "X is on again.";
-    }
-    divider(inner);
-    // The switch, with the live state as a badge after its title (lit, like
+    // Adaptive, with the live state as a badge after its title (lit, like
     // Home's DCS badge, while the layer has stepped down).
     const char* adaptiveTitle = "Adaptive";
     const ImVec2 adaptiveAt = ImGui::GetCursorScreenPos();
     const bool adaptiveClicked =
         switchRow("##adaptive", adaptiveTitle,
-                  "While the GPU falls behind, foveated SSAO and X get one step coarser; back after a quiet second.",
+                  "When the GPU load goes above the threshold, foveated SSAO and water get one step coarser; they go "
+                  "back after a quiet second.",
                   c.adaptive, inner);
     {
         const char* label = "PERFORMANCE MODE";
@@ -1121,16 +1099,27 @@ void pageEffects(App& a, float width) {
     if (adaptiveClicked) {
         c.adaptive = !c.adaptive;
         writeIni(a);
-        a.status = c.adaptive ? "Adaptive is on: foveated SSAO and X step down when the GPU falls behind."
-                              : "Adaptive is off.";
-        if (c.adaptive && !c.ssaoFoveate && !c.xFoveate) a.status += " (Needs Foveated SSAO or Foveated X.)";
+        a.status = c.adaptive ? "Adaptive is on." : "Adaptive is off.";
+        if (c.adaptive && !fov) a.status += " It needs Foveate SSAO and water.";
     }
-    if (switchRow("##ssaoborder", "Show border in headset",
-                  "Blue lines where foveated SSAO and X get coarser (to VRS x4, then VRS x16). Turn it off to fly.",
+    ImGui::Dummy(ImVec2(0, S(2)));
+    float pct = std::round(c.adaptiveOn * 100.0f);
+    if (sliderRow(a, "GPU load threshold",
+                  "GPU load threshold: the GPU's average frame time as a share of the time it has per frame at your "
+                  "headset's refresh rate (13.9 ms at 72 Hz). Above it, Adaptive steps down; it steps back once the "
+                  "load has stayed 10 points lower for a second.",
+                  "##adaptiveon", &pct, 50.0f, 100.0f, "%.0f%%", inner)) {
+        c.adaptiveOn = std::round(pct) / 100.0f;
+        c.adaptiveOff = c.adaptiveOn - 0.1f;
+        a.pending = true;
+    }
+    divider(inner);
+    if (switchRow("##ssaoborder", "Show mask in headset",
+                  "Blue lines where foveated SSAO and water get coarser (to VRS x4, then VRS x16). Turn it off to fly.",
                   c.ssaoShowBorder, inner)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
         writeIni(a);
-        a.status = c.ssaoShowBorder ? "Your headset now shows the full detail area's border." : "Border hidden in the headset.";
+        a.status = c.ssaoShowBorder ? "Your headset now shows where SSAO and water get coarser." : "Lines hidden in the headset.";
     }
     endCard(card);
 }

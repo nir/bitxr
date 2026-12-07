@@ -189,7 +189,7 @@ private:
     LoadFrame m_load;
     std::deque<LoadFrame> m_loadPending;
     std::vector<LoadFrame> m_loadFree;
-    int m_overFrames = 0;
+    double m_loadMean = -1;  // running mean of the GPU frame time (ms); < 0: none yet
     unsigned long long m_quietSince = 0;  // 0: not quiet
     // Per stats interval: GPU time sum/count and frames stepped down.
     double m_loadSum = 0, m_loadMax = 0;

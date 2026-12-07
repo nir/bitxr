@@ -132,14 +132,16 @@ x_off=0
 ; full-rate region (inner_deg, to 2x2) and at edge_deg (to 4x4). For tuning;
 ; needs vrs=1.
 show_border=0
-; 1 = adaptive: while the GPU frame time stays above adaptive_on x the display
-; period (3 frames in a row), foveated SSAO and X get one rate coarser (full
-; rate -> 2x2, 2x2 -> 4x4); they go back once it has stayed below adaptive_off
-; x the period for adaptive_quiet seconds. The log says "effects: performance
-; mode on/off", and the settings app lights a badge. The GPU time runs from the
-; frame's first render-target bind to xrEndFrame, so when the CPU is the
-; bottleneck it reads high.
+; 1 = adaptive: when the running mean of the GPU frame time (about the last
+; 10 frames) goes above adaptive_on x the display period (the frame budget at
+; the headset's refresh rate), foveated SSAO and X get one rate coarser (full
+; rate -> 2x2, 2x2 -> 4x4); they go back once the mean has stayed below
+; adaptive_off x the period for adaptive_quiet seconds. adaptive_off defaults
+; to adaptive_on - 0.1. The log says "effects: performance mode on/off", and
+; the settings app lights a badge. The GPU time runs from the frame's first
+; render-target bind to xrEndFrame, so when the CPU is the bottleneck it reads
+; high.
 adaptive=0
 adaptive_on=0.9
-adaptive_off=0.8
+; adaptive_off=0.8
 adaptive_quiet=1

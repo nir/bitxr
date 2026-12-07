@@ -287,11 +287,11 @@ void Vrs::loadFrame(ID3D11DeviceContext* imm) {
     const unsigned long long now = GetTickCount64();
     if (want && !m_loadOn) {
         m_loadOn = true;
-        m_overFrames = 0;
+        m_loadMean = -1;
         m_quietSince = 0;
         m_loadWindowStart = now;
-        logf("effects: adaptive on; steps foveated SSAO/X down when the GPU frame time stays above %.0f%% of the "
-             "display period, back after %.1f s below %.0f%%",
+        logf("effects: adaptive on; steps foveated SSAO/X down when the mean GPU frame time goes above %.0f%% of "
+             "the display period, back after %.1f s below %.0f%%",
              100 * m_cfg.adaptiveOn, m_cfg.adaptiveQuietSec, 100 * m_cfg.adaptiveOff);
     }
     // Open the next one.
@@ -360,23 +360,25 @@ void Vrs::loadResult(double ms, double budgetMs) {
     m_loadMax = std::max(m_loadMax, ms);
     m_loadFrames++;
     const unsigned long long now = GetTickCount64();
+    // Running mean over about the last 10 frames: single spikes don't count.
+    m_loadMean = m_loadMean < 0 ? ms : m_loadMean + 0.1 * (ms - m_loadMean);
+    const double mean = m_loadMean;
     if (!m_stepDown.load()) {
-        m_overFrames = ms > m_cfg.adaptiveOn * budgetMs ? m_overFrames + 1 : 0;
-        if (m_overFrames >= 3) {
+        if (mean > m_cfg.adaptiveOn * budgetMs) {
             m_stepDown = true;
             m_quietSince = 0;
-            logf("effects: performance mode on (GPU %.2f ms, budget %.2f ms)", ms, budgetMs);
+            logf("effects: performance mode on (GPU %.2f ms mean, %.0f%% of the %.2f ms budget)", mean,
+                 100 * mean / budgetMs, budgetMs);
         }
     } else {
         m_loadDownFrames++;
-        if (ms >= m_cfg.adaptiveOff * budgetMs) {
+        if (mean >= m_cfg.adaptiveOff * budgetMs) {
             m_quietSince = 0;
         } else if (!m_quietSince) {
             m_quietSince = now;
         } else if (now - m_quietSince >= (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f)) {
             m_stepDown = false;
-            m_overFrames = 0;
-            logf("effects: performance mode off (GPU %.2f ms, under %.2f ms for %.1f s)", ms,
+            logf("effects: performance mode off (GPU %.2f ms mean, under %.2f ms for %.1f s)", mean,
                  m_cfg.adaptiveOff * budgetMs, (now - m_quietSince) / 1000.0);
         }
     }

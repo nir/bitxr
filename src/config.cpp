@@ -136,7 +136,11 @@ Config loadConfig() {
     cfg.ssaoShowBorder = readString(file, L"show_border", "0", L"effects") != "0";
     cfg.adaptive = readString(file, L"adaptive", "0", L"effects") != "0";
     cfg.adaptiveOn = std::clamp((float)atof(readString(file, L"adaptive_on", "0.9", L"effects").c_str()), 0.3f, 2.0f);
-    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_off", "0.8", L"effects").c_str()), 0.2f, cfg.adaptiveOn);
+    {
+        // Default: 10 points under adaptive_on.
+        std::string off = readString(file, L"adaptive_off", "", L"effects");
+        cfg.adaptiveOff = std::clamp(off.empty() ? cfg.adaptiveOn - 0.1f : (float)atof(off.c_str()), 0.2f, cfg.adaptiveOn);
+    }
     cfg.adaptiveQuietSec =
         std::clamp((float)atof(readString(file, L"adaptive_quiet", "1", L"effects").c_str()), 0.1f, 30.0f);
 
