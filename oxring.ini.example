@@ -144,6 +144,6 @@ show_border=0
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
 ; show_border draws its lines red while stepped down.
 adaptive=0
-adaptive_load_high=95
-adaptive_load_low=90
+adaptive_load_high=97
+adaptive_load_low=94
 adaptive_quiet_sec=2

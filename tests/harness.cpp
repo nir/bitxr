@@ -954,7 +954,7 @@ int main(int argc, char** argv) {
                 return p;
             };
             SetEnvironmentVariableA("OXRING_FAKE_GPU_LOAD", "99");
-            settle("[effects]\nssao_foveate=1\nadaptive=1\nadaptive_quiet_sec=0.5\n");
+            settle("[effects]\nssao_foveate=1\nadaptive=1\nadaptive_load_high=95\nadaptive_load_low=90\nadaptive_quiet_sec=0.5\n");
             endFrame();
             adaptiveFrames(1500);
             double ach, acv;

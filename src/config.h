@@ -79,8 +79,8 @@ struct Config {
     // 2x2/4x4/4x4); back up once mean + the step-down's measured saving has
     // stayed below adaptiveOff x the period for adaptiveQuietSec.
     bool adaptive = false;
-    float adaptiveOn = 0.95f;
-    float adaptiveOff = 0.90f;
+    float adaptiveOn = 0.97f;
+    float adaptiveOff = 0.94f;
     float adaptiveQuietSec = 2.0f;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
