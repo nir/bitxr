@@ -631,6 +631,19 @@ void appendFmt(char* buf, size_t size, DXGI_FORMAT f) {
         snprintf(buf + len, size - len, "fmt%d", (int)f);
 }
 
+bool Vrs::isImmediate(ID3D11DeviceContext* ctx) {
+    if (ctx == m_imm) return true;
+    if (ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
+    ComPtr<ID3D11Device> dev;
+    ctx->GetDevice(&dev);
+    if (dev.Get() != m_device.Get()) return false;
+    if (!m_loggedCtx) {  // the same context through another interface pointer
+        m_loggedCtx = true;
+        logf("effects: immediate context seen as %p (expected %p)", (void*)ctx, (void*)m_imm);
+    }
+    return true;
+}
+
 void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                              ID3D11DepthStencilView* dsv) {
     if (!m_ready) return;
@@ -644,7 +657,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         !m_loadArmed.load(std::memory_order_relaxed))
         return;
     // [effects] adaptive: the frame's GPU work starts at its first bind.
-    if (m_loadArmed.load(std::memory_order_relaxed) && ctx == m_imm) {
+    if (m_loadArmed.load(std::memory_order_relaxed) && isImmediate(ctx)) {
         std::lock_guard lock(m_mutex);
         if (m_loadArmed.exchange(false) && m_load.begin) {
             ctx->End(m_load.begin.Get());

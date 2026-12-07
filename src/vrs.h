@@ -57,7 +57,13 @@ public:
     // waits) and logs a summary every interval. Otherwise does nothing.
     void endFrame();
     // The runtime's display period (xrWaitFrame), the GPU budget for [effects] adaptive.
-    void setDisplayPeriod(int64_t ns) { m_periodNs.store(ns, std::memory_order_relaxed); }
+    // xrWaitFrame returned: the frame's GPU timing starts at the next bind
+    // (so the time the app spends waiting for the display isn't counted).
+    void frameWaited(int64_t periodNs) {
+        m_periodNs.store(periodNs, std::memory_order_relaxed);
+        m_sawWait.store(true, std::memory_order_relaxed);
+        if (m_loadOpen.exchange(false)) m_loadArmed.store(true);
+    }
     // [effects] adaptive: foveated SSAO/X stepped down one rate right now.
     bool stepDown() const { return m_stepDown.load(std::memory_order_relaxed); }
 
@@ -150,6 +156,7 @@ private:
     // [effects] adaptive, see vrs_timing.cpp. m_mutex held.
     void loadFrame(ID3D11DeviceContext* imm);
     void loadResult(double ms, double budgetMs);
+    bool isImmediate(ID3D11DeviceContext* ctx);  // the app device's immediate context
     void releaseLoad();
 
     std::mutex m_mutex;
@@ -182,6 +189,12 @@ private:
         int64_t periodNs = 0;
     };
     std::atomic<bool> m_loadArmed{false};
+    std::atomic<bool> m_loadOpen{false};  // opened at xrEndFrame, armed by the next xrWaitFrame
+    std::atomic<bool> m_sawWait{false};   // the app's xrWaitFrame reaches the layer
+    bool m_waitAfterEnd = true;           // false: the app waits before ending the last frame; arm at xrEndFrame
+    int m_unwaited = 0;                   // frames in a row that saw no xrWaitFrame after xrEndFrame
+    int m_loadSamples = 0;                // frames in the running mean
+    bool m_loggedCtx = false;
     std::atomic<bool> m_stepDown{false};
     std::atomic<int64_t> m_periodNs{0};
     ID3D11DeviceContext* m_imm = nullptr;  // the device's immediate context (not a reference)

@@ -278,6 +278,13 @@ void Vrs::loadFrame(ID3D11DeviceContext* imm) {
                       !m_cur.disjoint;
     // Close this frame.
     if (m_load.disjoint) {
+        // Never armed by an xrWaitFrame after the last xrEndFrame: the app may
+        // wait for the next frame before ending this one (pipelined).
+        m_unwaited = m_loadOpen.exchange(false) ? m_unwaited + 1 : 0;
+        if (m_waitAfterEnd && m_unwaited >= 30) {
+            m_waitAfterEnd = false;
+            logf("effects: no xrWaitFrame between xrEndFrame and the next frame; GPU timing starts at xrEndFrame");
+        }
         m_loadArmed = false;
         imm->End(m_load.end.Get());
         imm->End(m_load.disjoint.Get());
@@ -288,6 +295,7 @@ void Vrs::loadFrame(ID3D11DeviceContext* imm) {
     if (want && !m_loadOn) {
         m_loadOn = true;
         m_loadMean = -1;
+        m_loadSamples = 0;
         m_quietSince = 0;
         m_lastUp = 0;
         m_loadWindowStart = now;
@@ -313,7 +321,10 @@ void Vrs::loadFrame(ID3D11DeviceContext* imm) {
             f.periodNs = m_periodNs.load(std::memory_order_relaxed);
             imm->Begin(f.disjoint.Get());
             m_load = std::move(f);
-            m_loadArmed = true;
+            if (m_waitAfterEnd && m_sawWait.load())
+                m_loadOpen = true;  // armed when the app's xrWaitFrame returns
+            else
+                m_loadArmed = true;
         } else if (f.disjoint) {
             m_loadFree.push_back(std::move(f));
         }
@@ -372,6 +383,7 @@ void Vrs::loadResult(double ms, double budgetMs) {
     // Running mean over about the last 10 frames: single spikes don't count.
     m_loadMean = m_loadMean < 0 ? ms : m_loadMean + 0.1 * (ms - m_loadMean);
     const double mean = m_loadMean;
+    if (++m_loadSamples < 10) return;  // let the mean settle first
     const unsigned long long baseQuiet = (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f);
     if (!m_stepDown.load()) {
         if (mean > m_cfg.adaptiveOn * budgetMs) {
@@ -410,6 +422,7 @@ void Vrs::loadResult(double ms, double budgetMs) {
 
 void Vrs::releaseLoad() {
     m_loadArmed = false;
+    m_loadOpen = false;
     m_load = LoadFrame{};
     m_loadPending.clear();
     m_loadFree.clear();

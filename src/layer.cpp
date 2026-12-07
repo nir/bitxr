@@ -315,9 +315,10 @@ void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
     for (uint32_t slice = 0; slice < sc.info.arraySize; slice++) {
         if (mask)
             s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h},
-                          g.cfg.vrsDebugAlpha, false);
+                          g.cfg.vrsDebugAlpha, 0);
         if (rings)
-            s.gpu.overlay(rings, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h}, 1.0f, true);
+            s.gpu.overlay(rings, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h}, 1.0f,
+                          Vrs::get().stepDown() ? 2 : 1);
         if (step < 0) continue;
         if (pair)
             for (int e = 0; e < 2; e++) drawDigits(slice, e, e * (w / 2), w / 2);
@@ -380,7 +381,7 @@ void applyLiveConfig(const Config& n) {
 // The display period is the GPU budget for [effects] adaptive.
 XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
     XrResult res = g.next.WaitFrame(session, info, state);
-    if (XR_SUCCEEDED(res) && state) Vrs::get().setDisplayPeriod(state->predictedDisplayPeriod);
+    if (XR_SUCCEEDED(res) && state) Vrs::get().frameWaited(state->predictedDisplayPeriod);
     return res;
 }
 

@@ -264,7 +264,9 @@ LogState readLog() {
                 s.fps = atof(q);
             }
         } else if (strncmp(body, "effects: performance mode ", 26) == 0) {
-            s.performance = strncmp(body + 26, "on", 2) == 0;
+            // "on (...)" / "off (...)"; not "saves ...".
+            if (strncmp(body + 26, "on ", 3) == 0) s.performance = true;
+            else if (strncmp(body + 26, "off ", 4) == 0) s.performance = false;
         } else if (strncmp(body, "first frame: per-eye ", 21) == 0) {
             sscanf(body + 21, "%dx%d", &s.eyeW, &s.eyeH);
         } else if (strncmp(body, "vrs: eye FOV tangents ", 22) == 0) {
@@ -1104,7 +1106,8 @@ void pageEffects(App& a, float width) {
     }
     divider(inner);
     if (switchRow("##ssaoborder", "Show mask in headset",
-                  "Blue lines where foveated SSAO and water get coarser (to VRS x4, then VRS x16). Turn it off to fly.",
+                  "Blue lines where foveated SSAO and water get coarser (to VRS x4, then VRS x16), red in performance mode. "
+                  "Turn it off to fly.",
                   c.ssaoShowBorder, inner)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
         writeIni(a);

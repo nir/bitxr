@@ -26,7 +26,9 @@ float4 main(float4 pos : SV_Position) : SV_Target
         if (inTile.x >= 16.0 - lw && tile.x < size.x - 1) edge = edge || mask.Load(int3(tile + int2(1, 0), 0)) > rate;
         if (inTile.y < lw && tile.y > 0) edge = edge || mask.Load(int3(tile + int2(0, -1), 0)) > rate;
         if (inTile.y >= 16.0 - lw && tile.y < size.y - 1) edge = edge || mask.Load(int3(tile + int2(0, 1), 0)) > rate;
-        return edge ? float4(0.1, 0.45, 1.0, 1.0) : float4(0, 0, 0, 0);
+        // border 2: red (adaptive has stepped the effects down).
+        float3 col = border > 1.5 ? float3(1.0, 0.12, 0.08) : float3(0.1, 0.45, 1.0);
+        return edge ? float4(col, 1.0) : float4(0, 0, 0, 0);
     }
 
     // 0 1x1 clear, 1 2x1 blue, 2 1x2 green, 3 2x2 yellow, 4 4x2 / 5 2x4 and 6 4x4 orange.
