@@ -12,19 +12,20 @@ float4 main(float4 pos : SV_Position) : SV_Target
     int2 tile = int2(srcPix / 16.0);
     uint rate = mask.Load(int3(tile, 0));
 
-    // Border mode: a blue line along the full-rate region's outer edge, on its
-    // inside, about 0.15% of the image width (5 px at 3328).
+    // Border mode (with the SSAO mask: full rate, 2x2, 4x4): a blue line on
+    // the inner side of every edge where the rate gets coarser, about 0.15% of
+    // the image width (5 px at 3328).
     if (border > 0.5) {
-        if (rate != 0) return float4(0, 0, 0, 0);
+        if (rate >= 6) return float4(0, 0, 0, 0);
         float lw = max(2.0, srcRect.z * 0.0015);
         float2 inTile = srcPix - tile * 16.0;
         int2 size;
         mask.GetDimensions(size.x, size.y);
         bool edge = false;
-        if (inTile.x < lw && tile.x > 0) edge = edge || mask.Load(int3(tile + int2(-1, 0), 0)) != 0;
-        if (inTile.x >= 16.0 - lw && tile.x < size.x - 1) edge = edge || mask.Load(int3(tile + int2(1, 0), 0)) != 0;
-        if (inTile.y < lw && tile.y > 0) edge = edge || mask.Load(int3(tile + int2(0, -1), 0)) != 0;
-        if (inTile.y >= 16.0 - lw && tile.y < size.y - 1) edge = edge || mask.Load(int3(tile + int2(0, 1), 0)) != 0;
+        if (inTile.x < lw && tile.x > 0) edge = edge || mask.Load(int3(tile + int2(-1, 0), 0)) > rate;
+        if (inTile.x >= 16.0 - lw && tile.x < size.x - 1) edge = edge || mask.Load(int3(tile + int2(1, 0), 0)) > rate;
+        if (inTile.y < lw && tile.y > 0) edge = edge || mask.Load(int3(tile + int2(0, -1), 0)) > rate;
+        if (inTile.y >= 16.0 - lw && tile.y < size.y - 1) edge = edge || mask.Load(int3(tile + int2(0, 1), 0)) > rate;
         return edge ? float4(0.1, 0.45, 1.0, 1.0) : float4(0, 0, 0, 0);
     }
 

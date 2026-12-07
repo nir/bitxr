@@ -1077,8 +1077,8 @@ void pageEffects(App& a, float width) {
         a.status = c.ssaoOff ? "SSAO is off." : c.ssaoFoveate ? "SSAO is on again, foveated." : "SSAO is on again.";
     }
     if (switchRow("##ssaoborder", "Show border in headset",
-                  "A thin blue line around the full detail area, where foveated SSAO switches to VRS x4. Turn it off "
-                  "before you fly.",
+                  "Thin blue lines where foveated SSAO gets coarser: around the full detail area (to VRS x4) "
+                  "and at the VRS x4 ring's edge (to VRS x16). Turn it off before you fly.",
                   c.ssaoShowBorder, inner)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
         writeIni(a);

@@ -124,6 +124,7 @@ ssao_foveate=0
 ; 1 = SSAO skipped everywhere, its result set to "no occlusion" (as if it were
 ; off in DCS, without a restart). Wins over ssao_foveate.
 ssao_off=0
-; 1 = a blue line in the headset around the full-rate region (inside
-; inner_deg), where foveated SSAO switches to 2x2. For tuning; needs vrs=1.
+; 1 = blue lines in the headset where foveated SSAO gets coarser: around the
+; full-rate region (inner_deg, to 2x2) and at edge_deg (to 4x4). For tuning;
+; needs vrs=1.
 show_border=0

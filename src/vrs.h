@@ -71,7 +71,9 @@ public:
     // For the debug overlay: the mask (R8_UINT SRV, one texel per 16x16 tile)
     // the hook would bind for an image of w x h (one eye or a side-by-side
     // pair); null if that size isn't an eye image or masks aren't ready.
-    ID3D11ShaderResourceView* maskSrvForImage(ID3D11Texture2D* image, int w, int h);
+    // soft = the SSAO mask's rings at that size (full rate, 2x2, 4x4), for
+    // the border lines.
+    ID3D11ShaderResourceView* maskSrvForImage(ID3D11Texture2D* image, int w, int h, bool soft = false);
 
     // vrs_cycle: the step shown now (0 = VRS on no pass, n = only on pass type
     // n), or -1 when not cycling. For the overlay's digits.

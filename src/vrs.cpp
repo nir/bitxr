@@ -482,19 +482,24 @@ void Vrs::prepare() {
     maskFor(w, h, kLeft);
     maskFor(w, h, kRight);
     maskFor(2 * w, h, kPair);
+    if (m_cfg.ssaoShowBorder) {  // the SSAO rings at eye size, for the headset's border lines
+        maskFor(w, h, kSoft | kLeft);
+        maskFor(w, h, kSoft | kRight);
+        maskFor(2 * w, h, kSoft | kPair);
+    }
 }
 
-ID3D11ShaderResourceView* Vrs::maskSrvForImage(ID3D11Texture2D* image, int w, int h) {
+ID3D11ShaderResourceView* Vrs::maskSrvForImage(ID3D11Texture2D* image, int w, int h, bool soft) {
     if (!m_ready) return nullptr;
     std::lock_guard lock(m_mutex);
     int eyeW = m_eyeW.load(), eyeH = m_eyeH.load();
     if (!m_device || eyeW <= 0 || h != eyeH) return nullptr;
     Mask* m = nullptr;
     if (w == 2 * eyeW) {
-        m = findMask(w, h, kPair);
+        m = findMask(w, h, kPair | (soft ? kSoft : 0));
     } else if (w == eyeW) {
         auto it = m_imageEye.find(image);
-        m = findMask(w, h, it != m_imageEye.end() ? it->second : kLeft);
+        m = findMask(w, h, (it != m_imageEye.end() ? it->second : kLeft) | (soft ? kSoft : 0));
     }
     return m ? m->srv.Get() : nullptr;
 }

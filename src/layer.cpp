@@ -292,12 +292,12 @@ void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
     if (index >= sc.images.size()) return;
     const int w = (int)sc.info.width, h = (int)sc.info.height;
     const bool tint = g.cfg.vrsDebug, border = g.cfg.ssaoShowBorder;
-    ID3D11ShaderResourceView* mask =
-        tint || border ? Vrs::get().maskSrvForImage(sc.images[index], w, h) : nullptr;
+    ID3D11ShaderResourceView* mask = tint ? Vrs::get().maskSrvForImage(sc.images[index], w, h) : nullptr;
+    ID3D11ShaderResourceView* rings = border ? Vrs::get().maskSrvForImage(sc.images[index], w, h, true) : nullptr;
     // vrs_cycle's number only goes on the eye images (not on other swapchains,
     // such as a quad layer), and only once DCS has shown which eye each one is.
     int step = sc.eye >= 0 ? Vrs::get().cycleStep() : -1;
-    if (!mask && step < 0) return;
+    if (!mask && !rings && step < 0) return;
     Vrs::Bypass bypass;
     Vrs::get().disableOn(s.gpu.context());
     s.gpu.begin();
@@ -312,11 +312,11 @@ void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
                      (int)((cy - 0.2f) * h), h / 12, step);
     };
     for (uint32_t slice = 0; slice < sc.info.arraySize; slice++) {
-        if (mask && tint)
+        if (mask)
             s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h},
                           g.cfg.vrsDebugAlpha, false);
-        if (mask && border)
-            s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h}, 1.0f, true);
+        if (rings)
+            s.gpu.overlay(rings, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h}, 1.0f, true);
         if (step < 0) continue;
         if (pair)
             for (int e = 0; e < 2; e++) drawDigits(slice, e, e * (w / 2), w / 2);
