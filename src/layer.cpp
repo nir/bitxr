@@ -291,7 +291,9 @@ XrResult XRAPI_CALL hook_xrAcquireSwapchainImage(XrSwapchain swapchain, const Xr
 void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
     if (index >= sc.images.size()) return;
     const int w = (int)sc.info.width, h = (int)sc.info.height;
-    ID3D11ShaderResourceView* mask = g.cfg.vrsDebug ? Vrs::get().maskSrvForImage(sc.images[index], w, h) : nullptr;
+    const bool tint = g.cfg.vrsDebug, border = g.cfg.ssaoShowBorder;
+    ID3D11ShaderResourceView* mask =
+        tint || border ? Vrs::get().maskSrvForImage(sc.images[index], w, h) : nullptr;
     // vrs_cycle's number only goes on the eye images (not on other swapchains,
     // such as a quad layer), and only once DCS has shown which eye each one is.
     int step = sc.eye >= 0 ? Vrs::get().cycleStep() : -1;
@@ -310,9 +312,11 @@ void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
                      (int)((cy - 0.2f) * h), h / 12, step);
     };
     for (uint32_t slice = 0; slice < sc.info.arraySize; slice++) {
-        if (mask)
+        if (mask && tint)
             s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h},
-                          g.cfg.vrsDebugAlpha);
+                          g.cfg.vrsDebugAlpha, false);
+        if (mask && border)
+            s.gpu.overlay(mask, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h}, 1.0f, true);
         if (step < 0) continue;
         if (pair)
             for (int e = 0; e < 2; e++) drawDigits(slice, e, e * (w / 2), w / 2);
@@ -335,7 +339,7 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
             sc.acquired.pop_front();
             sc.lastReleased = (int)index;
             auto sit = g.sessions.find(sc.session);
-            if (g.cfg.vrs && (g.cfg.vrsDebug || g.cfg.vrsCycle) && sit != g.sessions.end() && sit->second->ok)
+            if (g.cfg.vrs && (g.cfg.vrsDebug || g.cfg.vrsCycle || g.cfg.ssaoShowBorder) && sit != g.sessions.end() && sit->second->ok)
                 drawOverlay(*sit->second, sc, index);
         }
     }
@@ -368,7 +372,7 @@ void applyLiveConfig(const Config& n) {
          "center_y=%.1fdeg near=%.2f",
          c.vrs, c.vrsInner, c.vrsOuter, toString(c.vrsMid), toString(c.vrsFar), c.vrsRequireDepth, c.vrsArrayTargets, c.vrsDebug,
          c.vrsDebugAlpha, c.vrsCenterY, c.vrsNear);
-    logf("config: live now ssao_foveate=%d ssao_off=%d", c.ssaoFoveate, c.ssaoOff);
+    logf("config: live now ssao_foveate=%d ssao_off=%d show_border=%d", c.ssaoFoveate, c.ssaoOff, c.ssaoShowBorder);
 }
 
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {

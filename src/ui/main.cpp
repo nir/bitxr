@@ -555,6 +555,7 @@ void writeIni(App& a) {
     if (c.vrsFar != disk.vrsFar) writeKey(sec, L"far_rate", toString(c.vrsFar));
     if (c.ssaoFoveate != disk.ssaoFoveate) writeKey(L"effects", L"ssao_foveate", c.ssaoFoveate ? "1" : "0");
     if (c.ssaoOff != disk.ssaoOff) writeKey(L"effects", L"ssao_off", c.ssaoOff ? "1" : "0");
+    if (c.ssaoShowBorder != disk.ssaoShowBorder) writeKey(L"effects", L"show_border", c.ssaoShowBorder ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1073,6 +1074,14 @@ void pageEffects(App& a, float width) {
         c.ssaoOff = !c.ssaoOff;
         writeIni(a);
         a.status = c.ssaoOff ? "SSAO is off." : c.ssaoFoveate ? "SSAO is on again, foveated." : "SSAO is on again.";
+    }
+    if (switchRow("##ssaoborder", "Show border in headset",
+                  "A thin blue line around the full detail area, where foveated SSAO switches to VRS x4. Turn it off "
+                  "before you fly.",
+                  c.ssaoShowBorder, inner)) {
+        c.ssaoShowBorder = !c.ssaoShowBorder;
+        writeIni(a);
+        a.status = c.ssaoShowBorder ? "Your headset now shows the full detail area's border." : "Border hidden in the headset.";
     }
     endCard(card);
 }

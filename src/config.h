@@ -67,6 +67,8 @@ struct Config {
     // their output set to "no occlusion" (wins over ssaoFoveate).
     bool ssaoFoveate = false;
     bool ssaoOff = false;
+    // Show the full-rate region's outer border in the headset as a blue line.
+    bool ssaoShowBorder = false;
 };
 
 const char* toString(VrsRing r);

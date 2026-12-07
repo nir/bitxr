@@ -31,7 +31,7 @@ public:
     // Draws 'number' as big 7-segment digits, yellow on a dark box, centred at (cx, cy) with digit height h.
     void digits(ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, int cx, int cy, int h, int number);
     void overlay(ID3D11ShaderResourceView* mask, ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice,
-                 const Rect& dstRect, float alpha);
+                 const Rect& dstRect, float alpha, bool borderOnly);
 
     // Resamples srcRect of one slice of src (format srcFormat, the swapchain's
     // view format) to dstRect of dst with a separable Lanczos-2 whose kernel is
@@ -52,7 +52,7 @@ private:
         float dstRect[4];
         float srcTexSize[2];
         float alpha;
-        float pad;
+        float border;  // 1 = only the outer border of the full-rate region, as a line
     };
     ID3D11RenderTargetView* rtvFor(ID3D11Texture2D* tex, DXGI_FORMAT fmt, UINT slice);
     void setParams(const Params& p);

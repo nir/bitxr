@@ -137,7 +137,7 @@ void Gpu::digits(ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, int
 }
 
 void Gpu::overlay(ID3D11ShaderResourceView* mask, ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice,
-                  const Rect& dstRect, float alpha) {
+                  const Rect& dstRect, float alpha, bool borderOnly) {
     ID3D11RenderTargetView* rtv = rtvFor(dst, dstFormat, dstSlice);
     if (!mask || !rtv) return;
     Params p = {};
@@ -147,6 +147,7 @@ void Gpu::overlay(ID3D11ShaderResourceView* mask, ID3D11Texture2D* dst, DXGI_FOR
     p.dstRect[0] = (float)dstRect.x;
     p.dstRect[1] = (float)dstRect.y;
     p.alpha = alpha;
+    p.border = borderOnly ? 1.0f : 0.0f;
     setParams(p);
     D3D11_VIEWPORT vp = {p.dstRect[0], p.dstRect[1], p.dstRect[2], p.dstRect[3], 0.0f, 1.0f};
     m_context->OMSetRenderTargets(1, &rtv, nullptr);

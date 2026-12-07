@@ -131,6 +131,7 @@ Config loadConfig() {
     cfg.dumpFrame = atoi(readString(file, L"dump_frame", "0").c_str());
     cfg.ssaoFoveate = readString(file, L"ssao_foveate", "0", L"effects") != "0";
     cfg.ssaoOff = readString(file, L"ssao_off", "0", L"effects") != "0";
+    cfg.ssaoShowBorder = readString(file, L"show_border", "0", L"effects") != "0";
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -165,7 +166,7 @@ Config loadConfig() {
     }
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
-    logf("config: ssao_foveate=%d ssao_off=%d", cfg.ssaoFoveate, cfg.ssaoOff);
+    logf("config: ssao_foveate=%d ssao_off=%d show_border=%d", cfg.ssaoFoveate, cfg.ssaoOff, cfg.ssaoShowBorder);
     return cfg;
 }
 
