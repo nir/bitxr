@@ -904,7 +904,7 @@ int main(int argc, char** argv) {
             CHECK(skh < 0.05 && skv < 0.05, "ssao: stock pass got VRS");
             endFrame();
             // Foveated.
-            settle("[effects]\nssao_foveate=1\n");
+            settle("[effects]\nssao_foveate=1\nadaptive=0\n");
             drawPass(true);  // as in DCS, an eye pass first: it tells which eye the SSAO pass is for
             auto sp1 = ssaoPass();
             same8(sp1, ecx / 2 - 16, ecy / 2 - 16, 32, sch, scv);
@@ -1055,7 +1055,7 @@ int main(int argc, char** argv) {
                 horiz = double(hs) / cnt;
                 vert = double(vsm) / cnt;
             };
-            settle("[effects]\nx_foveate=1\n");
+            settle("[effects]\nx_foveate=1\nadaptive=0\n");
             auto x1 = xFrame();
             sameX(x1, ecx * 2 / 3 - 16, ecy * 2 / 3 - 16, 32, sch, scv);
             sameX(x1, 0, 0, 32, skh, skv);
