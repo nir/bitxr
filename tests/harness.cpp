@@ -897,7 +897,7 @@ int main(int argc, char** argv) {
             };
             double sch, scv, smh, smv, skh, skv;
             // Stock: full rate everywhere.
-            settle("");
+            settle("[effects]\nssao_foveate=0\nx_foveate=0\nadaptive=0\n");
             auto sp0 = ssaoPass();
             same8(sp0, 0, 0, 32, skh, skv);
             printf("ssao stock: corner %.2f/%.2f (expect 0/0)\n", skh, skv);
@@ -1071,7 +1071,7 @@ int main(int argc, char** argv) {
                    x3[0], x3[x3.size() / 2]);
             CHECK(black == x3.size(), "x off: target not all black");
             endFrame();
-            settle("");
+            settle("[effects]\nssao_foveate=0\nx_foveate=0\nadaptive=0\n");
             endFrame();
         }
 

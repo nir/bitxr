@@ -120,13 +120,13 @@ near=0.35
 ; passes at half the eye size: the AO pass and its blur.
 ; 1 = foveated: full rate inside the mask's inner_deg ring, 2x2 out to edge_deg,
 ; 4x4 beyond it.
-ssao_foveate=0
+ssao_foveate=1
 ; 1 = SSAO skipped everywhere, its result set to "no occlusion" (as if it were
 ; off in DCS, without a restart). Wins over ssao_foveate.
 ssao_off=0
 ; X: an unidentified HDR pass at 2/3 of the eye size (2218x2181 at 3328x3272),
 ; one per eye. Same two modes as SSAO; x_off wins and clears it to black.
-x_foveate=0
+x_foveate=1
 x_off=0
 ; 1 = blue lines in the headset where foveated SSAO/X get coarser: around the
 ; full-rate region (inner_deg, to 2x2) and at edge_deg (to 4x4). For tuning;
@@ -143,7 +143,7 @@ show_border=0
 ; again within 5 s of going back. The log says "effects: performance mode
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
 ; show_border draws its lines red while stepped down.
-adaptive=0
+adaptive=1
 adaptive_load_high=97
 adaptive_load_low=94
 adaptive_quiet_sec=2

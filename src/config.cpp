@@ -129,12 +129,12 @@ Config loadConfig() {
     cfg.downsample = readString(file, L"downsample", "0") != "0";
     cfg.downsampleScale = (float)atof(readString(file, L"downsample_scale", "0.667").c_str());
     cfg.dumpFrame = atoi(readString(file, L"dump_frame", "0").c_str());
-    cfg.ssaoFoveate = readString(file, L"ssao_foveate", "0", L"effects") != "0";
+    cfg.ssaoFoveate = readString(file, L"ssao_foveate", "1", L"effects") != "0";
     cfg.ssaoOff = readString(file, L"ssao_off", "0", L"effects") != "0";
-    cfg.xFoveate = readString(file, L"x_foveate", "0", L"effects") != "0";
+    cfg.xFoveate = readString(file, L"x_foveate", "1", L"effects") != "0";
     cfg.xOff = readString(file, L"x_off", "0", L"effects") != "0";
     cfg.ssaoShowBorder = readString(file, L"show_border", "0", L"effects") != "0";
-    cfg.adaptive = readString(file, L"adaptive", "0", L"effects") != "0";
+    cfg.adaptive = readString(file, L"adaptive", "1", L"effects") != "0";
     // Percent of the frame budget.
     cfg.adaptiveOn =
         std::clamp((float)atof(readString(file, L"adaptive_load_high", "97", L"effects").c_str()), 30.0f, 200.0f) / 100;

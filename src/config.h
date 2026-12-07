@@ -65,11 +65,11 @@ struct Config {
     // passes (the AO pass and its blur). ssaoFoveate: full rate in the VRS
     // mask's full-rate region, 2x2 out to edge_deg, 4x4 beyond. ssaoOff: both passes skipped and
     // their output set to "no occlusion" (wins over ssaoFoveate).
-    bool ssaoFoveate = false;
+    bool ssaoFoveate = true;
     bool ssaoOff = false;
     // "X": an unidentified [RGBA16F] pass at 2/3 of the eye size, one per eye
     // (~0.35 ms each). Same modes as SSAO; off clears it to black.
-    bool xFoveate = false;
+    bool xFoveate = true;
     bool xOff = false;
     // Show the full-rate region's outer border in the headset as a blue line.
     bool ssaoShowBorder = false;
@@ -78,7 +78,7 @@ struct Config {
     // display period, foveated SSAO and X step down one rate (full/2x2/4x4 ->
     // 2x2/4x4/4x4); back up once mean + the step-down's measured saving has
     // stayed below adaptiveOff x the period for adaptiveQuietSec.
-    bool adaptive = false;
+    bool adaptive = true;
     float adaptiveOn = 0.97f;
     float adaptiveOff = 0.94f;
     float adaptiveQuietSec = 2.0f;
