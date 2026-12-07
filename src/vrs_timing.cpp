@@ -16,6 +16,8 @@
 #include <cstdio>
 #include <numeric>
 
+#include <nvapi.h>
+
 #include "log.h"
 #include "vrs.h"
 
@@ -82,7 +84,7 @@ void Vrs::endFrame() {
     std::lock_guard lock(m_mutex);
     ComPtr<ID3D11DeviceContext> imm;
     m_device->GetImmediateContext(&imm);
-    loadFrame(imm.Get());
+    loadTick();
     if (!m_timingWanted && !m_cur.disjoint && m_timed.empty()) return;  // dormant
     const unsigned long long now = GetTickCount64();
 
@@ -266,127 +268,96 @@ void Vrs::logTiming(double seconds) {
 
 // ------------------------------------------------------------ [effects] adaptive
 //
-// One disjoint query and two timestamps per frame: the frame's GPU time runs
-// from the app's first render-target bind after xrEndFrame to the next
-// xrEndFrame. When the GPU is the bottleneck its queue never runs dry, so this
-// is the GPU's work for the frame. (When the CPU is, it includes the GPU
-// waiting for the CPU and reads high.) Results are read frames later, never
-// waiting. Off while vrs_trace=3 times passes, and when neither SSAO nor X is
-// foveated.
-void Vrs::loadFrame(ID3D11DeviceContext* imm) {
-    const bool want = m_cfg.adaptive && m_cfg.vrs && (m_cfg.ssaoFoveate || m_cfg.xFoveate) && !m_timingWanted &&
-                      !m_cur.disjoint;
-    // Close this frame.
-    if (m_load.disjoint) {
-        // Never armed by an xrWaitFrame after the last xrEndFrame: the app may
-        // wait for the next frame before ending this one (pipelined).
-        m_unwaited = m_loadOpen.exchange(false) ? m_unwaited + 1 : 0;
-        if (m_waitAfterEnd && m_unwaited >= 30) {
-            m_waitAfterEnd = false;
-            logf("effects: no xrWaitFrame between xrEndFrame and the next frame; GPU timing starts at xrEndFrame");
-        }
-        m_loadArmed = false;
-        imm->End(m_load.end.Get());
-        imm->End(m_load.disjoint.Get());
-        m_loadPending.push_back(std::move(m_load));
-        m_load = LoadFrame{};
-    }
-    const unsigned long long now = GetTickCount64();
-    if (want && !m_loadOn) {
-        m_loadOn = true;
-        m_loadMean = -1;
-        m_loadSamples = 0;
-        m_quietSince = 0;
-        m_lastUp = 0;
-        m_loadWindowStart = now;
-        logf("effects: adaptive on; steps foveated SSAO/X down when the mean GPU frame time goes above %.0f%% of "
-             "the display period, back after %.1f s below %.0f%%",
-             100 * m_cfg.adaptiveOn, m_cfg.adaptiveQuietSec, 100 * m_cfg.adaptiveOff);
-    }
-    // Open the next one.
-    if (want) {
-        LoadFrame f;
-        if (!m_loadFree.empty()) {
-            f = std::move(m_loadFree.back());
-            m_loadFree.pop_back();
-        } else {
-            D3D11_QUERY_DESC dj = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0}, ts = {D3D11_QUERY_TIMESTAMP, 0};
-            m_device->CreateQuery(&dj, &f.disjoint);
-            m_device->CreateQuery(&ts, &f.begin);
-            m_device->CreateQuery(&ts, &f.end);
-        }
-        if (f.disjoint && f.begin && f.end && m_loadPending.size() < 16) {
-            f.begun = false;
-            f.age = 0;
-            f.periodNs = m_periodNs.load(std::memory_order_relaxed);
-            imm->Begin(f.disjoint.Get());
-            m_load = std::move(f);
-            if (m_waitAfterEnd && m_sawWait.load())
-                m_loadOpen = true;  // armed when the app's xrWaitFrame returns
-            else
-                m_loadArmed = true;
-        } else if (f.disjoint) {
-            m_loadFree.push_back(std::move(f));
-        }
-    }
-    // Collect.
-    while (!m_loadPending.empty()) {
-        LoadFrame& f = m_loadPending.front();
-        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
-        UINT64 t0 = 0, t1 = 0;
-        bool ready = imm->GetData(f.disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
-                     imm->GetData(f.end.Get(), &t1, sizeof(t1), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
-                     (!f.begun || imm->GetData(f.begin.Get(), &t0, sizeof(t0), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK);
-        if (!ready && ++f.age < kMaxAge) break;
-        if (ready && f.begun && !dj.Disjoint && dj.Frequency && t1 >= t0 && f.periodNs > 0)
-            loadResult(double(t1 - t0) * 1000.0 / double(dj.Frequency), f.periodNs / 1e6);
-        else if (f.begun)
-            m_loadDropped++;
-        m_loadFree.push_back(std::move(f));
-        m_loadPending.pop_front();
-    }
-    if (!want && m_loadOn && m_loadPending.empty()) {
-        m_loadOn = false;
-        if (m_stepDown.exchange(false)) logf("effects: performance mode off (adaptive stopped)");
-        logf("effects: adaptive off");
-        releaseLoad();
-    }
-    // A summary per stats interval.
-    const double secs = (now - m_loadWindowStart) / 1000.0;
-    if (m_loadOn && secs >= (m_cfg.statsIntervalSec > 0 ? m_cfg.statsIntervalSec : 10.0)) {
-        if (m_loadFrames)
-            logf("effects: GPU %.2f ms avg, %.2f max per frame over %.1f s (budget %.2f ms); performance mode "
-                 "%.0f%% of the time%s",
-                 m_loadSum / m_loadFrames, m_loadMax, secs, m_periodNs.load() / 1e6,
-                 100.0 * m_loadDownFrames / m_loadFrames, m_stepDown.load() ? ", on now" : "");
-        else
-            logf("effects: no GPU frame times in %.1f s (%llu dropped)", secs, (unsigned long long)m_loadDropped);
-        m_loadSum = m_loadMax = 0;
-        m_loadFrames = m_loadDownFrames = m_loadDropped = 0;
-        m_loadWindowStart = now;
-    }
-}
-
+// The load is the driver's GPU utilization: the share of the last second the
+// graphics engine was busy, so it is relative to wall time (and so to the
+// headset's refresh rate) and doesn't count time the GPU waits for the CPU.
+// Sampled every 250 ms from xrEndFrame. OXRING_FAKE_GPU_LOAD (percent)
+// replaces it, for tests.
 namespace {
 std::string fmtQuiet(unsigned long long ms) {
     char b[64];
-    snprintf(b, sizeof(b), "; stepped up too soon, next step up after %.0f s quiet", ms / 1000.0);
+    snprintf(b, sizeof(b), "; stepped up too soon, next step up after %.0f s", ms / 1000.0);
     return b;
 }
+constexpr double kMaxSaving = 12.0;  // points; more is a measurement fluke (e.g. a load screen ending)
 }  // namespace
 
-void Vrs::loadResult(double ms, double budgetMs) {
-    m_loadSum += ms;
-    m_loadMax = std::max(m_loadMax, ms);
-    m_loadFrames++;
+void Vrs::loadTick() {
+    const bool want = m_cfg.adaptive && m_cfg.vrs && (m_cfg.ssaoFoveate || m_cfg.xFoveate);
     const unsigned long long now = GetTickCount64();
-    // Running mean over about the last 10 frames: single spikes don't count.
-    m_loadMean = m_loadMean < 0 ? ms : m_loadMean + 0.1 * (ms - m_loadMean);
+    if (!want) {
+        if (m_loadOn) {
+            if (m_stepDown.exchange(false)) logf("effects: performance mode off (adaptive stopped)");
+            logf("effects: adaptive off");
+            releaseLoad();
+        }
+        return;
+    }
+    if (!m_loadOn) {
+        m_loadOn = true;
+        m_loadSamples = 0;
+        m_quietSince = 0;
+        m_lastUp = 0;
+        m_lastSample = 0;
+        m_loadWindowStart = now;
+        logf("effects: adaptive on; steps foveated SSAO/X down when the GPU load goes above %.0f%%, back when load + "
+             "the measured saving stays under %.0f%% for %.1f s",
+             100 * m_cfg.adaptiveOn, 100 * m_cfg.adaptiveOff, m_cfg.adaptiveQuietSec);
+    }
+    if (now - m_lastSample < 250) return;
+    m_lastSample = now;
+
+    double pct = -1;
+    char fake[32];
+    if (GetEnvironmentVariableA("OXRING_FAKE_GPU_LOAD", fake, sizeof(fake)) > 0) {
+        pct = atof(fake);
+    } else {
+        if (!m_gpuTried) {
+            m_gpuTried = true;
+            NvPhysicalGpuHandle gpus[NVAPI_MAX_PHYSICAL_GPUS] = {};
+            NvU32 count = 0;
+            if (NvAPI_EnumPhysicalGPUs(gpus, &count) == NVAPI_OK && count > 0) {
+                m_gpu = gpus[0];
+                logf("effects: GPU load from the driver (%u NVIDIA GPU%s%s)", count, count > 1 ? "s" : "",
+                     count > 1 ? ", using the first" : "");
+            } else {
+                logf("effects: no NVIDIA GPU found; adaptive can't read the GPU load");
+            }
+        }
+        if (!m_gpu) return;
+        NV_GPU_DYNAMIC_PSTATES_INFO_EX info = {};
+        info.version = NV_GPU_DYNAMIC_PSTATES_INFO_EX_VER;
+        if (NvAPI_GPU_GetDynamicPstatesInfoEx((NvPhysicalGpuHandle)m_gpu, &info) != NVAPI_OK ||
+            !info.utilization[0].bIsPresent)
+            return;
+        pct = info.utilization[0].percentage;
+    }
+    loadSample(pct);
+
+    const double secs = (now - m_loadWindowStart) / 1000.0;
+    if (secs >= (m_cfg.statsIntervalSec > 0 ? m_cfg.statsIntervalSec : 10.0) && m_loadCount) {
+        logf("effects: GPU load %.0f%% avg, %.0f%% max over %.1f s; performance mode %.0f%% of the time%s",
+             m_loadSum / m_loadCount, m_loadMax, secs, 100.0 * m_loadDownCount / m_loadCount,
+             m_stepDown.load() ? ", on now" : "");
+        m_loadSum = m_loadMax = 0;
+        m_loadCount = m_loadDownCount = 0;
+        m_loadWindowStart = now;
+    }
+}
+
+void Vrs::loadSample(double pct) {
+    m_loadSum += pct;
+    m_loadMax = std::max(m_loadMax, pct);
+    m_loadCount++;
+    const unsigned long long now = GetTickCount64();
+    // The driver already averages over a second; this only smooths the steps.
+    m_loadMean = m_loadSamples == 0 ? pct : m_loadMean + 0.5 * (pct - m_loadMean);
     const double mean = m_loadMean;
-    if (++m_loadSamples < 10) return;  // let the mean settle first
+    if (++m_loadSamples < 4) return;  // about a second after adaptive starts
+    const double high = 100.0 * m_cfg.adaptiveOn, low = 100.0 * m_cfg.adaptiveOff;
     const unsigned long long baseQuiet = (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f);
     if (!m_stepDown.load()) {
-        if (mean > m_cfg.adaptiveOn * budgetMs) {
+        if (mean > high) {
             m_stepDown = true;
             m_quietSince = 0;
             m_meanAtDown = mean;
@@ -395,39 +366,36 @@ void Vrs::loadResult(double ms, double budgetMs) {
             // Back down again soon after stepping up: wait longer before the next step up.
             m_quietMs = m_lastUp && now - m_lastUp < 5000 ? std::min<unsigned long long>(m_quietMs * 2, 30000)
                                                           : baseQuiet;
-            logf("effects: performance mode on (GPU %.2f ms mean, %.0f%% of the %.2f ms budget)%s", mean,
-                 100 * mean / budgetMs, budgetMs,
+            logf("effects: performance mode on (GPU load %.0f%%, over %.0f%%)%s", mean, high,
                  m_quietMs > baseQuiet ? fmtQuiet(m_quietMs).c_str() : "");
         }
     } else {
-        m_loadDownFrames++;
-        // The mean needs ~10 frames to settle after the switch; then the saving is known.
-        if (m_saving < 0 && now - m_downSince >= 500) {
-            m_saving = std::max(0.0, m_meanAtDown - mean);
-            logf("effects: performance mode saves %.2f ms (%.2f -> %.2f ms)", m_saving, m_meanAtDown, mean);
+        m_loadDownCount++;
+        // The driver's one-second window must pass the switch before the saving shows.
+        if (m_saving < 0 && now - m_downSince >= 1500) {
+            m_saving = std::clamp(m_meanAtDown - mean, 0.0, kMaxSaving);
+            logf("effects: performance mode saves %.0f points of GPU load (%.0f%% -> %.0f%%%s)", m_saving,
+                 m_meanAtDown, mean, m_meanAtDown - mean > kMaxSaving ? ", capped" : "");
         }
-        const double quality = mean + std::max(0.0, m_saving);  // what quality mode would cost now
-        if (m_saving < 0 || quality >= m_cfg.adaptiveOff * budgetMs) {
+        const double quality = mean + std::max(0.0, m_saving);  // what quality mode would load the GPU to now
+        if (m_saving < 0 || quality >= low) {
             m_quietSince = 0;
         } else if (!m_quietSince) {
             m_quietSince = now;
         } else if (now - m_quietSince >= m_quietMs) {
             m_stepDown = false;
             m_lastUp = now;
-            logf("effects: performance mode off (GPU %.2f ms mean + %.2f ms saving, under %.2f ms for %.1f s)", mean,
-                 m_saving, m_cfg.adaptiveOff * budgetMs, (now - m_quietSince) / 1000.0);
+            logf("effects: performance mode off (GPU load %.0f%% + %.0f saving, under %.0f%% for %.1f s)", mean,
+                 m_saving, low, (now - m_quietSince) / 1000.0);
         }
     }
 }
 
 void Vrs::releaseLoad() {
-    m_loadArmed = false;
-    m_loadOpen = false;
-    m_load = LoadFrame{};
-    m_loadPending.clear();
-    m_loadFree.clear();
     m_stepDown = false;
     m_loadOn = false;
+    m_loadSum = m_loadMax = 0;
+    m_loadCount = m_loadDownCount = 0;
 }
 
 void Vrs::releaseTiming() {

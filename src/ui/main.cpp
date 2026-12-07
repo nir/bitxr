@@ -1085,7 +1085,7 @@ void pageEffects(App& a, float width) {
     const ImVec2 adaptiveAt = ImGui::GetCursorScreenPos();
     char adaptiveDesc[200];
     snprintf(adaptiveDesc, sizeof(adaptiveDesc),
-             "When the GPU load goes above %.0f%% of the frame budget, foveated SSAO and water get one step coarser, "
+             "When the GPU load goes above %.0f%%, foveated SSAO and water get one step coarser, "
              "until full quality fits again under %.0f%%.",
              100 * c.adaptiveOn, 100 * c.adaptiveOff);
     const bool adaptiveClicked = switchRow("##adaptive", adaptiveTitle, adaptiveDesc, c.adaptive, inner);

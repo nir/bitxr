@@ -56,14 +56,6 @@ public:
     // frame's per-pass GPU timing, collects older frames' results (never
     // waits) and logs a summary every interval. Otherwise does nothing.
     void endFrame();
-    // The runtime's display period (xrWaitFrame), the GPU budget for [effects] adaptive.
-    // xrWaitFrame returned: the frame's GPU timing starts at the next bind
-    // (so the time the app spends waiting for the display isn't counted).
-    void frameWaited(int64_t periodNs) {
-        m_periodNs.store(periodNs, std::memory_order_relaxed);
-        m_sawWait.store(true, std::memory_order_relaxed);
-        if (m_loadOpen.exchange(false)) m_loadArmed.store(true);
-    }
     // [effects] adaptive: foveated SSAO/X stepped down one rate right now.
     bool stepDown() const { return m_stepDown.load(std::memory_order_relaxed); }
 
@@ -154,9 +146,8 @@ private:
     void logTiming(double seconds);
     void releaseTiming();
     // [effects] adaptive, see vrs_timing.cpp. m_mutex held.
-    void loadFrame(ID3D11DeviceContext* imm);
-    void loadResult(double ms, double budgetMs);
-    bool isImmediate(ID3D11DeviceContext* ctx);  // the app device's immediate context
+    void loadTick();
+    void loadSample(double pct);
     void releaseLoad();
 
     std::mutex m_mutex;
@@ -179,40 +170,26 @@ private:
     std::atomic<bool> m_xFoveate{false}, m_xOff{false};
     bool m_xLogged = false;
     float m_skipClear[4] = {1, 1, 1, 1};  // what a skipped pass's target is cleared to
-    // [effects] adaptive. Each frame's GPU time: a timestamp at the app's first
-    // render-target bind on the immediate context after xrEndFrame (m_loadArmed
-    // until then) to one at the next xrEndFrame, inside a disjoint query.
-    struct LoadFrame {
-        Microsoft::WRL::ComPtr<ID3D11Query> disjoint, begin, end;
-        bool begun = false;
-        int age = 0;
-        int64_t periodNs = 0;
-    };
-    std::atomic<bool> m_loadArmed{false};
-    std::atomic<bool> m_loadOpen{false};  // opened at xrEndFrame, armed by the next xrWaitFrame
-    std::atomic<bool> m_sawWait{false};   // the app's xrWaitFrame reaches the layer
-    bool m_waitAfterEnd = true;           // false: the app waits before ending the last frame; arm at xrEndFrame
-    int m_unwaited = 0;                   // frames in a row that saw no xrWaitFrame after xrEndFrame
-    int m_loadSamples = 0;                // frames in the running mean
-    bool m_loggedCtx = false;
+    // [effects] adaptive: the GPU's utilization (the driver's "busy in the last
+    // second", in percent), sampled every 250 ms from xrEndFrame.
     std::atomic<bool> m_stepDown{false};
-    std::atomic<int64_t> m_periodNs{0};
-    ID3D11DeviceContext* m_imm = nullptr;  // the device's immediate context (not a reference)
+    void* m_gpu = nullptr;  // NvPhysicalGpuHandle; null: not found (yet)
+    bool m_gpuTried = false;
     bool m_loadOn = false;
-    LoadFrame m_load;
-    std::deque<LoadFrame> m_loadPending;
-    std::vector<LoadFrame> m_loadFree;
-    double m_loadMean = -1;  // running mean of the GPU frame time (ms); < 0: none yet
-    // While stepped down: what quality mode would cost is the current mean plus
-    // the saving measured when stepping down (mean before minus mean once
-    // settled), so the step-down's own saving doesn't switch it back.
-    double m_meanAtDown = 0, m_saving = -1;  // ms; m_saving < 0: not measured yet
+    unsigned long long m_lastSample = 0;
+    int m_loadSamples = 0;
+    double m_loadMean = 0;  // running mean of the samples, percent
+    // While stepped down: what quality mode would cost is the current load plus
+    // the saving measured when stepping down (load before minus load ~1.5 s
+    // later, once the driver's 1 s window has moved past the switch; at most
+    // 15 points), so the step-down's own saving doesn't switch it back.
+    double m_meanAtDown = 0, m_saving = -1;  // percent; m_saving < 0: not measured yet
     unsigned long long m_downSince = 0, m_lastUp = 0;
-    unsigned long long m_quietMs = 1000;  // doubles (to 30 s) when it steps down again soon after stepping up
+    unsigned long long m_quietMs = 2000;  // doubles (to 30 s) when it steps down again soon after stepping up
     unsigned long long m_quietSince = 0;  // 0: not quiet
-    // Per stats interval: GPU time sum/count and frames stepped down.
+    // Per stats interval.
     double m_loadSum = 0, m_loadMax = 0;
-    uint64_t m_loadFrames = 0, m_loadDownFrames = 0, m_loadDropped = 0;
+    uint64_t m_loadCount = 0, m_loadDownCount = 0;
     unsigned long long m_loadWindowStart = 0;
 
     Config m_cfg;

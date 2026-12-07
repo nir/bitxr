@@ -58,7 +58,6 @@ struct Next {
     PFN_xrReleaseSwapchainImage ReleaseSwapchainImage = nullptr;
     PFN_xrEndFrame EndFrame = nullptr;
     PFN_xrBeginFrame BeginFrame = nullptr;
-    PFN_xrWaitFrame WaitFrame = nullptr;  // optional
     PFN_xrLocateViews LocateViews = nullptr;
 };
 
@@ -376,13 +375,6 @@ void applyLiveConfig(const Config& n) {
          c.vrsDebugAlpha, c.vrsCenterY, c.vrsNear);
     logf("config: live now ssao_foveate=%d ssao_off=%d x_foveate=%d x_off=%d show_border=%d adaptive=%d", c.ssaoFoveate,
          c.ssaoOff, c.xFoveate, c.xOff, c.ssaoShowBorder, c.adaptive);
-}
-
-// The display period is the GPU budget for [effects] adaptive.
-XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
-    XrResult res = g.next.WaitFrame(session, info, state);
-    if (XR_SUCCEEDED(res) && state) Vrs::get().frameWaited(state->predictedDisplayPeriod);
-    return res;
 }
 
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {
@@ -711,7 +703,6 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
     OXRING_HOOK(ReleaseSwapchainImage)
     OXRING_HOOK(EndFrame)
     OXRING_HOOK(BeginFrame)
-    if (g.next.WaitFrame) OXRING_HOOK(WaitFrame)
     OXRING_HOOK(LocateViews)
 #undef OXRING_HOOK
     return res;
@@ -761,8 +752,6 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     OXRING_NEXT(BeginFrame)
     OXRING_NEXT(LocateViews)
 #undef OXRING_NEXT
-    if (XR_FAILED(nextGipa(*instance, "xrWaitFrame", reinterpret_cast<PFN_xrVoidFunction*>(&g.next.WaitFrame))))
-        g.next.WaitFrame = nullptr;
     if (!ok) {
         logf("could not resolve next-layer functions; passthrough");
         g.active = false;

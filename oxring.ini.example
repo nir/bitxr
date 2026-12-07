@@ -133,16 +133,16 @@ x_off=0
 ; needs vrs=1.
 show_border=0
 ; 1 = adaptive: when the GPU load goes above adaptive_load_high, foveated SSAO
-; and water (X) get one rate coarser (full rate -> 2x2, 2x2 -> 4x4). The load is
-; the running mean of the GPU frame time (about the last 10 frames) in percent
-; of the frame budget at the headset's refresh rate (13.9 ms at 72 Hz). Half a
-; second after stepping down, the layer measures what that saved. It steps back
-; up once load + saving (what full quality would cost) has stayed below
-; adaptive_load_low for adaptive_quiet_sec; that wait doubles (up to 30 s) each
-; time it steps down again within 5 s of going back. The log says "effects:
-; performance mode on/off", and the settings app lights a badge. The GPU time
-; runs from the frame's first render-target bind to xrEndFrame, so when the CPU
-; is the bottleneck it reads high.
+; and water (X) get one rate coarser (full rate -> 2x2, 2x2 -> 4x4). The load
+; is the driver's GPU utilization: the share of the last second the GPU was
+; busy (so it follows the headset's refresh rate, and time the GPU waits for
+; the CPU doesn't count). 1.5 s after stepping down, the layer measures what
+; that saved (at most 12 points). It steps back up once load + saving (what
+; full quality would load the GPU to) has stayed below adaptive_load_low for
+; adaptive_quiet_sec; that wait doubles (up to 30 s) each time it steps down
+; again within 5 s of going back. The log says "effects: performance mode
+; on/off" and the GPU load every 10 s; the settings app lights a badge, and
+; show_border draws its lines red while stepped down.
 adaptive=0
 adaptive_load_high=95
 adaptive_load_low=90
