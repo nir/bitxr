@@ -9,7 +9,7 @@
 //
 // Test overrides: OXRING_CONFIG (ini path), OXRING_LOG (log path),
 // OXRING_UI_REGKEY (registry key under HKCU). Command line:
-//   oxring_ui.exe [--page home|foveation] [--screenshot out.png [--scroll n] [--click x,y ...]]
+//   oxring_ui.exe [--page home|foveation|effects|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
 
 #include <windows.h>
 #include <d3d11.h>
@@ -496,7 +496,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kAbout };
+enum class Page { kHome, kFoveation, kEffects, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -553,6 +553,8 @@ void writeIni(App& a) {
     put(L"near", c.vrsNear, disk.vrsNear, "%.2f");
     if (c.vrsMid != disk.vrsMid) writeKey(sec, L"mid_rate", toString(c.vrsMid));
     if (c.vrsFar != disk.vrsFar) writeKey(sec, L"far_rate", toString(c.vrsFar));
+    if (c.ssaoFoveate != disk.ssaoFoveate) writeKey(L"effects", L"ssao_foveate", c.ssaoFoveate ? "1" : "0");
+    if (c.ssaoOff != disk.ssaoOff) writeKey(L"effects", L"ssao_off", c.ssaoOff ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1016,6 +1018,65 @@ void pageFoveation(App& a, float width) {
     endCard(card);
 }
 
+// One setting with a switch: bold title and a soft description on the left,
+// the switch on the right. Returns true when the switch was clicked.
+bool switchRow(const char* id, const char* title, const char* desc, bool on, float inner) {
+    const float sw = S(52), gap = S(24);
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImGui::BeginGroup();
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+    ImGui::PushTextWrapPos(p0.x + inner - sw - gap - ImGui::GetWindowPos().x);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
+    ImGui::TextWrapped("%s", desc);
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+    ImVec2 end = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + inner - sw, p0.y + S(2)));
+    bool clicked = toggle(id, on, true);
+    ImGui::SetCursorScreenPos(end);
+    ImGui::Dummy(ImVec2(0, S(8)));
+    return clicked;
+}
+
+void pageEffects(App& a, float width) {
+    Config& c = a.cfg;
+    CardScope card = beginCard(width);
+    float inner = width - 2 * padX();
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Effects");
+    ImGui::PopFont();
+    softText("DCS's screen-space effects shade every pixel of both eyes, even at the edges of the view where you "
+             "hardly see them. These settings make them cheaper there.");
+    ImGui::Dummy(ImVec2(0, S(6)));
+    divider(inner);
+    ImGui::Dummy(ImVec2(0, S(2)));
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("SSAO");
+    ImGui::PopFont();
+    softText("Ambient occlusion: the soft shadows in corners and creases. Turn it on in DCS's graphics settings for "
+             "these to matter.");
+    ImGui::Dummy(ImVec2(0, S(8)));
+    if (switchRow("##ssaofov", "Foveated SSAO",
+                  "Full detail in the Foveation page's full detail area, VRS x4 everywhere else.", c.ssaoFoveate,
+                  inner)) {
+        c.ssaoFoveate = !c.ssaoFoveate;
+        writeIni(a);
+        a.status = c.ssaoFoveate ? "SSAO is now foveated." : "SSAO is back to full detail everywhere.";
+        if (c.ssaoOff) a.status += " (Turn off SSAO is on, and wins.)";
+    }
+    if (switchRow("##ssaooff", "Turn off SSAO",
+                  "Skips SSAO everywhere and saves its whole cost, as if it were off in DCS, without a restart.",
+                  c.ssaoOff, inner)) {
+        c.ssaoOff = !c.ssaoOff;
+        writeIni(a);
+        a.status = c.ssaoOff ? "SSAO is off." : c.ssaoFoveate ? "SSAO is on again, foveated." : "SSAO is on again.";
+    }
+    endCard(card);
+}
+
 // ------------------------------------------------------------------ frame
 void navItem(App& a, const char* label, Page page, float width) {
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1057,6 +1118,8 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Foveation", Page::kFoveation, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Effects", Page::kEffects, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
     ImGui::EndGroup();
     {
@@ -1084,6 +1147,8 @@ void drawFrame(App& a) {
         pageHome(a, w);
     else if (a.page == Page::kFoveation)
         pageFoveation(a, w);
+    else if (a.page == Page::kEffects)
+        pageEffects(a, w);
     else
         pageAbout(a, w);
     ImGui::EndChild();
@@ -1310,6 +1375,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         if (!wcscmp(argv[i], L"--page") && i + 1 < argc) {
             i++;
             if (!wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
+            if (!wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;
         }
     }

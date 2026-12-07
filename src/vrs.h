@@ -100,6 +100,10 @@ public:
     // Hook entry point.
     void onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                             ID3D11DepthStencilView* dsv);
+    // RSSetViewports hook: while a skipped pass (ssao_off) is bound on ctx,
+    // remembers the app's viewports and returns true (the hook then sets a
+    // 1x1 viewport instead, so the pass's draws shade one pixel).
+    bool onSetViewports(ID3D11DeviceContext* ctx, UINT n, const D3D11_VIEWPORT* vps);
 
 private:
     struct Mask {
@@ -113,12 +117,19 @@ private:
         ID3D11NvShadingRateResourceView_V1* srrv = nullptr;
     };
 
-    // Mask kinds: one eye (left or right), or a side-by-side pair.
-    enum Kind { kLeft = 0, kRight = 1, kPair = 2 };
+    // Mask kinds: one eye (left or right), or a side-by-side pair. kSoft +
+    // an eye: the SSAO mask (full rate where the eye mask is, 2x2 elsewhere).
+    enum Kind { kLeft = 0, kRight = 1, kPair = 2, kSoft = 4 };
     Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only
     void fill(Mask& m, int w, int h, int kind);
-    void reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind);
+    void reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind, const char* mode);
+    // SSAO passes (half eye size): 0 = not one, else which.
+    enum Ssao { kNotSsao, kSsaoAo, kSsaoBlur };
+    Ssao ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
+                  int eyeW, int eyeH) const;
+    void beginSkip(ID3D11DeviceContext* ctx);  // m_mutex held
+    void endSkip(ID3D11DeviceContext* ctx);    // m_mutex held
     int eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how);  // m_mutex held
     void setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv);
     void releaseMasks();
@@ -137,6 +148,14 @@ private:
     std::atomic<bool> m_wanted{false};
     std::atomic<int> m_ctxOn{0};
     std::atomic<bool> m_arrayTargets{true};
+    // [effects]: SSAO foveated / skipped. m_skipCtx: the context on which a
+    // skipped pass is bound right now (its draws get a 1x1 viewport).
+    std::atomic<bool> m_ssaoFoveate{false}, m_ssaoOff{false};
+    std::atomic<ID3D11DeviceContext*> m_skipCtx{nullptr};
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> m_skipRtv;  // set to "no occlusion" when the pass ends
+    D3D11_VIEWPORT m_appVp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
+    UINT m_appVpCount = 0;
+    bool m_ssaoLogged = false;
 
     Config m_cfg;
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes

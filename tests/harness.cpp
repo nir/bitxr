@@ -266,6 +266,9 @@ int main(int argc, char** argv) {
     const bool binoMode = getenv("OXRING_HARNESS_BINOCULAR") != nullptr;
     // OXRING_HARNESS_CYCLE (with OXRING_HARNESS_VRS): switches vrs_cycle on live.
     const bool cycleMode = getenv("OXRING_HARNESS_CYCLE") != nullptr;
+    // OXRING_HARNESS_SSAO (with OXRING_HARNESS_VRS): [effects] ssao_foveate and
+    // ssao_off on a DCS-style half-size SSAO pass, switched on live.
+    const bool ssaoMode = getenv("OXRING_HARNESS_SSAO") != nullptr;
     auto writeIni = [&](int trace, int dump = 0, bool binocular = false, const char* extra = "") {
         FILE* f = fopen(timingIni.c_str(), "w");
         fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
@@ -274,7 +277,7 @@ int main(int argc, char** argv) {
         if (binocular) fprintf(f, "\n[mask.binocular]\nnear=0.35\n");
         fclose(f);
     };
-    if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode || cycleMode) {
+    if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
         writeIni(0);
         SetEnvironmentVariableA("OXRING_CONFIG", timingIni.c_str());
     }
@@ -787,6 +790,141 @@ int main(int argc, char** argv) {
                    lh, lv, ph, pv2);
             CHECK(lh > 0.95 && lv > 0.95, "drawing order: left pass did not get the left eye's rings");
             CHECK(ph < 0.05 && pv2 < 0.05, "drawing order: pass after the left image did not get the right eye's rings");
+        }
+
+        // SSAO as DCS draws it: [R8 + R16F] at half the eye size, no depth buffer,
+        // viewport set after the bind. ssao_foveate: full rate in the eye mask's
+        // full-rate area, 2x2 elsewhere (also in the 1x2 mid ring). ssao_off: the
+        // draw shades nothing, the R8 target ends up white (no occlusion) and the
+        // app's viewport is back once the next pass is bound.
+        if (ssaoMode && !doubleWide) {
+            const int hw = (int)sw / 2, hh = (int)sh / 2;
+            const char* ssrc = R"(
+                float4 vs(uint id : SV_VertexID) : SV_Position {
+                    float2 uv = float2((id << 1) & 2, id & 2);
+                    return float4(uv * float2(2, -2) + float2(-1, 1), 0.5, 1);
+                }
+                struct O { float ao : SV_Target0; float d : SV_Target1; };
+                O ps(float4 pos : SV_Position) {
+                    O o;
+                    o.ao = frac(sin(dot(pos.xy, float2(12.9898, 78.233))) * 43758.5453);
+                    o.d = o.ao;
+                    return o;
+                })";
+            ComPtr<ID3DBlob> sv, sp, se;
+            D3DCompile(ssrc, strlen(ssrc), nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &sv, &se);
+            D3DCompile(ssrc, strlen(ssrc), nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &sp, &se);
+            ComPtr<ID3D11VertexShader> svs;
+            ComPtr<ID3D11PixelShader> sps;
+            g_device->CreateVertexShader(sv->GetBufferPointer(), sv->GetBufferSize(), nullptr, &svs);
+            g_device->CreatePixelShader(sp->GetBufferPointer(), sp->GetBufferSize(), nullptr, &sps);
+            D3D11_TEXTURE2D_DESC hd = {};
+            hd.Width = hw;
+            hd.Height = hh;
+            hd.MipLevels = 1;
+            hd.ArraySize = 1;
+            hd.Format = DXGI_FORMAT_R8_UNORM;
+            hd.SampleDesc.Count = 1;
+            hd.BindFlags = D3D11_BIND_RENDER_TARGET;
+            ComPtr<ID3D11Texture2D> aoTex, dTex, stage;
+            g_device->CreateTexture2D(&hd, nullptr, &aoTex);
+            hd.Format = DXGI_FORMAT_R16_FLOAT;
+            g_device->CreateTexture2D(&hd, nullptr, &dTex);
+            hd.Format = DXGI_FORMAT_R8_UNORM;
+            hd.BindFlags = 0;
+            hd.Usage = D3D11_USAGE_STAGING;
+            hd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            g_device->CreateTexture2D(&hd, nullptr, &stage);
+            ComPtr<ID3D11RenderTargetView> aoRtv, dRtv;
+            g_device->CreateRenderTargetView(aoTex.Get(), nullptr, &aoRtv);
+            g_device->CreateRenderTargetView(dTex.Get(), nullptr, &dRtv);
+            const D3D11_VIEWPORT hvp = {0, 0, (float)hw, (float)hh, 0, 1};
+            auto ssaoPass = [&]() {
+                ID3D11RenderTargetView* r[2] = {aoRtv.Get(), dRtv.Get()};
+                g_ctx->OMSetRenderTargets(2, r, nullptr);
+                g_ctx->RSSetViewports(1, &hvp);
+                g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                g_ctx->IASetInputLayout(nullptr);
+                g_ctx->VSSetShader(svs.Get(), nullptr, 0);
+                g_ctx->PSSetShader(sps.Get(), nullptr, 0);
+                g_ctx->Draw(3, 0);
+                ID3D11RenderTargetView* none = nullptr;
+                g_ctx->OMSetRenderTargets(1, &none, nullptr);
+                std::vector<uint8_t> out((size_t)hw * hh);
+                g_ctx->CopyResource(stage.Get(), aoTex.Get());
+                D3D11_MAPPED_SUBRESOURCE m;
+                if (SUCCEEDED(g_ctx->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                    for (int y = 0; y < hh; y++) memcpy(&out[(size_t)y * hw], (uint8_t*)m.pData + (size_t)y * m.RowPitch, hw);
+                    g_ctx->Unmap(stage.Get(), 0);
+                }
+                return out;
+            };
+            auto same8 = [&](const std::vector<uint8_t>& p, int x0, int y0, int n, double& horiz, double& vert) {
+                x0 = std::clamp(x0, 0, hw - n - 1) & ~1;
+                y0 = std::clamp(y0, 0, hh - n - 1) & ~1;
+                int hs = 0, vsm = 0, cnt = 0;
+                for (int y = y0; y < y0 + n; y += 2)
+                    for (int x = x0; x < x0 + n; x += 2) {
+                        hs += p[(size_t)y * hw + x] == p[(size_t)y * hw + x + 1];
+                        vsm += p[(size_t)y * hw + x] == p[(size_t)(y + 1) * hw + x];
+                        cnt++;
+                    }
+                horiz = double(hs) / cnt;
+                vert = double(vsm) / cnt;
+            };
+            auto settle = [&](const char* extra) {
+                writeIni(0, 0, false, extra);
+                for (int i = 0; i < 12; i++) {
+                    Sleep(100);
+                    XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                    xrBeginFrame(session, &fbi);
+                    XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                    xrEndFrame(session, &fei);
+                }
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+            };
+            auto endFrame = [&]() {
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                xrEndFrame(session, &fei);
+            };
+            double sch, scv, smh, smv, skh, skv;
+            // Stock: full rate everywhere.
+            settle("");
+            auto sp0 = ssaoPass();
+            same8(sp0, 0, 0, 32, skh, skv);
+            printf("ssao stock: corner %.2f/%.2f (expect 0/0)\n", skh, skv);
+            CHECK(skh < 0.05 && skv < 0.05, "ssao: stock pass got VRS");
+            endFrame();
+            // Foveated.
+            settle("[effects]\nssao_foveate=1\n");
+            drawPass(true);  // as in DCS, an eye pass first: it tells which eye the SSAO pass is for
+            auto sp1 = ssaoPass();
+            same8(sp1, ecx / 2 - 16, ecy / 2 - 16, 32, sch, scv);
+            same8(sp1, (ecx - midPx) / 2 - 16, ecy / 2 - 16, 32, smh, smv);
+            same8(sp1, 0, 0, 32, skh, skv);
+            printf("ssao foveated: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 1/1), corner %.2f/%.2f "
+                   "(expect 1/1)\n", sch, scv, smh, smv, skh, skv);
+            CHECK(sch < 0.05 && scv < 0.05, "ssao foveated: centre is not full rate");
+            CHECK(smh > 0.95 && smv > 0.95, "ssao foveated: mid ring is not 2x2");
+            CHECK(skh > 0.95 && skv > 0.95, "ssao foveated: corner is not 2x2");
+            endFrame();
+            // Off (wins over foveated).
+            settle("[effects]\nssao_foveate=1\nssao_off=1\n");
+            auto sp2 = ssaoPass();
+            size_t white = 0;
+            for (uint8_t v : sp2) white += v == 255;
+            D3D11_VIEWPORT back[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+            UINT nb = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+            g_ctx->RSGetViewports(&nb, back);
+            const bool vpBack = nb == 1 && back[0].Width == hvp.Width && back[0].Height == hvp.Height;
+            printf("ssao off: %.4f of the AO target white (expect 1), app viewport back %d (expect 1)\n",
+                   double(white) / sp2.size(), vpBack);
+            CHECK(white == sp2.size(), "ssao off: AO target not all white");
+            CHECK(vpBack, "ssao off: the app's viewport was not restored");
+            endFrame();
+            settle("");
+            endFrame();
         }
 
         // Binocular mask, switched on live. Rings are in viewing directions from

@@ -17,6 +17,7 @@
 
 extern "C" size_t oxring_vtbl_OMSetRenderTargets(void);
 extern "C" size_t oxring_vtbl_OMSetRenderTargetsAndUnorderedAccessViews(void);
+extern "C" size_t oxring_vtbl_RSSetViewports(void);
 
 namespace oxring {
 
@@ -45,6 +46,7 @@ using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceConte
                                                                ID3D11RenderTargetView* const*, ID3D11DepthStencilView*,
                                                                UINT, UINT, ID3D11UnorderedAccessView* const*,
                                                                const UINT*);
+using PFN_RSSetViewports = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*);
 
 // One variant can call another, so only the outermost hook on a thread reports.
 thread_local int t_depth = 0;
@@ -54,7 +56,8 @@ struct Variant {
     void* target = nullptr;  // function in d3d11.dll
     void* orig = nullptr;    // MinHook trampoline
 };
-Variant g_rt[kMaxVariants], g_rtuav[kMaxVariants];
+Variant g_rt[kMaxVariants], g_rtuav[kMaxVariants], g_vp[kMaxVariants];
+thread_local int t_vpDepth = 0;
 std::mutex g_hookMutex;
 bool g_mhReady = false;
 
@@ -78,6 +81,23 @@ void STDMETHODCALLTYPE hookRTUAV(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderT
         Vrs::get().onSetRenderTargets(ctx, n, rtvs, dsv);
 }
 
+// While a skipped pass is bound (ssao_off), the app's viewports are
+// remembered and a 1x1 viewport set instead: its draws shade one pixel.
+template <int I>
+void STDMETHODCALLTYPE hookVP(ID3D11DeviceContext* ctx, UINT n, const D3D11_VIEWPORT* vps) {
+    auto orig = reinterpret_cast<PFN_RSSetViewports>(g_vp[I].orig);
+    t_vpDepth++;
+    if (!t_bypass && t_vpDepth == 1 && Vrs::get().onSetViewports(ctx, n, vps)) {
+        const D3D11_VIEWPORT one = {0, 0, 1, 1, 0, 1};
+        orig(ctx, 1, &one);
+    } else {
+        orig(ctx, n, vps);
+    }
+    t_vpDepth--;
+}
+
+void* const kVPHooks[kMaxVariants] = {(void*)hookVP<0>, (void*)hookVP<1>, (void*)hookVP<2>,
+                                      (void*)hookVP<3>, (void*)hookVP<4>, (void*)hookVP<5>};
 void* const kRTHooks[kMaxVariants] = {(void*)hookRT<0>, (void*)hookRT<1>, (void*)hookRT<2>,
                                       (void*)hookRT<3>, (void*)hookRT<4>, (void*)hookRT<5>};
 void* const kRTUAVHooks[kMaxVariants] = {(void*)hookRTUAV<0>, (void*)hookRTUAV<1>, (void*)hookRTUAV<2>,
@@ -113,6 +133,7 @@ bool hookContext(ID3D11DeviceContext* ctx) {
     void** vtbl = *reinterpret_cast<void***>(ctx);
     void* rt = vtbl[oxring_vtbl_OMSetRenderTargets()];
     void* rtuav = vtbl[oxring_vtbl_OMSetRenderTargetsAndUnorderedAccessViews()];
+    void* vp = vtbl[oxring_vtbl_RSSetViewports()];
     std::lock_guard lock(g_hookMutex);
     if (!g_mhReady) {
         MH_STATUS st = MH_Initialize();
@@ -127,6 +148,7 @@ bool hookContext(ID3D11DeviceContext* ctx) {
                            reinterpret_cast<LPCWSTR>(&hookContext), &self);
     }
     bool ok = hookVariant(g_rt, kRTHooks, rt, "OMSetRenderTargets");
+    ok = hookVariant(g_vp, kVPHooks, vp, "RSSetViewports") && ok;
     return hookVariant(g_rtuav, kRTUAVHooks, rtuav, "OMSetRenderTargetsAndUnorderedAccessViews") && ok;
 }
 
@@ -199,6 +221,8 @@ void Vrs::shutdown() {
     std::lock_guard lock(m_mutex);
     m_ctx.clear();
     m_ctxOn = 0;
+    m_skipCtx = nullptr;
+    m_skipRtv.Reset();
     m_timing = false;
     releaseTiming();
     m_imageEye.clear();
@@ -238,6 +262,8 @@ void Vrs::configure(const Config& cfg) {
     m_cycleSec = cfg.vrsCycleSec;
     m_cycling.store(cfg.vrsCycle);
     m_skipping.store(!cfg.vrsSkip.empty());
+    m_ssaoFoveate.store(cfg.ssaoFoveate);
+    m_ssaoOff.store(cfg.ssaoOff);
     if (shape) m_version++;
 }
 
@@ -357,8 +383,7 @@ int Vrs::eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how) {
 
 // Logs the share of each rate per eye and saves the mask as a PNG next to the
 // log, so a mask can be checked without the headset.
-void Vrs::reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind) {
-    const char* mode = "binocular";
+void Vrs::reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind, const char* mode) {
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int split = kind == kPair ? (w / 2 + T - 1) / T : tw;  // first tile column of the right eye
     for (int part = 0; part < (kind == kPair ? 2 : 1); part++) {
@@ -381,7 +406,15 @@ void Vrs::reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int 
     dumpMaskPng(px, tw, th, 4, logDir() + name);
 }
 
-void Vrs::fill(Mask& m, int w, int h, int kind) {
+void Vrs::fill(Mask& m, int w, int h, int kindIn) {
+    // The SSAO mask: the eye mask's full-rate region, 2x2 everywhere else.
+    const bool soft = (kindIn & kSoft) != 0;
+    const int kind = kindIn & 3;
+    Config cfg = m_cfg;
+    if (soft) {
+        cfg.vrsMid = cfg.vrsFar = VrsRing::k2x2;
+        cfg.vrsEdge = 90.0f;
+    }
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int tw = (w + T - 1) / T, th = (h + T - 1) / T;
     std::vector<uint8_t> px((size_t)tw * th);
@@ -390,12 +423,12 @@ void Vrs::fill(Mask& m, int w, int h, int kind) {
         memcpy(geo.tan, m_tan, sizeof(geo.tan));
         geo.ipd = m_ipd;
     }
-    buildMask(m_cfg, geo, px, tw, th, w, h, kind);
+    buildMask(cfg, geo, px, tw, th, w, h, kind);
     if (m_haveGeometry && !m_loggedBinocular) {
         m_loggedBinocular = true;
         logf("vrs: binocular mask, nose margin %.3f (tan) for %.2f m", 0.5f * m_ipd / m_cfg.vrsNear, m_cfg.vrsNear);
     }
-    reportMask(px, tw, th, w, kind);
+    reportMask(px, tw, th, w, kind, soft ? "ssao" : "binocular");
 
     if (!m.tex) {
         D3D11_TEXTURE2D_DESC td = {};
@@ -420,7 +453,7 @@ void Vrs::fill(Mask& m, int w, int h, int kind) {
             logf("vrs: CreateShadingRateResourceView failed (%d)", st);
             m.srrv = nullptr;
         }
-        logf("vrs: shading-rate image %dx%d tiles for %dx%d (%s)", tw, th, w, h,
+        logf("vrs: shading-rate image %dx%d tiles for %dx%d (%s%s)", tw, th, w, h, soft ? "SSAO, " : "",
              kind == kPair ? "side-by-side pair" : kind == kLeft ? "left eye" : "right eye");
     }
     ComPtr<ID3D11DeviceContext> ctx;
@@ -582,7 +615,8 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     const bool tracing = m_tracing.load(std::memory_order_relaxed);
     const bool timing = m_timing.load(std::memory_order_relaxed);
     if (!tracing && !timing && !m_wanted.load(std::memory_order_relaxed) &&
-        m_ctxOn.load(std::memory_order_relaxed) == 0)
+        m_ctxOn.load(std::memory_order_relaxed) == 0 && !m_ssaoFoveate.load(std::memory_order_relaxed) &&
+        !m_ssaoOff.load(std::memory_order_relaxed) && !m_skipCtx.load(std::memory_order_relaxed))
         return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
     const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
@@ -681,6 +715,36 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     }
 
     std::lock_guard lock(m_mutex);
+    if (m_skipCtx.load(std::memory_order_relaxed) == ctx) endSkip(ctx);
+    // [effects] SSAO: its half-size passes skipped, or foveated with the soft mask.
+    const char* ssaoNote = "";
+    const char* ssaoDecision = nullptr;
+    bool ssaoOn = false;
+    const bool ssaoOff = m_ssaoOff.load(std::memory_order_relaxed);
+    const bool ssaoFov = m_ssaoFoveate.load(std::memory_order_relaxed);
+    if (ssaoOff || ssaoFov) {
+        if (Ssao kind = ssaoPass(n, rtvs, dsv, w, h, eyeW, eyeH)) {
+            if (!m_ssaoLogged) {
+                m_ssaoLogged = true;
+                logf("effects: SSAO %s pass found, %dx%d", kind == kSsaoAo ? "AO" : "blur", w, h);
+            }
+            if (ssaoOff) {
+                m_skipRtv = rtvs[0];
+                beginSkip(ctx);
+                ssaoNote = " SSAO skipped";
+                ssaoDecision = "off (SSAO skipped)";
+            } else if (ctx->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+                int eye = m_phaseOk ? m_phaseEye : m_lastEye;
+                Mask* m = maskFor(w, h, kSoft | eye);
+                if (m && m->srrv) {
+                    setRates(ctx, true, m->srrv);
+                    ssaoOn = true;
+                    ssaoNote = " SSAO foveated";
+                    ssaoDecision = eye ? "VRS on (SSAO foveated), right eye" : "VRS on (SSAO foveated), left eye";
+                }
+            }
+        }
+    }
     // A swapchain image bound as a target: the app is writing that eye's final
     // image, so (for the drawing-order rule) what follows is the next eye.
     if (want && tex && !m_imageEye.empty()) {
@@ -696,11 +760,12 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     }
     // Log the first eye-size binds after VRS starts, to see which passes get VRS.
     bool trace = !tracing && m_traced < 60 && want;
-    const char* decision = want ? (m_cfg.vrs ? (dsv ? "off (no mask yet)" : "off (no depth)") : "off (vrs=0)")
-                                : "off (not eye size)";
+    const char* decision = ssaoDecision ? ssaoDecision
+                           : want       ? (m_cfg.vrs ? (dsv ? "off (no mask yet)" : "off (no depth)") : "off (vrs=0)")
+                                        : "off (not eye size)";
     const char* eyeName = "";
     const char* how = "";
-    bool on = false;
+    bool on = ssaoOn;
     if (want && m_cfg.vrs && (dsv || !m_cfg.vrsRequireDepth)) {
         how = "pair";
         // Depth buffer (+ array slice) of this pass, to tell the eyes apart.
@@ -760,8 +825,9 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     if (tracing || timing) {
         if (timing) {
             char key[256];
-            snprintf(key, sizeof(key), "%s%dx%d x%d%s [%s] depth=[%s]%s%s", doubleWide ? "pair " : want ? "eye " : "",
-                     w, h, samples, slices, fmts, depth, names, on ? " VRS" : want ? " full rate" : "");
+            snprintf(key, sizeof(key), "%s%dx%d x%d%s [%s] depth=[%s]%s%s%s", doubleWide ? "pair " : want ? "eye " : "",
+                     w, h, samples, slices, fmts, depth, names, ssaoNote[0] ? "" : on ? " VRS" : want ? " full rate" : "",
+                     ssaoNote);
             stampBind(ctx, key);
         }
     }
@@ -779,6 +845,52 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     if (on) return;
     auto it = m_ctx.find(ctx);
     if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);
+}
+
+Vrs::Ssao Vrs::ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
+                        int eyeW, int eyeH) const {
+    // DCS: the AO pass writes [R8 AO + R16F] at half the eye size, its blur
+    // [R8] at the same size; neither has a depth buffer.
+    if (dsv || n < 1 || n > 2 || !rtvs || !rtvs[0] || eyeW <= 0) return kNotSsao;
+    if ((w != eyeW / 2 && w != (eyeW + 1) / 2) || (h != eyeH / 2 && h != (eyeH + 1) / 2)) return kNotSsao;
+    D3D11_RENDER_TARGET_VIEW_DESC rd;
+    rtvs[0]->GetDesc(&rd);
+    if (rd.Format != DXGI_FORMAT_R8_UNORM || rd.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D) return kNotSsao;
+    if (n == 1) return kSsaoBlur;
+    if (!rtvs[1]) return kNotSsao;
+    rtvs[1]->GetDesc(&rd);
+    return rd.Format == DXGI_FORMAT_R16_FLOAT ? kSsaoAo : kNotSsao;
+}
+
+void Vrs::beginSkip(ID3D11DeviceContext* ctx) {
+    Bypass bypass;
+    UINT count = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    ctx->RSGetViewports(&count, m_appVp);
+    m_appVpCount = count;
+    const D3D11_VIEWPORT one = {0, 0, 1, 1, 0, 1};
+    ctx->RSSetViewports(1, &one);
+    m_skipCtx.store(ctx, std::memory_order_relaxed);
+}
+
+void Vrs::endSkip(ID3D11DeviceContext* ctx) {
+    Bypass bypass;
+    m_skipCtx.store(nullptr, std::memory_order_relaxed);
+    ctx->RSSetViewports(m_appVpCount, m_appVp);
+    // The one pixel the pass did shade, and whatever was there before: no occlusion.
+    if (m_skipRtv) {
+        const float white[4] = {1, 1, 1, 1};
+        ctx->ClearRenderTargetView(m_skipRtv.Get(), white);
+        m_skipRtv.Reset();
+    }
+}
+
+bool Vrs::onSetViewports(ID3D11DeviceContext* ctx, UINT n, const D3D11_VIEWPORT* vps) {
+    if (m_skipCtx.load(std::memory_order_relaxed) != ctx) return false;
+    std::lock_guard lock(m_mutex);
+    if (m_skipCtx.load(std::memory_order_relaxed) != ctx) return false;
+    m_appVpCount = std::min<UINT>(n, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE);
+    if (vps && m_appVpCount) memcpy(m_appVp, vps, m_appVpCount * sizeof(D3D11_VIEWPORT));
+    return true;
 }
 
 }  // namespace oxring

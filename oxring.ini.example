@@ -112,3 +112,14 @@ center_y_deg=-13
 ; Nearest distance (metres) that matches in both eyes. Cockpit dials are
 ; around 0.35-0.8 m; smaller = more full-rate area towards the nose.
 near=0.35
+
+; ==================================================================== effects
+; DCS's screen-space effects, made cheaper outside the centre of the view. Live.
+[effects]
+; SSAO (ambient occlusion; on in DCS's graphics settings). DCS draws it as two
+; passes at half the eye size: the AO pass and its blur.
+; 1 = foveated: full rate inside the mask's inner_deg ring, 2x2 everywhere else.
+ssao_foveate=0
+; 1 = SSAO skipped everywhere, its result set to "no occlusion" (as if it were
+; off in DCS, without a restart). Wins over ssao_foveate.
+ssao_off=0

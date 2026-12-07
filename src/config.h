@@ -60,6 +60,13 @@ struct Config {
     // When this changes to 1, save one eye's image (before and after
     // downsampling) as PNG next to the log.
     int dumpFrame = 0;
+
+    // Screen-space effects ([effects], live). DCS's SSAO is two half-size
+    // passes (the AO pass and its blur). ssaoFoveate: full rate in the VRS
+    // mask's full-rate region, 2x2 elsewhere. ssaoOff: both passes skipped and
+    // their output set to "no occlusion" (wins over ssaoFoveate).
+    bool ssaoFoveate = false;
+    bool ssaoOff = false;
 };
 
 const char* toString(VrsRing r);
