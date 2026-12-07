@@ -135,14 +135,13 @@ Config loadConfig() {
     cfg.xOff = readString(file, L"x_off", "0", L"effects") != "0";
     cfg.ssaoShowBorder = readString(file, L"show_border", "0", L"effects") != "0";
     cfg.adaptive = readString(file, L"adaptive", "0", L"effects") != "0";
-    cfg.adaptiveOn = std::clamp((float)atof(readString(file, L"adaptive_on", "0.9", L"effects").c_str()), 0.3f, 2.0f);
-    {
-        // Default: 10 points under adaptive_on.
-        std::string off = readString(file, L"adaptive_off", "", L"effects");
-        cfg.adaptiveOff = std::clamp(off.empty() ? cfg.adaptiveOn - 0.1f : (float)atof(off.c_str()), 0.2f, cfg.adaptiveOn);
-    }
+    // Percent of the frame budget.
+    cfg.adaptiveOn =
+        std::clamp((float)atof(readString(file, L"adaptive_load_high", "95", L"effects").c_str()), 30.0f, 200.0f) / 100;
+    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "90", L"effects").c_str()) / 100,
+                                 0.2f, cfg.adaptiveOn);
     cfg.adaptiveQuietSec =
-        std::clamp((float)atof(readString(file, L"adaptive_quiet", "1", L"effects").c_str()), 0.1f, 30.0f);
+        std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "2", L"effects").c_str()), 0.1f, 30.0f);
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -177,10 +176,10 @@ Config loadConfig() {
     }
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
-    logf("config: ssao_foveate=%d ssao_off=%d x_foveate=%d x_off=%d show_border=%d adaptive=%d (on %.2f, off %.2f, "
+    logf("config: ssao_foveate=%d ssao_off=%d x_foveate=%d x_off=%d show_border=%d adaptive=%d (load high %.0f%%, low %.0f%%, "
          "quiet %.1fs)",
-         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, cfg.adaptive, cfg.adaptiveOn,
-         cfg.adaptiveOff, cfg.adaptiveQuietSec);
+         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, cfg.adaptive, 100 * cfg.adaptiveOn,
+         100 * cfg.adaptiveOff, cfg.adaptiveQuietSec);
     return cfg;
 }
 

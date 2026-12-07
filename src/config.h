@@ -73,14 +73,15 @@ struct Config {
     bool xOff = false;
     // Show the full-rate region's outer border in the headset as a blue line.
     bool ssaoShowBorder = false;
-    // Adaptive: while the GPU frame time stays above adaptiveOn x the display
-    // period (a few frames in a row), foveated SSAO and X step down one rate
-    // (full/2x2/4x4 -> 2x2/4x4/4x4); back up once it has stayed below
-    // adaptiveOff x the period for adaptiveQuietSec.
+    // Adaptive ([effects] adaptive_load_high/low in percent, adaptive_quiet_sec):
+    // when the running mean of the GPU frame time goes above adaptiveOn x the
+    // display period, foveated SSAO and X step down one rate (full/2x2/4x4 ->
+    // 2x2/4x4/4x4); back up once mean + the step-down's measured saving has
+    // stayed below adaptiveOff x the period for adaptiveQuietSec.
     bool adaptive = false;
-    float adaptiveOn = 0.90f;
-    float adaptiveOff = 0.80f;
-    float adaptiveQuietSec = 1.0f;
+    float adaptiveOn = 0.95f;
+    float adaptiveOff = 0.90f;
+    float adaptiveQuietSec = 2.0f;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;

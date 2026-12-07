@@ -951,7 +951,7 @@ int main(int argc, char** argv) {
                 xrBeginFrame(session, &fbi);
                 drawPass(true);
             };
-            const char* adaptiveIni = "[effects]\nssao_foveate=1\nadaptive=1\nadaptive_quiet=0.5\n";
+            const char* adaptiveIni = "[effects]\nssao_foveate=1\nadaptive=1\nadaptive_quiet_sec=0.5\n";
             g_periodNs = 1000;  // 1 us
             settle(adaptiveIni);
             endFrame();

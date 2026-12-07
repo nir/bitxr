@@ -563,7 +563,6 @@ void writeIni(App& a) {
     if (c.xOff != disk.xOff) writeKey(L"effects", L"x_off", c.xOff ? "1" : "0");
     if (c.ssaoShowBorder != disk.ssaoShowBorder) writeKey(L"effects", L"show_border", c.ssaoShowBorder ? "1" : "0");
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
-    if (std::fabs(c.adaptiveOn - disk.adaptiveOn) > 1e-3f) writeKey(L"effects", L"adaptive_on", fmt("%.2f", c.adaptiveOn).c_str());
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1082,11 +1081,12 @@ void pageEffects(App& a, float width) {
     // Home's DCS badge, while the layer has stepped down).
     const char* adaptiveTitle = "Adaptive";
     const ImVec2 adaptiveAt = ImGui::GetCursorScreenPos();
-    const bool adaptiveClicked =
-        switchRow("##adaptive", adaptiveTitle,
-                  "When the GPU load goes above the threshold, foveated SSAO and water get one step coarser; they go "
-                  "back after a quiet second.",
-                  c.adaptive, inner);
+    char adaptiveDesc[200];
+    snprintf(adaptiveDesc, sizeof(adaptiveDesc),
+             "When the GPU load goes above %.0f%% of the frame budget, foveated SSAO and water get one step coarser, "
+             "until full quality fits again under %.0f%%.",
+             100 * c.adaptiveOn, 100 * c.adaptiveOff);
+    const bool adaptiveClicked = switchRow("##adaptive", adaptiveTitle, adaptiveDesc, c.adaptive, inner);
     {
         const char* label = "PERFORMANCE MODE";
         const bool lit = c.adaptive && a.dcs && a.log.fresh && a.log.attached && a.log.performance;
@@ -1101,17 +1101,6 @@ void pageEffects(App& a, float width) {
         writeIni(a);
         a.status = c.adaptive ? "Adaptive is on." : "Adaptive is off.";
         if (c.adaptive && !fov) a.status += " It needs Foveate SSAO and water.";
-    }
-    ImGui::Dummy(ImVec2(0, S(2)));
-    float pct = std::round(c.adaptiveOn * 100.0f);
-    if (sliderRow(a, "GPU load threshold",
-                  "GPU load threshold: the GPU's average frame time as a share of the time it has per frame at your "
-                  "headset's refresh rate (13.9 ms at 72 Hz). Above it, Adaptive steps down; it steps back once the "
-                  "load has stayed 10 points lower for a second.",
-                  "##adaptiveon", &pct, 50.0f, 100.0f, "%.0f%%", inner)) {
-        c.adaptiveOn = std::round(pct) / 100.0f;
-        c.adaptiveOff = c.adaptiveOn - 0.1f;
-        a.pending = true;
     }
     divider(inner);
     if (switchRow("##ssaoborder", "Show mask in headset",
