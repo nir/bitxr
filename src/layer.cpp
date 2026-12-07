@@ -291,7 +291,8 @@ XrResult XRAPI_CALL hook_xrAcquireSwapchainImage(XrSwapchain swapchain, const Xr
 void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
     if (index >= sc.images.size()) return;
     const int w = (int)sc.info.width, h = (int)sc.info.height;
-    const bool tint = g.cfg.vrsDebug, border = g.cfg.ssaoShowBorder;
+    // The tint comes with the full detail area's border; the border also on its own.
+    const bool tint = g.cfg.vrsDebug, border = g.cfg.ssaoShowBorder || g.cfg.vrsDebug;
     ID3D11ShaderResourceView* mask =
         tint || border ? Vrs::get().maskSrvForImage(sc.images[index], w, h) : nullptr;
     // vrs_cycle's number only goes on the eye images (not on other swapchains,

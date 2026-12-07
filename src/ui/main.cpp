@@ -105,6 +105,8 @@ void applyTheme(const std::wstring& name) {
 // Debug tint colours per rate, as in the layer's overlay and mask PNGs.
 const ImU32 kRateColour[7] = {rgb(70, 74, 72),   rgb(64, 96, 230),  rgb(70, 186, 92), rgb(236, 206, 60),
                               rgb(240, 140, 40), rgb(240, 140, 40), rgb(240, 140, 40)};
+// The full detail area's border line, as the layer draws it in the headset.
+const ImU32 kBorderBlue = rgb(26, 115, 255);
 
 ImFont *g_body, *g_bodyBold, *g_title, *g_small;
 float g_scale = 1.0f;
@@ -637,9 +639,17 @@ void updatePreview(App& a) {
         for (int i = 0; i < 3; i++) a.share[e][i] = total ? float(100 * n[i] / total) : 0;
     }
     std::vector<uint32_t> rgba((size_t)tw * th);
+    // Full detail tiles within two tiles of a coarser one: the area's border,
+    // in the headset line's blue (two tiles: the preview shrinks it to ~2 px).
+    auto coarse = [&](int x, int y) { return x >= 0 && y >= 0 && x < tw && y < th && px[(size_t)y * tw + x] != k1x1; };
     for (size_t i = 0; i < px.size(); i++) {
         ImU32 col = kRateColour[px[i] < 7 ? px[i] : 6];
         int x = int(i % tw);
+        int y = int(i / tw);
+        bool edge = false;
+        for (int d = 1; d <= 2 && px[i] == k1x1; d++)
+            edge = edge || coarse(x - d, y) || coarse(x + d, y) || coarse(x, y - d) || coarse(x, y + d);
+        if (edge) col = kBorderBlue;
         if (x == split - 1 || x == split) col = kCard;  // gap between the eyes
         rgba[i] = col;  // ImU32 is ABGR = RGBA bytes in memory
     }
