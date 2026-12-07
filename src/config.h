@@ -67,6 +67,10 @@ struct Config {
     // their output set to "no occlusion" (wins over ssaoFoveate).
     bool ssaoFoveate = false;
     bool ssaoOff = false;
+    // DCS's SSS (screen-space shadows): one eye-size [R8] pass per eye, right
+    // after the G-buffer. Same modes as SSAO.
+    bool sssFoveate = false;
+    bool sssOff = false;
     // Show the full-rate region's outer border in the headset as a blue line.
     bool ssaoShowBorder = false;
 };

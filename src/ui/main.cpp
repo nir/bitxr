@@ -555,6 +555,8 @@ void writeIni(App& a) {
     if (c.vrsFar != disk.vrsFar) writeKey(sec, L"far_rate", toString(c.vrsFar));
     if (c.ssaoFoveate != disk.ssaoFoveate) writeKey(L"effects", L"ssao_foveate", c.ssaoFoveate ? "1" : "0");
     if (c.ssaoOff != disk.ssaoOff) writeKey(L"effects", L"ssao_off", c.ssaoOff ? "1" : "0");
+    if (c.sssFoveate != disk.sssFoveate) writeKey(L"effects", L"sss_foveate", c.sssFoveate ? "1" : "0");
+    if (c.sssOff != disk.sssOff) writeKey(L"effects", L"sss_off", c.sssOff ? "1" : "0");
     if (c.ssaoShowBorder != disk.ssaoShowBorder) writeKey(L"effects", L"show_border", c.ssaoShowBorder ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
@@ -1038,7 +1040,7 @@ bool switchRow(const char* id, const char* title, const char* desc, bool on, flo
     ImGui::SetCursorScreenPos(ImVec2(p0.x + inner - sw, p0.y + S(2)));
     bool clicked = toggle(id, on, true);
     ImGui::SetCursorScreenPos(end);
-    ImGui::Dummy(ImVec2(0, S(8)));
+    ImGui::Dummy(ImVec2(0, S(4)));
     return clicked;
 }
 
@@ -1049,17 +1051,14 @@ void pageEffects(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Effects");
     ImGui::PopFont();
-    softText("DCS's screen-space effects shade every pixel of both eyes, even at the edges of the view where you "
-             "hardly see them. These settings make them cheaper there.");
-    ImGui::Dummy(ImVec2(0, S(6)));
+    softText("DCS's screen-space effects, made cheaper at the edges of the view. Each needs the effect on in DCS.");
     divider(inner);
-    ImGui::Dummy(ImVec2(0, S(2)));
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted("SSAO");
     ImGui::PopFont();
-    softText("Ambient occlusion: the soft shadows in corners and creases. Turn it on in DCS's graphics settings for "
-             "these to matter.");
-    ImGui::Dummy(ImVec2(0, S(8)));
+    ImGui::SameLine(0, S(10));
+    softText("ambient occlusion, the soft shadows in corners and creases");
+    ImGui::Dummy(ImVec2(0, S(4)));
     if (switchRow("##ssaofov", "Foveated SSAO",
                   "Full detail in the Foveation page's full detail area, VRS x4 out to the VRS x4 ring's edge, VRS x16 "
                   "beyond it.", c.ssaoFoveate,
@@ -1076,9 +1075,31 @@ void pageEffects(App& a, float width) {
         writeIni(a);
         a.status = c.ssaoOff ? "SSAO is off." : c.ssaoFoveate ? "SSAO is on again, foveated." : "SSAO is on again.";
     }
+    divider(inner);
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("SSS");
+    ImGui::PopFont();
+    ImGui::SameLine(0, S(10));
+    softText("screen-space shadows, the small contact shadows under and between objects");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    if (switchRow("##sssfov", "Foveated SSS",
+                  "The same areas as foveated SSAO: full detail in the middle, VRS x4 and VRS x16 further out.",
+                  c.sssFoveate, inner)) {
+        c.sssFoveate = !c.sssFoveate;
+        writeIni(a);
+        a.status = c.sssFoveate ? "SSS is now foveated." : "SSS is back to full detail everywhere.";
+        if (c.sssOff) a.status += " (Turn off SSS is on, and wins.)";
+    }
+    if (switchRow("##sssoff", "Turn off SSS",
+                  "Skips SSS everywhere and saves its whole cost, as if it were off in DCS, without a restart.",
+                  c.sssOff, inner)) {
+        c.sssOff = !c.sssOff;
+        writeIni(a);
+        a.status = c.sssOff ? "SSS is off." : c.sssFoveate ? "SSS is on again, foveated." : "SSS is on again.";
+    }
+    divider(inner);
     if (switchRow("##ssaoborder", "Show border in headset",
-                  "Thin blue lines where foveated SSAO gets coarser: around the full detail area (to VRS x4) "
-                  "and at the VRS x4 ring's edge (to VRS x16). Turn it off before you fly.",
+                  "Blue lines where foveated SSAO and SSS get coarser (to VRS x4, then VRS x16). Turn it off to fly.",
                   c.ssaoShowBorder, inner)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
         writeIni(a);

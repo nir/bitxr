@@ -124,7 +124,11 @@ ssao_foveate=0
 ; 1 = SSAO skipped everywhere, its result set to "no occlusion" (as if it were
 ; off in DCS, without a restart). Wins over ssao_foveate.
 ssao_off=0
-; 1 = blue lines in the headset where foveated SSAO gets coarser: around the
+; SSS (screen-space shadows): one eye-size pass per eye, right after the
+; geometry pass. Same two modes as SSAO; sss_off wins.
+sss_foveate=0
+sss_off=0
+; 1 = blue lines in the headset where foveated SSAO/SSS get coarser: around the
 ; full-rate region (inner_deg, to 2x2) and at edge_deg (to 4x4). For tuning;
 ; needs vrs=1.
 show_border=0

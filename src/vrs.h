@@ -120,7 +120,8 @@ private:
     };
 
     // Mask kinds: one eye (left or right), or a side-by-side pair. kSoft +
-    // an eye: the SSAO mask (full rate where the eye mask is, 2x2 elsewhere).
+    // an eye: the SSAO/SSS mask (full rate where the eye mask is, 2x2 out to
+    // edge_deg, 4x4 beyond).
     enum Kind { kLeft = 0, kRight = 1, kPair = 2, kSoft = 4 };
     Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only
@@ -158,6 +159,9 @@ private:
     D3D11_VIEWPORT m_appVp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
     UINT m_appVpCount = 0;
     bool m_ssaoLogged = false;
+    std::atomic<bool> m_sssFoveate{false}, m_sssOff{false};
+    bool m_sssArmed = false;  // G-buffer pass seen, SSS pass (if any) not yet
+    bool m_sssLogged = false;
 
     Config m_cfg;
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes
