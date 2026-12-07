@@ -289,6 +289,7 @@ void Vrs::loadFrame(ID3D11DeviceContext* imm) {
         m_loadOn = true;
         m_loadMean = -1;
         m_quietSince = 0;
+        m_lastUp = 0;
         m_loadWindowStart = now;
         logf("effects: adaptive on; steps foveated SSAO/X down when the mean GPU frame time goes above %.0f%% of "
              "the display period, back after %.1f s below %.0f%%",
@@ -355,6 +356,14 @@ void Vrs::loadFrame(ID3D11DeviceContext* imm) {
     }
 }
 
+namespace {
+std::string fmtQuiet(unsigned long long ms) {
+    char b[64];
+    snprintf(b, sizeof(b), "; stepped up too soon, next step up after %.0f s quiet", ms / 1000.0);
+    return b;
+}
+}  // namespace
+
 void Vrs::loadResult(double ms, double budgetMs) {
     m_loadSum += ms;
     m_loadMax = std::max(m_loadMax, ms);
@@ -363,23 +372,38 @@ void Vrs::loadResult(double ms, double budgetMs) {
     // Running mean over about the last 10 frames: single spikes don't count.
     m_loadMean = m_loadMean < 0 ? ms : m_loadMean + 0.1 * (ms - m_loadMean);
     const double mean = m_loadMean;
+    const unsigned long long baseQuiet = (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f);
     if (!m_stepDown.load()) {
         if (mean > m_cfg.adaptiveOn * budgetMs) {
             m_stepDown = true;
             m_quietSince = 0;
-            logf("effects: performance mode on (GPU %.2f ms mean, %.0f%% of the %.2f ms budget)", mean,
-                 100 * mean / budgetMs, budgetMs);
+            m_meanAtDown = mean;
+            m_saving = -1;
+            m_downSince = now;
+            // Back down again soon after stepping up: wait longer before the next step up.
+            m_quietMs = m_lastUp && now - m_lastUp < 5000 ? std::min<unsigned long long>(m_quietMs * 2, 30000)
+                                                          : baseQuiet;
+            logf("effects: performance mode on (GPU %.2f ms mean, %.0f%% of the %.2f ms budget)%s", mean,
+                 100 * mean / budgetMs, budgetMs,
+                 m_quietMs > baseQuiet ? fmtQuiet(m_quietMs).c_str() : "");
         }
     } else {
         m_loadDownFrames++;
-        if (mean >= m_cfg.adaptiveOff * budgetMs) {
+        // The mean needs ~10 frames to settle after the switch; then the saving is known.
+        if (m_saving < 0 && now - m_downSince >= 500) {
+            m_saving = std::max(0.0, m_meanAtDown - mean);
+            logf("effects: performance mode saves %.2f ms (%.2f -> %.2f ms)", m_saving, m_meanAtDown, mean);
+        }
+        const double quality = mean + std::max(0.0, m_saving);  // what quality mode would cost now
+        if (m_saving < 0 || quality >= m_cfg.adaptiveOff * budgetMs) {
             m_quietSince = 0;
         } else if (!m_quietSince) {
             m_quietSince = now;
-        } else if (now - m_quietSince >= (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f)) {
+        } else if (now - m_quietSince >= m_quietMs) {
             m_stepDown = false;
-            logf("effects: performance mode off (GPU %.2f ms mean, under %.2f ms for %.1f s)", mean,
-                 m_cfg.adaptiveOff * budgetMs, (now - m_quietSince) / 1000.0);
+            m_lastUp = now;
+            logf("effects: performance mode off (GPU %.2f ms mean + %.2f ms saving, under %.2f ms for %.1f s)", mean,
+                 m_saving, m_cfg.adaptiveOff * budgetMs, (now - m_quietSince) / 1000.0);
         }
     }
 }

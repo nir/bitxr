@@ -190,6 +190,12 @@ private:
     std::deque<LoadFrame> m_loadPending;
     std::vector<LoadFrame> m_loadFree;
     double m_loadMean = -1;  // running mean of the GPU frame time (ms); < 0: none yet
+    // While stepped down: what quality mode would cost is the current mean plus
+    // the saving measured when stepping down (mean before minus mean once
+    // settled), so the step-down's own saving doesn't switch it back.
+    double m_meanAtDown = 0, m_saving = -1;  // ms; m_saving < 0: not measured yet
+    unsigned long long m_downSince = 0, m_lastUp = 0;
+    unsigned long long m_quietMs = 1000;  // doubles (to 30 s) when it steps down again soon after stepping up
     unsigned long long m_quietSince = 0;  // 0: not quiet
     // Per stats interval: GPU time sum/count and frames stepped down.
     double m_loadSum = 0, m_loadMax = 0;

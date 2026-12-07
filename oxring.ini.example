@@ -135,9 +135,11 @@ show_border=0
 ; 1 = adaptive: when the running mean of the GPU frame time (about the last
 ; 10 frames) goes above adaptive_on x the display period (the frame budget at
 ; the headset's refresh rate), foveated SSAO and X get one rate coarser (full
-; rate -> 2x2, 2x2 -> 4x4); they go back once the mean has stayed below
-; adaptive_off x the period for adaptive_quiet seconds. adaptive_off defaults
-; to adaptive_on - 0.1. The log says "effects: performance mode on/off", and
+; rate -> 2x2, 2x2 -> 4x4). They go back once the mean plus the saving the
+; step-down was measured to give (so what full quality would cost) has stayed
+; below adaptive_off x the period for adaptive_quiet seconds; that wait doubles
+; (up to 30 s) each time it steps down again within 5 s of going back.
+; adaptive_off defaults to adaptive_on - 0.1. The log says "effects: performance mode on/off", and
 ; the settings app lights a badge. The GPU time runs from the frame's first
 ; render-target bind to xrEndFrame, so when the CPU is the bottleneck it reads
 ; high.
