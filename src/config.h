@@ -63,7 +63,7 @@ struct Config {
 
     // Screen-space effects ([effects], live). DCS's SSAO is two half-size
     // passes (the AO pass and its blur). ssaoFoveate: full rate in the VRS
-    // mask's full-rate region, 2x2 elsewhere. ssaoOff: both passes skipped and
+    // mask's full-rate region, 2x2 out to edge_deg, 4x4 beyond. ssaoOff: both passes skipped and
     // their output set to "no occlusion" (wins over ssaoFoveate).
     bool ssaoFoveate = false;
     bool ssaoOff = false;

@@ -903,11 +903,27 @@ int main(int argc, char** argv) {
             same8(sp1, ecx / 2 - 16, ecy / 2 - 16, 32, sch, scv);
             same8(sp1, (ecx - midPx) / 2 - 16, ecy / 2 - 16, 32, smh, smv);
             same8(sp1, 0, 0, 32, skh, skv);
-            printf("ssao foveated: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 1/1), corner %.2f/%.2f "
-                   "(expect 1/1)\n", sch, scv, smh, smv, skh, skv);
+            // Share of 4x4 blocks whose 16 pixels are all the same (4x4 rate).
+            auto uniform4 = [&](const std::vector<uint8_t>& p, int x0, int y0, int n) {
+                x0 = std::clamp(x0, 0, hw - n - 1) & ~3;
+                y0 = std::clamp(y0, 0, hh - n - 1) & ~3;
+                int same = 0, cnt = 0;
+                for (int y = y0; y < y0 + n; y += 4)
+                    for (int x = x0; x < x0 + n; x += 4) {
+                        bool all = true;
+                        for (int j = 0; j < 16; j++)
+                            all = all && p[(size_t)(y + j / 4) * hw + x + j % 4] == p[(size_t)y * hw + x];
+                        same += all;
+                        cnt++;
+                    }
+                return double(same) / cnt;
+            };
+            const double mid4 = uniform4(sp1, (ecx - midPx) / 2 - 16, ecy / 2 - 16, 32), corner4 = uniform4(sp1, 0, 0, 32);
+            printf("ssao foveated: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 1/1) 4x4 %.2f (expect 0), "
+                   "corner 4x4 %.2f (expect 1)\n", sch, scv, smh, smv, mid4, corner4);
             CHECK(sch < 0.05 && scv < 0.05, "ssao foveated: centre is not full rate");
-            CHECK(smh > 0.95 && smv > 0.95, "ssao foveated: mid ring is not 2x2");
-            CHECK(skh > 0.95 && skv > 0.95, "ssao foveated: corner is not 2x2");
+            CHECK(smh > 0.95 && smv > 0.95 && mid4 < 0.05, "ssao foveated: mid ring is not 2x2");
+            CHECK(skh > 0.95 && skv > 0.95 && corner4 > 0.95, "ssao foveated: corner is not 4x4");
             endFrame();
             // Off (wins over foveated).
             settle("[effects]\nssao_foveate=1\nssao_off=1\n");

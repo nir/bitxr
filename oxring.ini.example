@@ -118,7 +118,8 @@ near=0.35
 [effects]
 ; SSAO (ambient occlusion; on in DCS's graphics settings). DCS draws it as two
 ; passes at half the eye size: the AO pass and its blur.
-; 1 = foveated: full rate inside the mask's inner_deg ring, 2x2 everywhere else.
+; 1 = foveated: full rate inside the mask's inner_deg ring, 2x2 out to edge_deg,
+; 4x4 beyond it.
 ssao_foveate=0
 ; 1 = SSAO skipped everywhere, its result set to "no occlusion" (as if it were
 ; off in DCS, without a restart). Wins over ssao_foveate.

@@ -407,13 +407,14 @@ void Vrs::reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int 
 }
 
 void Vrs::fill(Mask& m, int w, int h, int kindIn) {
-    // The SSAO mask: the eye mask's full-rate region, 2x2 everywhere else.
+    // The SSAO mask: the eye mask's full-rate region, 2x2 across its two middle
+    // rings, 4x4 beyond edge_deg (as in the eye mask; edge_deg=90: none).
     const bool soft = (kindIn & kSoft) != 0;
     const int kind = kindIn & 3;
     Config cfg = m_cfg;
     if (soft) {
         cfg.vrsMid = cfg.vrsFar = VrsRing::k2x2;
-        cfg.vrsEdge = 90.0f;
+        cfg.vrsEdgeRate = VrsRing::k4x4;
     }
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int tw = (w + T - 1) / T, th = (h + T - 1) / T;

@@ -1061,7 +1061,8 @@ void pageEffects(App& a, float width) {
              "these to matter.");
     ImGui::Dummy(ImVec2(0, S(8)));
     if (switchRow("##ssaofov", "Foveated SSAO",
-                  "Full detail in the Foveation page's full detail area, VRS x4 everywhere else.", c.ssaoFoveate,
+                  "Full detail in the Foveation page's full detail area, VRS x4 out to the VRS x4 ring's edge, VRS x16 "
+                  "beyond it.", c.ssaoFoveate,
                   inner)) {
         c.ssaoFoveate = !c.ssaoFoveate;
         writeIni(a);
