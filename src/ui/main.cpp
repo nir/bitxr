@@ -732,12 +732,15 @@ void pageHome(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("BitXR");
     ImGui::PopFont();
-    softText("BitXR is an OpenXR layer that adds soft foveated rendering to DCS in VR. Unlike Quad Views, it never "
-             "lowers the resolution, so geometry edges stay sharp everywhere. Toward the edges of your view it uses "
-             "Variable Rate Shading (VRS) to shade less often, which softens textures and surfaces where the lenses "
-             "blur anyway. Think of it as MSAA in reverse: MSAA x4 checks edges four times per shaded pixel, while "
-             "VRS x4 shades once for four pixels. That saves about 5 to 10% of GPU load, for a flight with fewer stutters, "
-             "or room for a higher resolution or better graphics settings.");
+    softText("BitXR is an OpenXR layer that adds soft foveated rendering to DCS in VR. It shades the centre of your view "
+             "in full detail and, moving outward, shades the scene, the water and SSAO (when enabled in DCS) in "
+             "progressively larger blocks of pixels using Variable Rate Shading (VRS). Unlike Quad Views, it never "
+             "lowers the resolution, so outlines stay sharp everywhere, and only textures and shading soften toward the "
+             "periphery. Think of it as MSAA in reverse: MSAA x4 checks edges four times per shaded pixel, while VRS x4 "
+             "shades once for four pixels.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    softText("BitXR saves 5 to 10% of GPU load, or up to 20% when SSAO is enabled in DCS, for a flight with fewer "
+             "stutters, or room for a higher resolution or better graphics settings.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
     if (!a.reg.found) {
