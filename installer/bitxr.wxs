@@ -13,7 +13,7 @@
     bitxr.ini (only if there is none; kept on uninstall),
   the OpenXR implicit layer value, a BitXR Start menu shortcut, and its own
   Apps & features entry. HKCU\Software\BitXR marks the install, so the app
-  (either variant) shows "Installed by the BitXR installer" and doesn't
+  (either variant) shows "Installed by the BitXR MSI installer" and doesn't
   install or uninstall itself.
 
   Taking over a self-installed BitXR: its files are overwritten (REINSTALLMODE

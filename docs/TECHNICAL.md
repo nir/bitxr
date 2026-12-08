@@ -129,7 +129,7 @@ Each release has two variants:
   installs it from Home.
 - **`BitXR-<version>.msi`**, a Windows Installer package. Its app is built with
   `-DBITXR_MSI=ON`: no embedded layer, no Install, Update or Uninstall (Home
-  says "Installed by the BitXR installer"), no `--uninstall`.
+  says "Installed by the BitXR MSI installer"), no `--uninstall`.
 
 ```bat
 build.bat msi
@@ -180,7 +180,7 @@ your user account:
 The MSI installs the same files, value and shortcut in the same places, per
 user and without admin rights, plus `HKCU\Software\BitXR`, which marks an MSI
 install. With that key present, either variant of the app shows "Installed by
-the BitXR installer" on Home and refuses to install or uninstall: updates come
+the BitXR MSI installer" on Home and refuses to install or uninstall: updates come
 from a newer MSI (a major upgrade), removal from Apps & features. The MSI also
 takes over a self-installed BitXR: it overwrites its files (`REINSTALLMODE=emus`,
 so the same version too), removes its Apps & features entry and replaces its

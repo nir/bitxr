@@ -758,11 +758,11 @@ void pageHome(App& a, float width) {
         const char* desc;
         if (!a.reg.found) {
             snprintf(title, sizeof(title), "Not installed");
-            desc = "Run the BitXR installer to install the layer and this app.";
+            desc = "Run the BitXR MSI installer to install the layer and this app.";
         } else {
             const std::string& iv = a.inst.installedVersion;
             snprintf(title, sizeof(title), iv.empty() ? "Installed" : "Installed, version %s", iv.c_str());
-            desc = "Installed by the BitXR installer. To update, run a newer installer. To uninstall, use Windows' "
+            desc = "Installed by the BitXR MSI installer. To update, run a newer MSI installer. To uninstall, use Windows' "
                    "Apps & features.";
         }
         buttonRow("##manage", title, desc, nullptr, 0, false, inner);
@@ -823,7 +823,7 @@ void pageHome(App& a, float width) {
                                    : "DCS is running without the BitXR layer.");
         else
             snprintf(line, sizeof(line), "%s",
-                     !a.reg.found    ? (kMsiBuild ? "The BitXR OpenXR layer isn't installed yet. Run the BitXR installer."
+                     !a.reg.found    ? (kMsiBuild ? "The BitXR OpenXR layer isn't installed yet. Run the BitXR MSI installer."
                                                   : "The BitXR OpenXR layer isn't installed yet. Install it above.")
                      : a.reg.enabled ? "The layer is enabled. DCS loads it the next time it starts."
                                      : "The layer is disabled. DCS will start without it.");
@@ -910,7 +910,7 @@ void layerNotice(const App& a) {
     if (a.reg.found && a.reg.enabled) return;
     const char* title = a.reg.found ? "The BitXR OpenXR layer is disabled" : "The BitXR OpenXR layer isn't installed";
     const char* line = a.reg.found ? "Enable it on Home to use these settings."
-                       : kMsiBuild ? "Run the BitXR installer to use these settings."
+                       : kMsiBuild ? "Run the BitXR MSI installer to use these settings."
                                    : "Install it on Home to use these settings.";
     ImGui::PushFont(g_bodyBold);
     ImVec2 ts = ImGui::CalcTextSize(title);
