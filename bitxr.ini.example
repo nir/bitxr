@@ -12,10 +12,12 @@ apps=DCS
 stats_interval_sec=0
 
 ; ---------------------------------------------------------------- foveated VRS
-; NVIDIA only (Turing or newer). DCS's main eye passes are shaded at full rate
-; in the centre and at coarser rates towards the edges. The idea: turn MSAA
-; off, raise DCS pixel density in game, and let VRS pay for it in the periphery.
-; VRS never changes resolution: DCS's PD alone decides it.
+; NVIDIA only (Turing or newer). DCS's main eye passes (the scene) are shaded at
+; full rate in the centre and at coarser rates towards the edges. SSAO and water
+; get the same treatment, switched separately, in [effects] below. The idea:
+; turn MSAA off, raise DCS pixel density in game, and let VRS pay for it in the periphery.
+; VRS never changes resolution: DCS's PD alone decides it. vrs= is the scene
+; only.
 ; A render pass gets VRS when its render target is exactly the per-eye image
 ; size (or a side-by-side pair) and, with vrs_require_depth=1, it has a depth
 ; buffer. Shadows, UI and most post-processing don't match and stay at 1x1.

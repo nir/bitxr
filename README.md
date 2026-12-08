@@ -2,16 +2,18 @@
 
 **Soft foveated rendering for DCS World in VR.**
 
-BitXR is an OpenXR layer that adds soft foveated rendering to DCS in VR.
-Unlike Quad Views, it never lowers the resolution, so geometry edges stay sharp
-everywhere. Toward the edges of your view it uses Variable Rate Shading (VRS) to
-shade less often, which softens textures and surfaces where the lenses blur
-anyway.
+BitXR is an OpenXR layer that adds soft foveated rendering to DCS in VR. It
+shades the centre of your view in full detail and, moving outward, shades the
+scene, the water and SSAO (when enabled in DCS) in progressively larger blocks
+of pixels using Variable Rate Shading (VRS). Unlike Quad Views, it never lowers
+the resolution, so outlines stay sharp everywhere, and only textures and
+shading soften toward the periphery. Think of it as MSAA in reverse: MSAA x4
+checks edges four times per shaded pixel, while VRS x4 shades once for four
+pixels.
 
-Think of it as MSAA in reverse: MSAA x4 checks edges four times per shaded
-pixel, while VRS x4 shades once for four pixels. That saves about 5 to 10% of
-GPU load, for a flight with fewer stutters, or room for a higher resolution or
-better graphics settings.
+BitXR saves 5 to 10% of GPU load, or up to 20% when SSAO is enabled in DCS,
+for a flight with fewer stutters, or room for a higher resolution or better
+graphics settings.
 
 ## What you need
 
@@ -52,13 +54,17 @@ the next time it starts.
 
 - **No VRS (full detail area):** the centre, shaded as usual.
 - **VRS x2:** a ring around it, shaded at half the rate.
-- **VRS x4 (least work area):** the rest, shaded at a quarter of the rate.
+- **VRS x4:** the next ring, shaded at a quarter of the rate.
+- **VRS x16 (least work area):** the rest, at the edges of the view you hardly
+  see in the headset.
 
 The sliders:
 
 - **Full detail:** size of the full detail area. Larger looks sharper, smaller
   saves more GPU time.
-- **VRS x2:** outer edge of the VRS x2 area. Everything beyond it is VRS x4.
+- **VRS x2:** outer edge of the VRS x2 area.
+- **VRS x4:** outer edge of the VRS x4 area. Everything beyond it is VRS x16;
+  90 turns VRS x16 off.
 - **Vertical offset:** moves the areas down or up. Most pilots look slightly
   down at their instruments.
 - **Instrument panel distance:** set it to how far away your instrument panel
@@ -67,7 +73,17 @@ The sliders:
 **Turn on** switches foveated rendering on and off instantly, even in flight,
 which makes it easy to compare. **Show mask in headset** colours the areas in
 your headset so you can see them while you tune; turn it off before you fly.
-**Reset to defaults** brings back BitXR's defaults.
+**Reset to defaults** brings back BitXR's defaults. **Turn on** covers the
+scene only; SSAO and water have their own switch on Effects.
+
+**Effects** is for SSAO and water, which DCS draws as separate passes after the
+scene. **Foveate SSAO and water** softens them the same way, with the same
+areas: full detail in the centre, VRS x4 out to the edge of the VRS x4 area,
+VRS x16 beyond it. **Turn off SSAO** skips SSAO entirely, as if it were off in
+DCS, without a restart. **Adaptive** makes foveated SSAO and water one step
+coarser while the GPU is nearly maxed out, and the **PERFORMANCE MODE** badge
+lights while it does. **Show mask in headset** draws lines where SSAO and water
+get coarser.
 
 Every change applies right away, even in flight.
 
@@ -83,7 +99,8 @@ Every change applies right away, even in flight.
 ## Questions
 
 **Does it lower the resolution?** No. DCS renders at the resolution you set,
-and BitXR only changes how often the edges of the image are shaded.
+and BitXR only changes how often the scene, the water and SSAO are shaded
+toward the periphery.
 
 **Does it change DCS files?** No. It's an OpenXR layer that loads alongside
 DCS, so it doesn't affect the DCS integrity check.

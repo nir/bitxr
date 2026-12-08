@@ -3,7 +3,8 @@
 For developers and the curious. Pilots: see the [README](../README.md).
 
 BitXR is an OpenXR API layer for Windows that adds foveated variable rate
-shading to DCS World (D3D11) on NVIDIA GPUs, via NVAPI. It never changes the
+shading to DCS World (D3D11) on NVIDIA GPUs, via NVAPI: to the main 3D passes
+(the scene), and with a coarser mask to DCS's SSAO and water passes. It never changes the
 resolution: the size DCS is told, the swapchains, the views and the pixels DCS
 renders all reach the runtime as DCS made them. With `downsample=1`, eyes that
 DCS renders larger than `downsample_scale` x the recommended size are shrunk to
@@ -29,17 +30,20 @@ rewrites those entries itself, for example after `SwapDeviceContextState`.)
 When DCS binds a render target whose size is exactly the per-eye image (or a
 side-by-side pair) and, by default, a depth buffer, the hook binds a
 shading-rate image with `NvAPI_D3D11_RSSetShadingRateResourceView` and enables
-it with `NvAPI_D3D11_RSSetViewportsPixelShadingRates`. Any other render target
+it with `NvAPI_D3D11_RSSetViewportsPixelShadingRates`. The SSAO and water
+passes get their own mask (see Effects below). Any other render target
 (shadow maps, UI, most post-processing) turns it off again.
 
 The shading-rate image has one byte per 16x16 tile, in three rings
-(`inner_deg`, `outer_deg` in `[mask.binocular]`, degrees from the ring centre):
+(`inner_deg`, `outer_deg`, `edge_deg` in `[mask.binocular]`, degrees from the
+ring centre):
 
 | Ring | Default rate |
 | --- | --- |
 | inside `inner_deg` (20°) | 1x1 |
-| between | 1x2 (full horizontal, half vertical resolution) |
-| outside `outer_deg` (29°) | 2x2 |
+| up to `outer_deg` (29°) | 1x2 (full horizontal, half vertical resolution) |
+| up to `edge_deg` (40°) | 2x2 |
+| beyond `edge_deg` | 4x4 (`edge_deg=90`: none) |
 
 The rings are defined by viewing direction (the tangent of the angle from
 straight ahead, from each eye's FOV), the same for both eyes, and each eye's
@@ -76,6 +80,24 @@ the right eye the hook needs to know which eye a render target belongs to:
 
 The log says which rule is in use ("eyes told apart by drawing order"), and
 the `vrs: bind` and `vrs_trace` lines say which rule decided each pass.
+
+### Effects: SSAO and water
+
+`[effects]` applies the same VRS to two of DCS's screen-space passes, which
+have no depth buffer and so never match the scene rule above:
+
+- **SSAO:** the AO pass and its blur, R8 targets at half the eye size.
+- **Water** (`x_*` keys; "X" in the log): an HDR pass at 2/3 of the eye size,
+  one per eye. The UI calls it water.
+
+With `ssao_foveate` / `x_foveate` the hook binds a "soft" mask built for that
+pass's size from the same rings: 1x1 inside `inner_deg`, 2x2 out to
+`edge_deg`, 4x4 beyond. With `adaptive=1`, while the GPU load is above
+`adaptive_load_high` the mask is one step coarser (2x2 / 4x4 / 4x4), and the log
+says "effects: performance mode on". These passes ignore `vrs=`: the scene and
+the effects are switched separately. `ssao_off` / `x_off` don't use VRS: they
+skip the pass and clear its target (white = no occlusion for SSAO, black for
+water).
 
 `vrs_debug=1` tints the image sent to VD by rate so the rings can be tuned in
 the headset. That overlay is the only time BitXR writes to DCS's images, and
@@ -188,10 +210,15 @@ else stays in the ini.
   card holds a preview of both eyes with a colour legend, a **Show mask
   in headset** switch (`vrs_debug`, the rate tint in the headset, live) and sliders for
   `[mask.binocular]`: **Full detail** (`inner_deg`), **VRS x2**
-  (`outer_deg`), **Vertical offset** (`center_y_deg`) and **Instrument panel distance**
-  (`near`). The rates stay in the ini. It uses your headset's
-  field of view from the log once DCS has run with BitXR, Quest 3 values until
-  then. **Reset to defaults** puts the mask back to BitXR's defaults.
+  (`outer_deg`), **VRS x4** (`edge_deg`), **Vertical offset** (`center_y_deg`)
+  and **Instrument panel distance** (`near`). The rates stay in the ini. It uses
+  your headset's field of view from the log once DCS has run with BitXR, Quest 3
+  values until then. **Reset to defaults** puts the mask back to BitXR's
+  defaults.
+- **Effects:** **Foveate SSAO and water** (`ssao_foveate` and `x_foveate`
+  together), **Turn off SSAO** (`ssao_off`), **Adaptive** (`adaptive`, with a
+  **PERFORMANCE MODE** badge lit from the log while stepped down) and **Show
+  mask in headset** (`show_border`). All live.
 
 Every change is written to the ini straight away (only the keys that changed,
 comments are kept), so the layer picks it up live. If you edit the ini by hand
@@ -235,9 +262,21 @@ The mask's shape is in `[mask.binocular]`:
 | Key | Default | Meaning |
 |---|---|---|
 | `inner_deg`, `outer_deg` | `20`, `29` | Ring radii in degrees from the ring centre. 0 to 80. |
+| `edge_deg`, `edge_rate` | `40`, `4x4` | Third ring: beyond `edge_deg`, `edge_rate`. 90 = off. |
 | `mid_rate`, `far_rate` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2`, `4x2`, `2x4` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `center_y_deg` | `-13` | Ring centre, degrees above straight ahead (negative = below). -45 to 45. |
 | `near` | `0.35` | Nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
+
+SSAO and water are in `[effects]` (all live):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ssao_foveate`, `x_foveate` | `1`, `1` | Foveate SSAO / water with the soft mask (see Effects: SSAO and water). |
+| `ssao_off`, `x_off` | `0`, `0` | Skip the pass and clear its target. Wins over the foveate key. |
+| `show_border` | `0` | Blue lines in the headset where foveated SSAO and water get coarser, red while stepped down. |
+| `adaptive` | `1` | Step the soft mask one rate coarser while the GPU is busy. |
+| `adaptive_load_high`, `adaptive_load_low` | `97`, `94` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |
+| `adaptive_quiet_sec` | `2` | How long the load must stay low before stepping back up; doubles (up to 30 s) on quick repeats. |
 
 The older fraction keys `inner`, `outer` and `center_y` still work when the
 degree keys aren't set (fractions of a Quest 3 view, half-FOV 0.922 in
