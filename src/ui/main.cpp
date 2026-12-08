@@ -733,7 +733,7 @@ void pageHome(App& a, float width) {
     ImGui::TextUnformatted("BitXR");
     ImGui::PopFont();
     softText("BitXR is an OpenXR layer that adds soft foveated rendering to DCS in VR. It shades the centre of your view "
-             "in full detail and, moving outward, shades the scene, the water and SSAO (when enabled in DCS) in "
+             "in full detail and, moving outward, shades the scene, the water and screen space ambient occlusion (SSAO, when enabled in DCS) in "
              "progressively larger blocks of pixels using Variable Rate Shading (VRS). Unlike Quad Views, it never "
              "lowers the resolution, so outlines stay sharp everywhere, and only textures and shading soften toward the "
              "periphery. Think of it as MSAA in reverse: MSAA x4 checks edges four times per shaded pixel, while VRS x4 "
@@ -1070,7 +1070,7 @@ void pageEffects(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("SSAO & water");
     ImGui::PopFont();
-    softText("DCS draws SSAO (ambient occlusion, when enabled in DCS) and water as separate passes after the geometry "
+    softText("DCS draws screen space ambient occlusion (SSAO, when enabled in DCS) and water as separate passes after the geometry "
              "passes. BitXR softens them the same way.");
     divider(inner);
     // One switch for both effects (the ini keeps a key for each).

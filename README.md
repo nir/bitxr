@@ -4,10 +4,10 @@
 
 BitXR is an OpenXR layer that adds soft foveated rendering to DCS in VR. It
 shades the centre of your view in full detail and, moving outward, shades the
-scene, the water and SSAO (when enabled in DCS) in progressively larger blocks
-of pixels using Variable Rate Shading (VRS). Unlike Quad Views, it never lowers
-the resolution, so outlines stay sharp everywhere, and only textures and
-shading soften toward the periphery. Think of it as MSAA in reverse: MSAA x4
+scene, the water and screen space ambient occlusion (SSAO, when enabled in DCS)
+in progressively larger blocks of pixels using Variable Rate Shading (VRS).
+Unlike Quad Views, it never lowers the resolution, so outlines stay sharp
+everywhere, and only textures and shading soften toward the periphery. Think of it as MSAA in reverse: MSAA x4
 checks edges four times per shaded pixel, while VRS x4 shades once for four
 pixels.
 

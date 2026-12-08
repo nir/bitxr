@@ -4,7 +4,8 @@ For developers and the curious. Pilots: see the [README](../README.md).
 
 BitXR is an OpenXR API layer for Windows that adds foveated variable rate
 shading to DCS World (D3D11) on NVIDIA GPUs, via NVAPI: to the main 3D passes
-(the scene), and with a coarser mask to DCS's SSAO and water passes. It never changes the
+(the scene), and with a coarser mask to DCS's screen space ambient occlusion
+(SSAO) and water passes. It never changes the
 resolution: the size DCS is told, the swapchains, the views and the pixels DCS
 renders all reach the runtime as DCS made them. With `downsample=1`, eyes that
 DCS renders larger than `downsample_scale` x the recommended size are shrunk to
