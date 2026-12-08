@@ -26,22 +26,19 @@ Nothing else to download: no runtimes, no redistributables.
 
 ## Install
 
-1. Download `BitXR.exe` from the
+[![VirusTotal: clean](https://img.shields.io/badge/VirusTotal-clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/9192ba4d25059f882f22a7d9a768935cacb243f3dfe8b7e65a4fde11a3de0a2a)
+
+1. Download `BitXR-0.4.0.msi` from the
    [Releases page](https://github.com/nir/bitxr/releases).
-2. Run it. If Windows shows "Windows protected your PC", click **More info**,
-   then **Run anyway**.
-3. On the **Home** page, click **Install**.
-4. Start DCS and fly.
+2. Run it and click **Install**. If Windows shows "Windows protected your PC",
+   click **More info**, then **Run anyway**.
+3. Start DCS and fly.
 
 No admin rights are needed. BitXR installs into your user folder and adds
 itself to the Start menu, so you can open the settings again any time.
 
-To update, download the new `BitXR.exe`, run it and click **Update**. To
-remove BitXR, click **Uninstall** on Home, or use Windows' **Apps &
+To update, run the newer MSI. To remove BitXR, use Windows' **Apps &
 features**. Close DCS first in both cases.
-
-BitXR used to be called oxring. If you have oxring installed, the app shows
-**Update** on Home: it replaces oxring with BitXR and keeps your settings.
 
 ## The settings app
 

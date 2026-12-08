@@ -12,6 +12,21 @@ DCS renders larger than `downsample_scale` x the recommended size are shrunk to
 that size with an area-correct filter. (The earlier upscaling version is tagged
 `upscale-v0.3`.)
 
+## Contents
+
+- [How it works](#how-it-works)
+  - [The VRS hook](#the-vrs-hook)
+  - [Effects: SSAO and water](#effects-ssao-and-water)
+- [Building](#building)
+- [Testing without a headset](#testing-without-a-headset)
+- [Installing](#installing)
+- [Settings app](#settings-app)
+- [Settings](#settings)
+- [Log](#log)
+  - [Per-pass GPU timing (`vrs_trace=3`)](#per-pass-gpu-timing-vrs_trace3)
+- [Notes for DCS](#notes-for-dcs)
+- [Status](#status)
+
 ## How it works
 
 | OpenXR call | What BitXR does |
@@ -130,6 +145,14 @@ Each release has two variants:
 - **`BitXR-<version>.msi`**, a Windows Installer package. Its app is built with
   `-DBITXR_MSI=ON`: no embedded layer, no Install, Update or Uninstall (Home
   says "Installed by the BitXR MSI installer"), no `--uninstall`.
+
+Some antivirus programs may flag the self-installing `BitXR.exe` as
+suspicious, because it carries the OpenXR layer DLL inside it, writes it to
+disk and registers it in the registry. This is a heuristic guess, not a
+detection of anything harmful. This is why releases should ship the MSI installer: it installs the
+same files and registry entry through Windows Installer, which is the standard way
+to install software on Windows. It records everything it adds and removes it
+cleanly on uninstall.
 
 ```bat
 build.bat msi
