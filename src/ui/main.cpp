@@ -1042,12 +1042,15 @@ void pageFoveation(App& a, float width) {
 
 // One setting with a switch: bold title and a soft description on the left,
 // the switch on the right. Returns true when the switch was clicked.
-bool switchRow(const char* id, const char* title, const char* desc, bool on, float inner) {
+// Disabled: greyed out and not clickable, the title in the soft ink.
+bool switchRow(const char* id, const char* title, const char* desc, bool on, float inner, bool enabled = true) {
     const float sw = S(52), gap = S(24);
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::BeginGroup();
-    ImGui::PushFont(g_bodyBold);
+    ImGui::PushFont(enabled ? g_bodyBold : g_body);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(enabled ? kInk : kInkSoft));
     ImGui::TextUnformatted(title);
+    ImGui::PopStyleColor();
     ImGui::PopFont();
     ImGui::PushTextWrapPos(p0.x + inner - sw - gap - ImGui::GetWindowPos().x);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
@@ -1057,7 +1060,7 @@ bool switchRow(const char* id, const char* title, const char* desc, bool on, flo
     ImGui::EndGroup();
     ImVec2 end = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos(ImVec2(p0.x + inner - sw, p0.y + S(2)));
-    bool clicked = toggle(id, on, true);
+    bool clicked = toggle(id, on, enabled);
     ImGui::SetCursorScreenPos(end);
     ImGui::Dummy(ImVec2(0, S(4)));
     return clicked;
@@ -1072,13 +1075,25 @@ void pageEffects(App& a, float width) {
     ImGui::PopFont();
     softText("DCS draws screen space ambient occlusion (SSAO, when enabled in DCS) and water as separate passes after the geometry "
              "passes. BitXR softens them the same way.");
+    // With the OpenXR layer off (or not installed) these switches do nothing in DCS: say what to do, and grey
+    // them out, as on the Geometry page.
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    if (!layerOn) {
+        ImGui::Dummy(ImVec2(0, S(2)));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kOrange));
+        ImGui::TextUnformatted(a.reg.found ? "Enable the BitXR OpenXR layer on Home first."
+                                           : "Install the BitXR OpenXR layer on Home first.");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+    }
     divider(inner);
     // One switch for both effects (the ini keeps a key for each).
     const bool fov = c.ssaoFoveate || c.xFoveate;
     if (switchRow("##fxfov", "Foveate SSAO and water",
                   "Full detail in the Geometry page's full detail area, VRS x4 out to the VRS x4 ring's edge, VRS x16 "
                   "beyond it. Hard to tell apart from full detail.",
-                  fov, inner)) {
+                  fov, inner, layerOn)) {
         c.ssaoFoveate = c.xFoveate = !fov;
         writeIni(a);
         a.status = !fov ? "SSAO and water are now foveated." : "SSAO and water are back to full detail everywhere.";
@@ -1086,7 +1101,7 @@ void pageEffects(App& a, float width) {
     }
     if (switchRow("##ssaooff", "Turn off SSAO",
                   "Skips SSAO everywhere and saves its whole cost, as if it were off in DCS, without a restart.",
-                  c.ssaoOff, inner)) {
+                  c.ssaoOff, inner, layerOn)) {
         c.ssaoOff = !c.ssaoOff;
         writeIni(a);
         a.status = c.ssaoOff ? "SSAO is off." : c.ssaoFoveate ? "SSAO is on again, foveated." : "SSAO is on again.";
@@ -1101,7 +1116,7 @@ void pageEffects(App& a, float width) {
              "When the GPU load goes above %.0f%%, foveated SSAO and water get one step coarser, "
              "until full quality fits again under %.0f%%.",
              100 * c.adaptiveOn, 100 * c.adaptiveOff);
-    const bool adaptiveClicked = switchRow("##adaptive", adaptiveTitle, adaptiveDesc, c.adaptive, inner);
+    const bool adaptiveClicked = switchRow("##adaptive", adaptiveTitle, adaptiveDesc, c.adaptive, inner, layerOn);
     {
         const char* label = "PERFORMANCE MODE";
         const bool lit = c.adaptive && a.dcs && a.log.fresh && a.log.attached && a.log.performance;
@@ -1121,7 +1136,7 @@ void pageEffects(App& a, float width) {
     if (switchRow("##ssaoborder", "Show mask in headset",
                   "Blue lines where foveated SSAO and water get coarser (to VRS x4, then VRS x16), red in performance mode. "
                   "Turn it off to fly.",
-                  c.ssaoShowBorder, inner)) {
+                  c.ssaoShowBorder, inner, layerOn)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
         writeIni(a);
         a.status = c.ssaoShowBorder ? "Your headset now shows where SSAO and water get coarser." : "Lines hidden in the headset.";
