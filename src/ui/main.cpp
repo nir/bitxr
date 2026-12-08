@@ -9,7 +9,7 @@
 //
 // Test overrides: BITXR_CONFIG (ini path), BITXR_LOG (log path),
 // BITXR_UI_REGKEY (registry key under HKCU). Command line:
-//   bitxr_ui.exe [--page home|foveation|effects|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
+//   bitxr_ui.exe [--page home|geometry|ssao|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
 
 #include <windows.h>
 #include <d3d11.h>
@@ -791,7 +791,7 @@ void pageHome(App& a, float width) {
         // A row like the others: bold title, soft description, badges on the right.
         char line[200];
         if (a.dcs && a.log.fresh && a.log.attached && !a.log.stats.empty())
-            snprintf(line, sizeof(line), "Active in %s: %dx%d per eye, %.0f fps, foveated rendering %s.",
+            snprintf(line, sizeof(line), "Active in %s: %dx%d per eye, %.0f fps, geometry foveation %s.",
                      a.log.app.c_str(), a.log.eyeW, a.log.eyeH, a.log.fps, a.log.vrsOn ? "on" : "off");
         else if (a.dcs)
             snprintf(line, sizeof(line), "%s",
@@ -933,7 +933,7 @@ void pageFoveation(App& a, float width) {
     // Title, with the live on/off switch at the far right.
     ImVec2 t0 = ImGui::GetCursorScreenPos();
     ImGui::PushFont(g_title);
-    ImGui::TextUnformatted("Foveation");
+    ImGui::TextUnformatted("Geometry");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
     // With the OpenXR layer off (or not installed) this switch does nothing in DCS: grey it out and say
@@ -944,9 +944,10 @@ void pageFoveation(App& a, float width) {
     if (labelledSwitch("##vrs", vrsLabel, c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
         c.vrs = !c.vrs;
         writeIni(a);
-        a.status = c.vrs ? "Foveated rendering is on." : "Foveated rendering is off: DCS renders everything in full detail.";
+        a.status = c.vrs ? "The geometry passes are foveated." : "The geometry passes are back to full detail everywhere.";
     }
-    softText("Use the sliders below to change the foveation mask.");
+    softText("The geometry passes draw the 3D world: terrain, aircraft, clouds and the cockpit. BitXR shades them in "
+             "larger blocks of pixels toward the periphery, so outlines stay sharp and only textures and shading soften.");
     ImGui::Dummy(ImVec2(0, S(4)));
     ImVec2 top = ImGui::GetCursorScreenPos();
     float imgW = 0, imgH = S(150);
@@ -1067,14 +1068,15 @@ void pageEffects(App& a, float width) {
     CardScope card = beginCard(width);
     float inner = width - 2 * padX();
     ImGui::PushFont(g_title);
-    ImGui::TextUnformatted("Effects");
+    ImGui::TextUnformatted("SSAO & water");
     ImGui::PopFont();
-    softText("SSAO (ambient occlusion) and water shading, made cheaper at the edges of the view.");
+    softText("DCS draws SSAO (ambient occlusion, when enabled in DCS) and water as separate passes after the geometry "
+             "passes. BitXR softens them the same way.");
     divider(inner);
     // One switch for both effects (the ini keeps a key for each).
     const bool fov = c.ssaoFoveate || c.xFoveate;
     if (switchRow("##fxfov", "Foveate SSAO and water",
-                  "Full detail in the Foveation page's full detail area, VRS x4 out to the VRS x4 ring's edge, VRS x16 "
+                  "Full detail in the Geometry page's full detail area, VRS x4 out to the VRS x4 ring's edge, VRS x16 "
                   "beyond it. Hard to tell apart from full detail.",
                   fov, inner)) {
         c.ssaoFoveate = c.xFoveate = !fov;
@@ -1166,9 +1168,9 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(6)));
     navItem(a, "Home", Page::kHome, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Foveation", Page::kFoveation, navW - S(36));
+    navItem(a, "Geometry", Page::kFoveation, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Effects", Page::kEffects, navW - S(36));
+    navItem(a, "SSAO & water", Page::kEffects, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
     ImGui::EndGroup();
@@ -1425,8 +1427,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         if (!wcscmp(argv[i], L"--screenshot") && i + 1 < argc) screenshot = argv[++i];
         if (!wcscmp(argv[i], L"--page") && i + 1 < argc) {
             i++;
-            if (!wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
-            if (!wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
+            if (!wcscmp(argv[i], L"geometry") || !wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
+            if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;
         }
     }

@@ -50,7 +50,9 @@ While you fly, it shows your per-eye resolution and frame rate. The **Enable the
 BitXR OpenXR layer** switch turns the whole layer on or off; DCS picks that up
 the next time it starts.
 
-**Foveation** is where you shape the foveated area. The preview shows both eyes:
+**Geometry** foveates the geometry passes, which draw the 3D world: terrain,
+aircraft, clouds and the cockpit. It is also where you shape the foveated area.
+The preview shows both eyes:
 
 - **No VRS (full detail area):** the centre, shaded as usual.
 - **VRS x2:** a ring around it, shaded at half the rate.
@@ -70,14 +72,14 @@ The sliders:
 - **Instrument panel distance:** set it to how far away your instrument panel
   is, so the gauges look equally sharp in both eyes.
 
-**Turn on** switches foveated rendering on and off instantly, even in flight,
-which makes it easy to compare. **Show mask in headset** colours the areas in
-your headset so you can see them while you tune; turn it off before you fly.
-**Reset to defaults** brings back BitXR's defaults. **Turn on** covers the
-scene only; SSAO and water have their own switch on Effects.
+**Turn on** switches foveation of the geometry passes on and off instantly,
+even in flight, which makes it easy to compare. **Show mask in headset**
+colours the areas in your headset so you can see them while you tune; turn it
+off before you fly. **Reset to defaults** brings back BitXR's defaults.
 
-**Effects** is for SSAO and water, which DCS draws as separate passes after the
-scene. **Foveate SSAO and water** softens them the same way, with the same
+**SSAO & water** is for SSAO (when enabled in DCS) and water, which DCS draws
+as separate passes after the geometry passes, with their own switch.
+**Foveate SSAO and water** softens them the same way, with the same
 areas: full detail in the centre, VRS x4 out to the edge of the VRS x4 area,
 VRS x16 beyond it. **Turn off SSAO** skips SSAO entirely, as if it were off in
 DCS, without a restart. **Adaptive** makes foveated SSAO and water one step

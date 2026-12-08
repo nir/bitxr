@@ -206,7 +206,7 @@ else stays in the ini.
   Installing), then the **Enable the BitXR OpenXR layer** switch (the registry
   value above; takes effect the next time DCS starts) with **Update** and
   **Uninstall**.
-- **Foveation:** the **Turn on** switch next to the title is `vrs=` (live). One
+- **Geometry:** the **Turn on** switch next to the title is `vrs=` (live). One
   card holds a preview of both eyes with a colour legend, a **Show mask
   in headset** switch (`vrs_debug`, the rate tint in the headset, live) and sliders for
   `[mask.binocular]`: **Full detail** (`inner_deg`), **VRS x2**
@@ -215,7 +215,7 @@ else stays in the ini.
   your headset's field of view from the log once DCS has run with BitXR, Quest 3
   values until then. **Reset to defaults** puts the mask back to BitXR's
   defaults.
-- **Effects:** **Foveate SSAO and water** (`ssao_foveate` and `x_foveate`
+- **SSAO & water:** **Foveate SSAO and water** (`ssao_foveate` and `x_foveate`
   together), **Turn off SSAO** (`ssao_off`), **Adaptive** (`adaptive`, with a
   **PERFORMANCE MODE** badge lit from the log while stepped down) and **Show
   mask in headset** (`show_border`). All live.
@@ -228,7 +228,7 @@ For tests, `BITXR_CONFIG`, `BITXR_LOG` and `BITXR_UI_REGKEY` (a key under
 HKCU instead of the OpenXR one) point it elsewhere, `BITXR_UI_SANDBOX=<dir>`
 makes Install put its files and shortcut in that folder and its Apps & features
 entry under `HKCU\Software\bitxr-ui-test\Uninstall`, and
-`--page foveation --screenshot out.png [--scroll n] [--click x,y ...]` renders,
+`--page geometry|ssao --screenshot out.png [--scroll n] [--click x,y ...]` renders,
 clicks and saves the window, then exits.
 
 ## Settings
