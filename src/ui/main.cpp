@@ -879,6 +879,31 @@ void pageAbout(App&, float width) {
     endCard(c);
 }
 
+// With the OpenXR layer not installed or disabled, the Geometry and SSAO & water switches do nothing in DCS:
+// they are greyed out, and this box floats over the middle of the page to say what to do. It is drawn only
+// (no item), so it takes no clicks.
+void layerNotice(const App& a) {
+    if (a.reg.found && a.reg.enabled) return;
+    const char* title = a.reg.found ? "The BitXR OpenXR layer is disabled" : "The BitXR OpenXR layer isn't installed";
+    const char* line = a.reg.found ? "Enable it on Home to use these settings." : "Install it on Home to use these settings.";
+    ImGui::PushFont(g_bodyBold);
+    ImVec2 ts = ImGui::CalcTextSize(title);
+    ImGui::PopFont();
+    ImVec2 ls = ImGui::CalcTextSize(line);
+    const float padx = S(28), pady = S(20), gap = S(6);
+    ImVec2 size(std::max(ts.x, ls.x) + 2 * padx, ts.y + gap + ls.y + 2 * pady);
+    ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    ImVec2 p0(wp.x + (ws.x - size.x) * 0.5f, wp.y + (ws.y - size.y) * 0.45f), p1(p0.x + size.x, p0.y + size.y);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(p0.x + S(1), p0.y + S(3)), ImVec2(p1.x + S(1), p1.y + S(3)), shadow(), S(kCardR));
+    dl->AddRectFilled(p0, p1, kCard, S(kCardR));
+    dl->AddRect(p0, p1, kOrange, S(kCardR), 0, S(1.5f));
+    ImGui::PushFont(g_bodyBold);
+    dl->AddText(ImVec2(p0.x + (size.x - ts.x) * 0.5f, p0.y + pady), kInk, title);
+    ImGui::PopFont();
+    dl->AddText(ImVec2(p0.x + (size.x - ls.x) * 0.5f, p0.y + pady + ts.y + gap), kInkSoft, line);
+}
+
 // One compact row: label on the left, slider on the right. Its help shows in
 // the help line above the sliders while the mouse is on the row.
 bool sliderRow(App& a, const char* title, const char* help, const char* id, float* v, float lo, float hi,
@@ -936,11 +961,10 @@ void pageFoveation(App& a, float width) {
     ImGui::TextUnformatted("Geometry");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    // With the OpenXR layer off (or not installed) this switch does nothing in DCS: grey it out and say
-    // what to do instead.
+    // With the OpenXR layer off (or not installed) the switches do nothing in DCS: grey them out (layerNotice
+    // says what to do).
     const bool layerOn = a.reg.found && a.reg.enabled;
-    const char* vrsLabel = layerOn ? "Turn on" : a.reg.found ? "Enable the OpenXR layer on Home first"
-                                                             : "Install the BitXR OpenXR layer on Home first";
+    const char* vrsLabel = "Turn on";
     if (labelledSwitch("##vrs", vrsLabel, c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
         c.vrs = !c.vrs;
         writeIni(a);
@@ -982,7 +1006,8 @@ void pageFoveation(App& a, float width) {
         ImGui::Dummy(ImVec2(0, S(4)));
         ImGui::EndGroup();
         bool hov = false;
-        if (labelledSwitch("##showvr", "Show mask in headset", c.vrsDebug, top.x + inner, top.y + imgH - S(28), &hov)) {
+        if (labelledSwitch("##showvr", "Show mask in headset", c.vrsDebug, top.x + inner, top.y + imgH - S(28), &hov,
+                           layerOn)) {
             c.vrsDebug = !c.vrsDebug;
             writeIni(a);
             a.status = c.vrsDebug ? "Your headset now shows the rings in color." : "Rings hidden in the headset.";
@@ -1038,6 +1063,7 @@ void pageFoveation(App& a, float width) {
         a.pending = true;
     }
     endCard(card);
+    layerNotice(a);
 }
 
 // One setting with a switch: bold title and a soft description on the left,
@@ -1075,18 +1101,9 @@ void pageEffects(App& a, float width) {
     ImGui::PopFont();
     softText("DCS draws screen space ambient occlusion (SSAO, when enabled in DCS) and water as separate passes after the geometry "
              "passes. BitXR softens them the same way.");
-    // With the OpenXR layer off (or not installed) these switches do nothing in DCS: say what to do, and grey
-    // them out, as on the Geometry page.
+    // With the OpenXR layer off (or not installed) these switches do nothing in DCS: grey them out (layerNotice
+    // says what to do), as on the Geometry page.
     const bool layerOn = a.reg.found && a.reg.enabled;
-    if (!layerOn) {
-        ImGui::Dummy(ImVec2(0, S(2)));
-        ImGui::PushFont(g_bodyBold);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kOrange));
-        ImGui::TextUnformatted(a.reg.found ? "Enable the BitXR OpenXR layer on Home first."
-                                           : "Install the BitXR OpenXR layer on Home first.");
-        ImGui::PopStyleColor();
-        ImGui::PopFont();
-    }
     divider(inner);
     // One switch for both effects (the ini keeps a key for each).
     const bool fov = c.ssaoFoveate || c.xFoveate;
@@ -1142,6 +1159,7 @@ void pageEffects(App& a, float width) {
         a.status = c.ssaoShowBorder ? "Your headset now shows where SSAO and water get coarser." : "Lines hidden in the headset.";
     }
     endCard(card);
+    layerNotice(a);
 }
 
 // ------------------------------------------------------------------ frame
