@@ -15,11 +15,11 @@
 
 #include "log.h"
 
-extern "C" size_t oxring_vtbl_OMSetRenderTargets(void);
-extern "C" size_t oxring_vtbl_OMSetRenderTargetsAndUnorderedAccessViews(void);
-extern "C" size_t oxring_vtbl_RSSetViewports(void);
+extern "C" size_t bitxr_vtbl_OMSetRenderTargets(void);
+extern "C" size_t bitxr_vtbl_OMSetRenderTargetsAndUnorderedAccessViews(void);
+extern "C" size_t bitxr_vtbl_RSSetViewports(void);
 
-namespace oxring {
+namespace bitxr {
 
 static_assert(int(Vrs::k1x1) == int(k1x1) && int(Vrs::k2x1) == int(k2x1) && int(Vrs::k1x2) == int(k1x2) &&
                   int(Vrs::k2x2) == int(k2x2) && int(Vrs::k4x4) == int(k4x4),
@@ -131,9 +131,9 @@ bool hookVariant(Variant* table, void* const* hooks, void* target, const char* n
 // Cheap when nothing changed; call it whenever the vtable may have switched.
 bool hookContext(ID3D11DeviceContext* ctx) {
     void** vtbl = *reinterpret_cast<void***>(ctx);
-    void* rt = vtbl[oxring_vtbl_OMSetRenderTargets()];
-    void* rtuav = vtbl[oxring_vtbl_OMSetRenderTargetsAndUnorderedAccessViews()];
-    void* vp = vtbl[oxring_vtbl_RSSetViewports()];
+    void* rt = vtbl[bitxr_vtbl_OMSetRenderTargets()];
+    void* rtuav = vtbl[bitxr_vtbl_OMSetRenderTargetsAndUnorderedAccessViews()];
+    void* vp = vtbl[bitxr_vtbl_RSSetViewports()];
     std::lock_guard lock(g_hookMutex);
     if (!g_mhReady) {
         MH_STATUS st = MH_Initialize();
@@ -161,7 +161,7 @@ bool installHooks(ID3D11Device* device) {
     if (SUCCEEDED(device->CreateDeferredContext(0, &dc))) {
         void** iv = *reinterpret_cast<void***>(ctx.Get());
         void** dv = *reinterpret_cast<void***>(dc.Get());
-        size_t slot = oxring_vtbl_OMSetRenderTargets();
+        size_t slot = bitxr_vtbl_OMSetRenderTargets();
         logf("vrs: deferred contexts %s the immediate context's OMSetRenderTargets",
              iv[slot] == dv[slot] ? "share" : "do not share (binds on them are not seen)");
     }
@@ -944,4 +944,4 @@ bool Vrs::onSetViewports(ID3D11DeviceContext* ctx, UINT n, const D3D11_VIEWPORT*
     return true;
 }
 
-}  // namespace oxring
+}  // namespace bitxr

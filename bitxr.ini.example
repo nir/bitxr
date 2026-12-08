@@ -1,7 +1,7 @@
-; oxring settings: %LOCALAPPDATA%\oxring\oxring.ini (the settings app creates it).
+; BitXR settings: %LOCALAPPDATA%\BitXR\bitxr.ini (the settings app creates it).
 ; Everything except apps applies live when you save.
 
-[oxring]
+[bitxr]
 ; Comma-separated, case-insensitive substrings matched against the exe name
 ; (e.g. DCS.exe) and the OpenXR application name. Use * for every app.
 apps=DCS
@@ -67,7 +67,7 @@ vrs_debug_alpha=0.05
 
 ; ---------------------------------------------------------------- downsampling
 ; 1 = when DCS renders an eye larger than downsample_scale x the headset's
-; recommended size, oxring shrinks it to exactly that size before sending it
+; recommended size, BitXR shrinks it to exactly that size before sending it
 ; to VD, with an area-correct filter (every DCS pixel counts, so thin lines
 ; such as rivers are averaged, not skipped). Field of view is unchanged.
 ; When DCS renders at or below that size, nothing happens. Live.

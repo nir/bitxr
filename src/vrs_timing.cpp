@@ -4,7 +4,7 @@
 // own command stream at every bind, on whatever context the app binds on
 // (immediate or deferred). A pass's GPU time is the gap from its bind to the
 // next bind on the same context; the last pass on the immediate context ends
-// at a timestamp oxring adds in xrEndFrame. Results are read back frames later
+// at a timestamp bitxr adds in xrEndFrame. Results are read back frames later
 // without waiting, summed per pass type over an interval, and logged.
 //
 // With vrs_trace != 3 none of this runs: no queries exist and the hook only
@@ -21,7 +21,7 @@
 #include "log.h"
 #include "vrs.h"
 
-namespace oxring {
+namespace bitxr {
 
 using Microsoft::WRL::ComPtr;
 
@@ -271,7 +271,7 @@ void Vrs::logTiming(double seconds) {
 // The load is the driver's GPU utilization: the share of the last second the
 // graphics engine was busy, so it is relative to wall time (and so to the
 // headset's refresh rate) and doesn't count time the GPU waits for the CPU.
-// Sampled every 250 ms from xrEndFrame. OXRING_FAKE_GPU_LOAD (percent)
+// Sampled every 250 ms from xrEndFrame. BITXR_FAKE_GPU_LOAD (percent)
 // replaces it, for tests.
 namespace {
 std::string fmtQuiet(unsigned long long ms) {
@@ -309,7 +309,7 @@ void Vrs::loadTick() {
 
     double pct = -1;
     char fake[32];
-    if (GetEnvironmentVariableA("OXRING_FAKE_GPU_LOAD", fake, sizeof(fake)) > 0) {
+    if (GetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", fake, sizeof(fake)) > 0) {
         pct = atof(fake);
     } else {
         if (!m_gpuTried) {
@@ -412,4 +412,4 @@ void Vrs::releaseTiming() {
     m_tMin = 1e30;
 }
 
-}  // namespace oxring
+}  // namespace bitxr

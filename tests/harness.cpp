@@ -1,11 +1,11 @@
-// Offline test for oxring: loads oxring.dll, puts a fake OpenXR runtime
+// Offline test for bitxr: loads bitxr.dll, puts a fake OpenXR runtime
 // underneath it (backed by a real D3D11 device), and drives frames the way
 // DCS would. Checks that the layer leaves the recommended size, swapchains,
 // views and pixels alone (or only tints them with vrs_debug), leaves the
-// app's D3D11 state alone, and (OXRING_HARNESS_VRS) that VRS really changes
+// app's D3D11 state alone, and (BITXR_HARNESS_VRS) that VRS really changes
 // the shading rate of an eye pass. Writes crops as BMP files for eyeballing.
 //
-// Usage: oxring_harness.exe <path-to-oxring.dll> <out-dir> [double-wide]
+// Usage: bitxr_harness.exe <path-to-bitxr.dll> <out-dir> [double-wide]
 
 #include <windows.h>
 #include <d3d11_1.h>
@@ -254,38 +254,38 @@ void writeBmp(const std::string& path, const std::vector<uint32_t>& px, int stri
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        printf("usage: %s <oxring.dll> <out-dir> [double-wide]\n", argv[0]);
+        printf("usage: %s <bitxr.dll> <out-dir> [double-wide]\n", argv[0]);
         return 2;
     }
     std::string outDir = argv[2];
     // Keep the layer's log out of %LOCALAPPDATA% so tests never clobber a real flight log.
-    if (!getenv("OXRING_LOG")) SetEnvironmentVariableA("OXRING_LOG", (outDir + "\\oxring.log").c_str());
+    if (!getenv("BITXR_LOG")) SetEnvironmentVariableA("BITXR_LOG", (outDir + "\\bitxr.log").c_str());
     bool doubleWide = argc > 3 && strcmp(argv[3], "double-wide") == 0;
-    // OXRING_HARNESS_TIMING: the layer reads a harness-written ini, which the
+    // BITXR_HARNESS_TIMING: the layer reads a harness-written ini, which the
     // timing test switches to vrs_trace=3 and back while frames run.
     const std::string timingIni = outDir + "\\timing.ini";
-    // OXRING_HARNESS_DOWNSAMPLE: same ini with downsample=1; the test also
+    // BITXR_HARNESS_DOWNSAMPLE: same ini with downsample=1; the test also
     // switches dump_frame on once.
-    const bool downMode = getenv("OXRING_HARNESS_DOWNSAMPLE") != nullptr;
-    // OXRING_HARNESS_BINOCULAR (with OXRING_HARNESS_VRS): writes the mask's
+    const bool downMode = getenv("BITXR_HARNESS_DOWNSAMPLE") != nullptr;
+    // BITXR_HARNESS_BINOCULAR (with BITXR_HARNESS_VRS): writes the mask's
     // section to the ini live and checks the nose-side stretch in both eyes.
-    const bool binoMode = getenv("OXRING_HARNESS_BINOCULAR") != nullptr;
-    // OXRING_HARNESS_CYCLE (with OXRING_HARNESS_VRS): switches vrs_cycle on live.
-    const bool cycleMode = getenv("OXRING_HARNESS_CYCLE") != nullptr;
-    // OXRING_HARNESS_SSAO (with OXRING_HARNESS_VRS): [effects] ssao_foveate and
+    const bool binoMode = getenv("BITXR_HARNESS_BINOCULAR") != nullptr;
+    // BITXR_HARNESS_CYCLE (with BITXR_HARNESS_VRS): switches vrs_cycle on live.
+    const bool cycleMode = getenv("BITXR_HARNESS_CYCLE") != nullptr;
+    // BITXR_HARNESS_SSAO (with BITXR_HARNESS_VRS): [effects] ssao_foveate and
     // ssao_off on a DCS-style half-size SSAO pass, switched on live.
-    const bool ssaoMode = getenv("OXRING_HARNESS_SSAO") != nullptr;
+    const bool ssaoMode = getenv("BITXR_HARNESS_SSAO") != nullptr;
     auto writeIni = [&](int trace, int dump = 0, bool binocular = false, const char* extra = "") {
         FILE* f = fopen(timingIni.c_str(), "w");
-        fprintf(f, "[oxring]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
+        fprintf(f, "[bitxr]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
                 downMode ? 1 : 0, dump);
         fputs(extra, f);
         if (binocular) fprintf(f, "\n[mask.binocular]\nnear=0.35\n");
         fclose(f);
     };
-    if (getenv("OXRING_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
+    if (getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
         writeIni(0);
-        SetEnvironmentVariableA("OXRING_CONFIG", timingIni.c_str());
+        SetEnvironmentVariableA("BITXR_CONFIG", timingIni.c_str());
     }
     printf("mode: %s\n", doubleWide ? "one double-wide swapchain" : "one swapchain per eye");
 
@@ -309,11 +309,11 @@ int main(int argc, char** argv) {
                              sizeof(XrNegotiateLoaderInfo), 1, 1, XR_MAKE_VERSION(1, 0, 0), XR_CURRENT_API_VERSION};
     XrNegotiateApiLayerRequest req{XR_LOADER_INTERFACE_STRUCT_API_LAYER_REQUEST, XR_API_LAYER_INFO_STRUCT_VERSION,
                                    sizeof(XrNegotiateApiLayerRequest)};
-    CHECK(XR_SUCCEEDED(negotiate(&li, "XR_APILAYER_NIR_oxring", &req)), "negotiate failed");
+    CHECK(XR_SUCCEEDED(negotiate(&li, "XR_APILAYER_NIR_bitxr", &req)), "negotiate failed");
 
     XrApiLayerNextInfo next{XR_LOADER_INTERFACE_STRUCT_API_LAYER_NEXT_INFO, XR_API_LAYER_NEXT_INFO_STRUCT_VERSION,
                             sizeof(XrApiLayerNextInfo)};
-    strcpy_s(next.layerName, "XR_APILAYER_NIR_oxring");
+    strcpy_s(next.layerName, "XR_APILAYER_NIR_bitxr");
     next.nextGetInstanceProcAddr = rt_GetInstanceProcAddr;
     next.nextCreateApiLayerInstance = rt_CreateApiLayerInstance;
     XrApiLayerCreateInfo lci{XR_LOADER_INTERFACE_STRUCT_API_LAYER_CREATE_INFO, XR_API_LAYER_CREATE_INFO_STRUCT_VERSION,
@@ -347,10 +347,10 @@ int main(int argc, char** argv) {
     CHECK(w == kRecW && h == kRecH, "recommended size changed to %ux%u", w, h);
     // Simulate DCS pixel density: the app renders at PD x the recommended size.
     double pd = 1.0;
-    if (const char* pe = getenv("OXRING_HARNESS_PD")) pd = atof(pe);
+    if (const char* pe = getenv("BITXR_HARNESS_PD")) pd = atof(pe);
     uint32_t sw = (uint32_t)std::lround(w * pd), sh = (uint32_t)std::lround(h * pd);
-    // OXRING_HARNESS_OVERLAY: the ini has vrs_debug=1, so the image should be tinted.
-    bool expectOverlay = getenv("OXRING_HARNESS_OVERLAY") != nullptr;
+    // BITXR_HARNESS_OVERLAY: the ini has vrs_debug=1, so the image should be tinted.
+    bool expectOverlay = getenv("BITXR_HARNESS_OVERLAY") != nullptr;
     printf("app renders %ux%u (pd %.2f)%s\n", sw, sh, pd, expectOverlay ? ", expecting the VRS overlay" : "");
 
     // 2. Session + swapchains, as DCS would create them.
@@ -384,10 +384,10 @@ int main(int argc, char** argv) {
     XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
     D3D11_VIEWPORT appVp = {1, 2, 3, 4, 0, 1};
-    // OXRING_HARNESS_FRAMES runs more frames (e.g. to exercise the stats log); images are
+    // BITXR_HARNESS_FRAMES runs more frames (e.g. to exercise the stats log); images are
     // filled only until every swapchain image has content.
     int frames = 2;
-    if (const char* fe = getenv("OXRING_HARNESS_FRAMES")) frames = std::max(2, atoi(fe));
+    if (const char* fe = getenv("BITXR_HARNESS_FRAMES")) frames = std::max(2, atoi(fe));
     if (downMode) frames = std::max(frames, 80);  // time for the live dump_frame switch
     {
         XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
@@ -566,7 +566,7 @@ int main(int argc, char** argv) {
 
         writeBmp(outDir + "\\eye" + std::to_string(eye) + "_output_crop.bmp", px, ow, rx + rw / 2 - 256, rh / 2 - 256,
                  512, 512);
-        if (getenv("OXRING_HARNESS_FULLBMP"))
+        if (getenv("BITXR_HARNESS_FULLBMP"))
             writeBmp(outDir + "\\eye" + std::to_string(eye) + "_output_full.bmp", px, ow, rx, 0, rw, rh);
     }
     {
@@ -580,8 +580,8 @@ int main(int argc, char** argv) {
 
     // 7. VRS: render an eye-size pass the way DCS would and check that pixels
     //    are shaded per pixel in the centre and per 2x2 block in the corner.
-    //    Skipped unless OXRING_HARNESS_VRS is set (needs an NVIDIA GPU with VRS).
-    if (getenv("OXRING_HARNESS_VRS")) {
+    //    Skipped unless BITXR_HARNESS_VRS is set (needs an NVIDIA GPU with VRS).
+    if (getenv("BITXR_HARNESS_VRS")) {
         const char* src = R"(
             float4 vs(uint id : SV_VertexID) : SV_Position {
                 float2 uv = float2((id << 1) & 2, id & 2);
@@ -953,7 +953,7 @@ int main(int argc, char** argv) {
                 same8(p, ecx / 2 - 16, ecy / 2 - 16, 32, h, v);
                 return p;
             };
-            SetEnvironmentVariableA("OXRING_FAKE_GPU_LOAD", "99");
+            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "99");
             settle("[effects]\nssao_foveate=1\nadaptive=1\nadaptive_load_high=95\nadaptive_load_low=90\nadaptive_quiet_sec=0.5\n");
             endFrame();
             adaptiveFrames(1500);
@@ -966,21 +966,21 @@ int main(int argc, char** argv) {
             CHECK(ach > 0.95 && acv > 0.95 && ac4 < 0.05, "ssao adaptive: centre did not step down to 2x2");
             CHECK(am4 > 0.95, "ssao adaptive: mid ring did not step down to 4x4");
             endFrame();
-            SetEnvironmentVariableA("OXRING_FAKE_GPU_LOAD", "80");  // the step-down's saving: 19, capped to 12
+            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "80");  // the step-down's saving: 19, capped to 12
             adaptiveFrames(1500);
-            SetEnvironmentVariableA("OXRING_FAKE_GPU_LOAD", "85");
+            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "85");
             adaptiveFrames(2500);
             centreRate(ach, acv);
             printf("ssao adaptive, load 85%% (+12 saving): centre %.2f/%.2f (expect 1/1, still down)\n", ach, acv);
             CHECK(ach > 0.95 && acv > 0.95, "ssao adaptive: stepped up although quality would not fit");
             endFrame();
-            SetEnvironmentVariableA("OXRING_FAKE_GPU_LOAD", "60");
+            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "60");
             adaptiveFrames(1500);
             centreRate(ach, acv);
             printf("ssao adaptive, load 60%%: centre %.2f/%.2f (expect 0/0)\n", ach, acv);
             CHECK(ach < 0.05 && acv < 0.05, "ssao adaptive: centre did not go back to full rate");
             endFrame();
-            SetEnvironmentVariableA("OXRING_FAKE_GPU_LOAD", nullptr);
+            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", nullptr);
             // Off (wins over foveated).
             settle("[effects]\nssao_foveate=1\nssao_off=1\n");
             auto sp2 = ssaoPass();
@@ -1123,7 +1123,7 @@ int main(int argc, char** argv) {
             CHECK(nh < 0.05 && nv < 0.05, "binocular: right nasal side not full rate");
             CHECK(th2 < 0.05 && tv > 0.95, "binocular: right temporal side not 1x2");
             std::string log;
-            if (FILE* f = fopen((outDir + "\\oxring.log").c_str(), "rb")) {
+            if (FILE* f = fopen((outDir + "\\bitxr.log").c_str(), "rb")) {
                 char buf[4096];
                 size_t n;
                 while ((n = fread(buf, 1, sizeof(buf), f)) > 0) log.append(buf, n);
@@ -1258,7 +1258,7 @@ int main(int argc, char** argv) {
 
     // 7. Per-pass GPU timing (vrs_trace=3), switched on and off live. Each frame
     //    draws an eye pass with depth (VRS), one without, and a small pass.
-    if (getenv("OXRING_HARNESS_TIMING")) {
+    if (getenv("BITXR_HARNESS_TIMING")) {
         D3D11_TEXTURE2D_DESC td = {};
         td.Width = sw;
         td.Height = sh;
@@ -1331,7 +1331,7 @@ int main(int argc, char** argv) {
         // timing must have switched off again.
         std::string log;
         char logPath[MAX_PATH] = "";
-        GetEnvironmentVariableA("OXRING_LOG", logPath, MAX_PATH);  // set with SetEnvironmentVariable above
+        GetEnvironmentVariableA("BITXR_LOG", logPath, MAX_PATH);  // set with SetEnvironmentVariable above
         if (FILE* f = fopen(logPath, "rb")) {
             char buf[4096];
             size_t n;

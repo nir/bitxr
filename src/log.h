@@ -1,16 +1,16 @@
 #pragma once
 #include <string>
 
-namespace oxring {
+namespace bitxr {
 
-// Opens %LOCALAPPDATA%\oxring\oxring.log (truncated on each process start).
+// Opens %LOCALAPPDATA%\bitxr\bitxr.log (truncated on each process start).
 void logInit();
 void logf(const char* fmt, ...);
 
 // Folder of the log file (for frame dumps).
 std::wstring logDir();
 
-// %LOCALAPPDATA%\oxring (created if missing).
+// %LOCALAPPDATA%\bitxr (created if missing).
 std::wstring dataDir();
 
-}  // namespace oxring
+}  // namespace bitxr

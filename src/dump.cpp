@@ -10,7 +10,7 @@
 
 #include "log.h"
 
-namespace oxring {
+namespace bitxr {
 
 using Microsoft::WRL::ComPtr;
 
@@ -132,4 +132,4 @@ void dumpMaskPng(const std::vector<uint8_t>& rates, int tw, int th, int scale, c
     std::thread(writePng, std::move(bgra), w, h, path).detach();
 }
 
-}  // namespace oxring
+}  // namespace bitxr

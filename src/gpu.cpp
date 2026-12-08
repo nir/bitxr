@@ -9,7 +9,7 @@
 #include "downscale_h_ps.h"
 #include "downscale_v_ps.h"
 
-namespace oxring {
+namespace bitxr {
 
 bool Gpu::init(ID3D11Device* device) {
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&m_device)))) {
@@ -294,4 +294,4 @@ void Gpu::forget(ID3D11Texture2D* texture) {
     std::erase_if(m_rtvs, [&](const auto& kv) { return std::get<0>(kv.first) == texture; });
 }
 
-}  // namespace oxring
+}  // namespace bitxr

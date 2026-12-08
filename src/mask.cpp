@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace oxring {
+namespace bitxr {
 namespace {
 
 // Picks the rate for one ring. 'mode' is a VrsRing value; dx, dy are the
@@ -84,4 +84,4 @@ void buildMask(const Config& cfg, const MaskGeometry& geo, std::vector<uint8_t>&
     fillBinocular(cfg, geo, px, tw, th, w, h, kind);
 }
 
-}  // namespace oxring
+}  // namespace bitxr

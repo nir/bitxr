@@ -1,4 +1,4 @@
-// oxring: OpenXR API layer that adds foveated variable rate shading (NVIDIA,
+// bitxr: OpenXR API layer that adds foveated variable rate shading (NVIDIA,
 // via NVAPI) to a D3D11 app's main eye passes. By default it never changes
 // resolution or images: what the app renders goes to the runtime untouched.
 // Optionally (downsample=1) it resamples eyes the app renders larger than a
@@ -37,10 +37,10 @@
 #include "log.h"
 #include "vrs.h"
 
-namespace oxring {
+namespace bitxr {
 namespace {
 
-constexpr const char* kLayerName = "XR_APILAYER_NIR_oxring";
+constexpr const char* kLayerName = "XR_APILAYER_NIR_bitxr";
 
 // ---------------------------------------------------------------- dispatch
 
@@ -166,7 +166,7 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
 
     auto* binding = findInChain<XrGraphicsBindingD3D11KHR>(createInfo->next, XR_TYPE_GRAPHICS_BINDING_D3D11_KHR);
     if (!binding) {
-        logf("session created without a D3D11 binding; oxring stays passive");
+        logf("session created without a D3D11 binding; BitXR stays passive");
         return res;
     }
 
@@ -226,7 +226,7 @@ bool isTrackable(const XrSwapchainCreateInfo* ci) {
            ci->faceCount == 1;
 }
 
-// Swapchains are created exactly as the app asks; oxring only remembers their images.
+// Swapchains are created exactly as the app asks; bitxr only remembers their images.
 XrResult XRAPI_CALL hook_xrCreateSwapchain(XrSession session, const XrSwapchainCreateInfo* createInfo,
                                            XrSwapchain* swapchain) {
     XrResult res = g.next.CreateSwapchain(session, createInfo, swapchain);
@@ -687,24 +687,24 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
     XrResult res = g.next.GetInstanceProcAddr(instance, name, function);
     if (XR_FAILED(res) || !g.active) return res;
 
-#define OXRING_HOOK(fn)                                                \
+#define BITXR_HOOK(fn)                                                \
     if (strcmp(name, "xr" #fn) == 0) {                                 \
         *function = reinterpret_cast<PFN_xrVoidFunction>(hook_xr##fn); \
         return res;                                                    \
     }
-    OXRING_HOOK(GetInstanceProcAddr)
-    OXRING_HOOK(EnumerateViewConfigurationViews)
-    OXRING_HOOK(DestroyInstance)
-    OXRING_HOOK(CreateSession)
-    OXRING_HOOK(DestroySession)
-    OXRING_HOOK(CreateSwapchain)
-    OXRING_HOOK(DestroySwapchain)
-    OXRING_HOOK(AcquireSwapchainImage)
-    OXRING_HOOK(ReleaseSwapchainImage)
-    OXRING_HOOK(EndFrame)
-    OXRING_HOOK(BeginFrame)
-    OXRING_HOOK(LocateViews)
-#undef OXRING_HOOK
+    BITXR_HOOK(GetInstanceProcAddr)
+    BITXR_HOOK(EnumerateViewConfigurationViews)
+    BITXR_HOOK(DestroyInstance)
+    BITXR_HOOK(CreateSession)
+    BITXR_HOOK(DestroySession)
+    BITXR_HOOK(CreateSwapchain)
+    BITXR_HOOK(DestroySwapchain)
+    BITXR_HOOK(AcquireSwapchainImage)
+    BITXR_HOOK(ReleaseSwapchainImage)
+    BITXR_HOOK(EndFrame)
+    BITXR_HOOK(BeginFrame)
+    BITXR_HOOK(LocateViews)
+#undef BITXR_HOOK
     return res;
 }
 
@@ -731,27 +731,27 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     if (!g.active) return res;
 
     logInit();
-    logf("oxring %s attached to %s (app \"%s\", engine \"%s\")", OXRING_VERSION, exe.c_str(), app.c_str(),
+    logf("BitXR %s attached to %s (app \"%s\", engine \"%s\")", BITXR_VERSION, exe.c_str(), app.c_str(),
          info->applicationInfo.engineName);
     g.cfg = loadConfig();  // again, now that the log file is open
 
     bool ok = true;
-#define OXRING_NEXT(fn) \
+#define BITXR_NEXT(fn) \
     ok &= XR_SUCCEEDED(nextGipa(*instance, "xr" #fn, reinterpret_cast<PFN_xrVoidFunction*>(&g.next.fn)));
-    OXRING_NEXT(DestroyInstance)
-    OXRING_NEXT(CreateSession)
-    OXRING_NEXT(DestroySession)
-    OXRING_NEXT(CreateSwapchain)
-    OXRING_NEXT(DestroySwapchain)
-    OXRING_NEXT(EnumerateSwapchainImages)
-    OXRING_NEXT(EnumerateViewConfigurationViews)
-    OXRING_NEXT(WaitSwapchainImage)
-    OXRING_NEXT(AcquireSwapchainImage)
-    OXRING_NEXT(ReleaseSwapchainImage)
-    OXRING_NEXT(EndFrame)
-    OXRING_NEXT(BeginFrame)
-    OXRING_NEXT(LocateViews)
-#undef OXRING_NEXT
+    BITXR_NEXT(DestroyInstance)
+    BITXR_NEXT(CreateSession)
+    BITXR_NEXT(DestroySession)
+    BITXR_NEXT(CreateSwapchain)
+    BITXR_NEXT(DestroySwapchain)
+    BITXR_NEXT(EnumerateSwapchainImages)
+    BITXR_NEXT(EnumerateViewConfigurationViews)
+    BITXR_NEXT(WaitSwapchainImage)
+    BITXR_NEXT(AcquireSwapchainImage)
+    BITXR_NEXT(ReleaseSwapchainImage)
+    BITXR_NEXT(EndFrame)
+    BITXR_NEXT(BeginFrame)
+    BITXR_NEXT(LocateViews)
+#undef BITXR_NEXT
     if (!ok) {
         logf("could not resolve next-layer functions; passthrough");
         g.active = false;
@@ -763,12 +763,12 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
 }
 
 }  // namespace
-}  // namespace oxring
+}  // namespace bitxr
 
 extern "C" XrResult XRAPI_CALL xrNegotiateLoaderApiLayerInterface(const XrNegotiateLoaderInfo* loaderInfo,
                                                                    const char* layerName,
                                                                    XrNegotiateApiLayerRequest* request) {
-    using namespace oxring;
+    using namespace bitxr;
     if (!loaderInfo || !request || loaderInfo->structType != XR_LOADER_INTERFACE_STRUCT_LOADER_INFO ||
         loaderInfo->structVersion != XR_LOADER_INFO_STRUCT_VERSION ||
         loaderInfo->structSize != sizeof(XrNegotiateLoaderInfo) ||

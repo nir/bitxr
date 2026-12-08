@@ -1,4 +1,4 @@
-"""Draws src/ui/oxring.ico: the binocular mask as the settings app shows it
+"""Draws src/ui/bitxr.ico: the binocular mask as the settings app shows it
 (yellow 2x2 background, green 1x2 rings, dark 1x1 centres stretched towards
 the nose). Standard library only. Run: python tools/make_icon.py"""
 import math
@@ -77,7 +77,7 @@ def main():
     for n, data in zip(SIZES, images):
         entries += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(data), offset)
         offset += len(data)
-    out = os.path.join(os.path.dirname(__file__), "..", "src", "ui", "oxring.ico")
+    out = os.path.join(os.path.dirname(__file__), "..", "src", "ui", "bitxr.ico")
     with open(out, "wb") as f:
         f.write(header + entries + b"".join(images))
     preview = os.path.join(os.path.dirname(__file__), "..", "build", "icon_preview.png")

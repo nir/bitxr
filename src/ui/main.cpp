@@ -1,15 +1,15 @@
-// oxring settings app: turns the layer and VRS on and off and tunes the mask.
+// BitXR settings app: turns the layer and VRS on and off and tunes the mask.
 //
 // Everything goes through the same files the layer uses:
-//  - oxring.ini: written in place (only the keys changed here), which the
+//  - bitxr.ini: written in place (only the keys changed here), which the
 //    layer picks up live;
 //  - the layer's registry entry (HKCU implicit API layer): only its enabled
 //    flag is flipped, it is never added or removed;
-//  - oxring.log: read to show whether DCS runs with the layer right now.
+//  - bitxr.log: read to show whether DCS runs with the layer right now.
 //
-// Test overrides: OXRING_CONFIG (ini path), OXRING_LOG (log path),
-// OXRING_UI_REGKEY (registry key under HKCU). Command line:
-//   oxring_ui.exe [--page home|foveation|effects|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
+// Test overrides: BITXR_CONFIG (ini path), BITXR_LOG (log path),
+// BITXR_UI_REGKEY (registry key under HKCU). Command line:
+//   bitxr_ui.exe [--page home|foveation|effects|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
 
 #include <windows.h>
 #include <d3d11.h>
@@ -38,7 +38,7 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
 using Microsoft::WRL::ComPtr;
-using namespace oxring;
+using namespace bitxr;
 
 namespace {
 
@@ -129,7 +129,7 @@ std::wstring localAppData() {
 }
 
 std::wstring iniPath() { return configPath(); }
-std::wstring logPath() { return envOr(L"OXRING_LOG", localAppData() + L"\\oxring\\oxring.log"); }
+std::wstring logPath() { return envOr(L"BITXR_LOG", localAppData() + L"\\BitXR\\bitxr.log"); }
 
 uint64_t fileTime(const std::wstring& path) {
     WIN32_FILE_ATTRIBUTE_DATA d;
@@ -166,7 +166,7 @@ void writeKey(const wchar_t* section, const wchar_t* key, const std::string& val
     WritePrivateProfileStringW(section, key, widen(value).c_str(), iniPath().c_str());
 }
 
-// Tidies the ini: removes settings oxring no longer reads (vrs_mask, the radial
+// Tidies the ini: removes settings BitXR no longer reads (vrs_mask, the radial
 // mask's [mask.radial] section and its old flat vrs_* keys, binocular center_x),
 // and rewrites the old fraction keys inner/outer/center_y as degrees.
 void dropObsoleteKeys() {
@@ -178,7 +178,7 @@ void dropObsoleteKeys() {
     };
     for (const wchar_t* k : {L"vrs_mask", L"vrs_inner", L"vrs_outer", L"vrs_mid_rate", L"vrs_far_rate", L"vrs_center_x",
                              L"vrs_center_y"})
-        if (has(L"oxring", k)) WritePrivateProfileStringW(L"oxring", k, nullptr, ini.c_str());
+        if (has(L"bitxr", k)) WritePrivateProfileStringW(L"bitxr", k, nullptr, ini.c_str());
     if (has(L"mask.binocular", L"center_x")) WritePrivateProfileStringW(L"mask.binocular", L"center_x", nullptr, ini.c_str());
     wchar_t keys[256];
     if (GetPrivateProfileSectionW(L"mask.radial", keys, 256, ini.c_str()) > 0)
@@ -241,7 +241,7 @@ LogState readLog() {
         pos = end + 1;
         if (line.size() < 14) continue;
         const char* body = line.c_str() + 13;  // after "hh:mm:ss.mmm "
-        if (strncmp(body, "oxring ", 7) == 0) {
+        if (strncmp(body, "BitXR ", 6) == 0) {
             const char* at = strstr(body, "attached to ");
             if (at) {
                 s.attached = true;
@@ -546,8 +546,8 @@ void loadFromDisk(App& a) {
 void writeIni(App& a) {
     Config disk = loadConfig();
     const Config& c = a.cfg;
-    if (c.vrs != disk.vrs) writeKey(L"oxring", L"vrs", c.vrs ? "1" : "0");
-    if (c.vrsDebug != disk.vrsDebug) writeKey(L"oxring", L"vrs_debug", c.vrsDebug ? "1" : "0");
+    if (c.vrs != disk.vrs) writeKey(L"bitxr", L"vrs", c.vrs ? "1" : "0");
+    if (c.vrsDebug != disk.vrsDebug) writeKey(L"bitxr", L"vrs_debug", c.vrsDebug ? "1" : "0");
     const wchar_t* sec = L"mask.binocular";
     auto put = [&](const wchar_t* key, float v, float old, const char* f) {
         if (std::fabs(v - old) > 1e-4f) writeKey(sec, key, fmt(f, v));
@@ -569,13 +569,13 @@ void writeIni(App& a) {
     a.pending = false;
     a.lastWrite = now();
     a.statusTitle = "Saved";
-    a.status = !a.reg.enabled                     ? "The oxring OpenXR layer is disabled; enable it on Home to use this."
+    a.status = !a.reg.enabled                     ? "The BitXR OpenXR layer is disabled; enable it on Home to use this."
                : a.dcs && a.log.fresh && a.log.attached ? "Applied in DCS."
-               : a.dcs                            ? "Restart DCS to load the oxring layer."
+               : a.dcs                            ? "Restart DCS to load the BitXR layer."
                                                   : "Ready for your next flight.";
 }
 
-// The mask's shape as oxring ships it (Config's defaults).
+// The mask's shape as BitXR ships it (Config's defaults).
 void resetMask(Config& c) {
     const Config d;
     c.vrsInner = d.vrsInner;
@@ -678,7 +678,9 @@ void updatePreview(App& a) {
 enum InstallMode { kInstall, kUpdate, kFinish };
 
 void runInstall(App& a, InstallMode mode) {
+    const bool fromOxring = a.inst.legacy;
     std::string err = installLayer();
+    if (err.empty() && fromOxring) loadFromDisk(a);  // oxring.ini became bitxr.ini
     a.reg = readLayerReg();
     a.inst = checkInstall(a.reg);
     if (!err.empty()) {
@@ -689,9 +691,9 @@ void runInstall(App& a, InstallMode mode) {
         a.status = "The new version loads the next time DCS starts.";
     } else if (mode == kFinish) {
         a.statusTitle = "Installed";
-        a.status = "oxring is in the Start menu and in Apps & features now.";
+        a.status = "BitXR is in the Start menu and in Apps & features now.";
     } else {
-        a.statusTitle = "oxring installed";
+        a.statusTitle = "BitXR installed";
         a.status = "The layer is enabled. Start DCS to use it.";
         loadFromDisk(a);  // the settings file may be new
     }
@@ -699,9 +701,9 @@ void runInstall(App& a, InstallMode mode) {
 
 bool confirmUninstall(HWND owner) {
     return MessageBoxW(owner,
-                       L"Uninstall oxring?\n\nDCS will start without the layer. Your settings file stays, in case you "
-                       L"install oxring again.",
-                       L"oxring", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+                       L"Uninstall BitXR?\n\nDCS will start without the layer. Your settings file stays, in case you "
+                       L"install BitXR again.",
+                       L"BitXR", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 
 void runUninstall(App& a) {
@@ -715,10 +717,10 @@ void runUninstall(App& a) {
         a.status = err;
     } else if (selfDelete) {
         // This was the installed copy of the app; it's deleted once it exits.
-        MessageBoxW(GetActiveWindow(), L"oxring was uninstalled.", L"oxring", MB_ICONINFORMATION);
+        MessageBoxW(GetActiveWindow(), L"BitXR was uninstalled.", L"BitXR", MB_ICONINFORMATION);
         PostQuitMessage(0);
     } else {
-        a.statusTitle = "oxring uninstalled";
+        a.statusTitle = "BitXR uninstalled";
         a.status = "DCS starts without the layer now. Your settings file stays.";
     }
 }
@@ -728,9 +730,9 @@ void pageHome(App& a, float width) {
     CardScope c = beginCard(width);
     float inner = width - 2 * padX();
     ImGui::PushFont(g_title);
-    ImGui::TextUnformatted("oxring");
+    ImGui::TextUnformatted("BitXR");
     ImGui::PopFont();
-    softText("oxring is an OpenXR layer that adds soft foveated rendering to DCS in VR. Unlike Quad Views, it never "
+    softText("BitXR is an OpenXR layer that adds soft foveated rendering to DCS in VR. Unlike Quad Views, it never "
              "lowers the resolution, so geometry edges stay sharp everywhere. Toward the edges of your view it uses "
              "Variable Rate Shading (VRS) to shade less often, which softens textures and surfaces where the lenses "
              "blur anyway. Think of it as MSAA in reverse: MSAA x4 checks edges four times per shaded pixel, while "
@@ -743,8 +745,8 @@ void pageHome(App& a, float width) {
         const char* desc = !a.inst.canInstall ? "This build of the app doesn't include the layer."
                            : a.dcs            ? "Close DCS first."
                                               : "Copies the layer to your user folder, registers it with OpenXR and adds "
-                                                "oxring to the Start menu. No admin rights needed.";
-        if (buttonRow("##install", "Install the oxring OpenXR layer", desc, install, 1, a.inst.canInstall && !a.dcs,
+                                                "BitXR to the Start menu. No admin rights needed.";
+        if (buttonRow("##install", "Install the BitXR OpenXR layer", desc, install, 1, a.inst.canInstall && !a.dcs,
                       inner) == 0)
             runInstall(a, kInstall);
     } else {
@@ -752,11 +754,17 @@ void pageHome(App& a, float width) {
         const RowButton buttons[] = {{update ? "Update" : "Finish", true}, {"Uninstall", false}};
         const std::string& iv = a.inst.installedVersion;
         char title[96], desc[256];
-        if (update && a.inst.newer) {
+        if (update && a.inst.legacy) {
+            snprintf(title, sizeof(title), "Update from oxring");
+            snprintf(desc, sizeof(desc),
+                     "oxring is now called BitXR. Update replaces the installed oxring %s with BitXR %s and keeps "
+                     "your settings.",
+                     iv.c_str(), BITXR_VERSION);
+        } else if (update && a.inst.newer) {
             snprintf(title, sizeof(title), "Install the newer layer");
             snprintf(desc, sizeof(desc),
-                     "This app has oxring %s; the installed layer is %s. Update replaces it and keeps your settings.",
-                     OXRING_VERSION, iv.c_str());
+                     "This app has BitXR %s; the installed layer is %s. Update replaces it and keeps your settings.",
+                     BITXR_VERSION, iv.c_str());
         } else if (update) {
             snprintf(title, sizeof(title), "Install this build of the layer");
             snprintf(desc, sizeof(desc), "This app has a different build of the layer. Update replaces it and keeps "
@@ -786,10 +794,10 @@ void pageHome(App& a, float width) {
             snprintf(line, sizeof(line), "%s",
                      a.reg.enabled ? "DCS is running. The layer's status shows here once you're in the cockpit. If you "
                                      "only just enabled the layer, restart DCS."
-                                   : "DCS is running without the oxring layer.");
+                                   : "DCS is running without the BitXR layer.");
         else
             snprintf(line, sizeof(line), "%s",
-                     !a.reg.found    ? "The oxring OpenXR layer isn't installed yet. Install it above."
+                     !a.reg.found    ? "The BitXR OpenXR layer isn't installed yet. Install it above."
                      : a.reg.enabled ? "The layer is enabled. DCS loads it the next time it starts."
                                      : "The layer is disabled. DCS will start without it.");
         const char* b1 = !a.reg.found ? "LAYER NOT INSTALLED" : a.reg.enabled ? "LAYER ENABLED" : "LAYER DISABLED";
@@ -816,7 +824,7 @@ void pageHome(App& a, float width) {
     if (a.reg.found) {
         divider(inner);
         ImGui::Dummy(ImVec2(0, S(2)));
-        if (switchRow("##layer", "Enable the oxring OpenXR layer",
+        if (switchRow("##layer", "Enable the BitXR OpenXR layer",
                       "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts.",
                       a.reg.enabled, true, inner)) {
             if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
@@ -838,12 +846,12 @@ void pageAbout(App&, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("About");
     ImGui::PopFont();
-    softText("oxring is a free, open-source OpenXR layer by Nir Aides, a DCS pilot, for DCS pilots in VR. It started as "
+    softText("BitXR is a free, open-source OpenXR layer by Nir Aides, a DCS pilot, for DCS pilots in VR. It started as "
              "an experiment to see how much GPU time foveated shading could save without lowering the resolution, and "
              "it turned into a tool I fly with.");
     ImGui::Dummy(ImVec2(0, S(4)));
-    if (button("##github", "oxring on GitHub", ImGui::GetCursorScreenPos(), true, false))
-        ShellExecuteW(nullptr, L"open", L"https://github.com/nir/oxring", nullptr, nullptr, SW_SHOWNORMAL);
+    if (button("##github", "BitXR on GitHub", ImGui::GetCursorScreenPos(), true, false))
+        ShellExecuteW(nullptr, L"open", L"https://github.com/nir/bitxr", nullptr, nullptr, SW_SHOWNORMAL);
     ImGui::Dummy(ImVec2(0, S(6)));
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
@@ -857,13 +865,13 @@ void pageAbout(App&, float width) {
     if (button("##discord", "Join our Discord", ImGui::GetCursorScreenPos(), true, true))
         ShellExecuteW(nullptr, L"open", L"https://discord.com/invite/4aa", nullptr, nullptr, SW_SHOWNORMAL);
     ImGui::Dummy(ImVec2(0, S(6)));
-    softText("4AA and its Discord are not connected with oxring. For help with the app, use its GitHub page above.");
+    softText("4AA and its Discord are not connected with BitXR. For help with the app, use its GitHub page above.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted("Credits");
     ImGui::PopFont();
-    softText("Built with Claude, Dear ImGui, MinHook, NVIDIA NVAPI and the Khronos OpenXR headers. oxring is not affiliated with "
+    softText("Built with Claude, Dear ImGui, MinHook, NVIDIA NVAPI and the Khronos OpenXR headers. BitXR is not affiliated with "
              "Eagle Dynamics or NVIDIA.");
     endCard(c);
 }
@@ -929,7 +937,7 @@ void pageFoveation(App& a, float width) {
     // what to do instead.
     const bool layerOn = a.reg.found && a.reg.enabled;
     const char* vrsLabel = layerOn ? "Turn on" : a.reg.found ? "Enable the OpenXR layer on Home first"
-                                                             : "Install the oxring OpenXR layer on Home first";
+                                                             : "Install the BitXR OpenXR layer on Home first";
     if (labelledSwitch("##vrs", vrsLabel, c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
         c.vrs = !c.vrs;
         writeIni(a);
@@ -1151,7 +1159,7 @@ void drawFrame(App& a) {
     bg->AddRectFilled(ImVec2(0, 0), ImVec2(navW, io.DisplaySize.y), kNavBg);
     ImGui::SetCursorPos(ImVec2(S(18), S(22)));
     ImGui::BeginGroup();
-    sectionLabel("OXRING");
+    sectionLabel("BITXR");
     ImGui::Dummy(ImVec2(0, S(6)));
     navItem(a, "Home", Page::kHome, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
@@ -1164,11 +1172,11 @@ void drawFrame(App& a) {
     {
         ImGui::SetCursorPos(ImVec2(S(18), io.DisplaySize.y - S(40)));
         ImGui::PushFont(g_bodyBold);
-        ImGui::TextUnformatted("oxring");
+        ImGui::TextUnformatted("BitXR");
         ImGui::PopFont();
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
-        ImGui::TextUnformatted("v" OXRING_VERSION);
+        ImGui::TextUnformatted("v" BITXR_VERSION);
         ImGui::PopStyleColor();
     }
 
@@ -1226,7 +1234,7 @@ void drawFrame(App& a) {
             resetMask(a.cfg);
             writeIni(a);
             a.statusTitle = "Defaults restored";
-            a.status = "The rings are back to oxring's defaults.";
+            a.status = "The rings are back to BitXR's defaults.";
         }
     }
     ImGui::End();
@@ -1377,7 +1385,8 @@ void closeOtherCopies(const wchar_t* ownClass) {
         [](HWND h, LPARAM lp) -> BOOL {
             auto* c = (Ctx*)lp;
             wchar_t cls[64];
-            if (GetClassNameW(h, cls, 64) && !wcsncmp(cls, L"oxring_ui", 9) && wcscmp(cls, c->own) != 0)
+            if (GetClassNameW(h, cls, 64) && (!wcsncmp(cls, L"bitxr_ui", 8) || !wcsncmp(cls, L"oxring_ui", 9)) &&
+                wcscmp(cls, c->own) != 0)  // oxring_ui: the app before it was BitXR
                 c->found.push_back(h);
             return TRUE;
         },
@@ -1426,8 +1435,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             if (!confirmUninstall(nullptr)) return 0;
             bool selfDelete = false;
             std::string err = uninstallLayer(&selfDelete);
-            std::wstring msg = err.empty() ? L"oxring was uninstalled." : std::wstring(err.begin(), err.end());
-            MessageBoxW(nullptr, msg.c_str(), L"oxring", err.empty() ? MB_ICONINFORMATION : MB_ICONERROR);
+            std::wstring msg = err.empty() ? L"BitXR was uninstalled." : std::wstring(err.begin(), err.end());
+            MessageBoxW(nullptr, msg.c_str(), L"BitXR", err.empty() ? MB_ICONINFORMATION : MB_ICONERROR);
             return err.empty() ? 0 : 1;
         }
 
@@ -1445,8 +1454,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         for (size_t i = 0; i < sizeof(FILETIME); i++) pathHash = (pathHash ^ t[i]) * 16777619u;
     }
     wchar_t className[64], mutexName[64];
-    swprintf(className, 64, L"oxring_ui_%08x", pathHash);
-    swprintf(mutexName, 64, L"Local\\oxring_ui_%08x", pathHash);
+    swprintf(className, 64, L"bitxr_ui_%08x", pathHash);
+    swprintf(mutexName, 64, L"Local\\bitxr_ui_%08x", pathHash);
     HANDLE single = nullptr;
     if (screenshot.empty()) {
         single = CreateMutexW(nullptr, TRUE, mutexName);
@@ -1482,7 +1491,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int winW = std::min<int>(wr.right - wr.left, work.right - work.left);
     int winH = std::min<int>(wr.bottom - wr.top, work.bottom - work.top);
     int winX = work.left + (work.right - work.left - winW) / 2, winY = work.top + (work.bottom - work.top - winH) / 2;
-    HWND hwnd = CreateWindowW(className, L"oxring", WS_OVERLAPPEDWINDOW, winX, winY, winW, winH, nullptr, nullptr,
+    HWND hwnd = CreateWindowW(className, L"BitXR", WS_OVERLAPPEDWINDOW, winX, winY, winW, winH, nullptr, nullptr,
                               inst, nullptr);
     g_scale = GetDpiForWindow(hwnd) / 96.0f;
 
@@ -1500,7 +1509,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
                                              D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &fl, &g_ctx)) &&
         FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 1, D3D11_SDK_VERSION,
                                              &sd, &g_swap, &g_device, &fl, &g_ctx))) {
-        MessageBoxW(nullptr, L"Could not start Direct3D 11.", L"oxring", MB_ICONERROR);
+        MessageBoxW(nullptr, L"Could not start Direct3D 11.", L"BitXR", MB_ICONERROR);
         return 1;
     }
     createRtv();

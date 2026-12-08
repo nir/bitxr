@@ -1,4 +1,4 @@
-// Shared constants for oxring's passes (only the VRS debug overlay now).
+// Shared constants for bitxr's passes (only the VRS debug overlay now).
 cbuffer Params : register(b0)
 {
     float4 srcRect;     // source image rect in texels: x, y, width, height

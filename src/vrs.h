@@ -18,7 +18,7 @@
 
 struct ID3D11NvShadingRateResourceView_V1;
 
-namespace oxring {
+namespace bitxr {
 
 // Foveated variable rate shading for D3D11 apps via NVAPI.
 //
@@ -64,7 +64,7 @@ public:
     // (from xrEndFrame). The hook itself only looks masks up.
     void prepare();
 
-    // Turn VRS off on a context (before oxring's own passes).
+    // Turn VRS off on a context (before bitxr's own passes).
     void disableOn(ID3D11DeviceContext* ctx);
     // Forget what we bound on a context, so the next eye pass binds everything
     // again (needed after SwapDeviceContextState, which drops NVAPI's VRS state),
@@ -95,7 +95,7 @@ public:
     // Rate indices stored in the mask; they index the NVAPI shading-rate table.
     enum Rate : uint8_t { k1x1, k2x1, k1x2, k2x2, k4x2, k2x4, k4x4, kRateCount };
 
-    // Marks oxring's own D3D11 calls so the hook ignores them.
+    // Marks bitxr's own D3D11 calls so the hook ignores them.
     struct Bypass {
         Bypass();
         ~Bypass();
@@ -266,4 +266,4 @@ private:
     int m_traced = 0;
 };
 
-}  // namespace oxring
+}  // namespace bitxr

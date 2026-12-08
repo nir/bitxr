@@ -4,7 +4,7 @@
 
 #include "config.h"
 
-namespace oxring {
+namespace bitxr {
 
 // The VRS mask: one byte per 16x16 tile, a MaskRate value. Pure CPU code,
 // shared by the layer and the settings app (for its preview).
@@ -28,4 +28,4 @@ struct MaskGeometry {
 void buildMask(const Config& cfg, const MaskGeometry& geo, std::vector<uint8_t>& px, int tw, int th, int w, int h,
                int kind);
 
-}  // namespace oxring
+}  // namespace bitxr

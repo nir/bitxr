@@ -11,7 +11,7 @@
 #include <string>
 #include <thread>
 
-namespace oxring {
+namespace bitxr {
 namespace {
 // Lines are formatted on the caller's thread and written by a background
 // thread, so no file I/O ever happens on the app's render thread.
@@ -31,7 +31,7 @@ void writer() {
             batch.swap(g_queue);
         }
         for (auto& line : batch) {
-            if (IsDebuggerPresent()) OutputDebugStringA(("[oxring] " + line.substr(13) + "\n").c_str());
+            if (IsDebuggerPresent()) OutputDebugStringA(("[bitxr] " + line.substr(13) + "\n").c_str());
             if (g_file) {
                 fputs(line.c_str(), g_file);
                 fputc('\n', g_file);
@@ -47,7 +47,7 @@ std::wstring dataDir() {
     PWSTR base = nullptr;
     std::wstring dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &base))) {
-        dir = std::wstring(base) + L"\\oxring";
+        dir = std::wstring(base) + L"\\BitXR";
         CoTaskMemFree(base);
         CreateDirectoryW(dir.c_str(), nullptr);
     }
@@ -64,9 +64,9 @@ void logInit() {
     std::lock_guard lock(g_mutex);
     if (g_started) return;
     wchar_t over[MAX_PATH];  // used by tests, so they don't overwrite the real log
-    std::wstring path = GetEnvironmentVariableW(L"OXRING_LOG", over, MAX_PATH) > 0
+    std::wstring path = GetEnvironmentVariableW(L"BITXR_LOG", over, MAX_PATH) > 0
                             ? std::wstring(over)
-                            : dataDir() + L"\\oxring.log";
+                            : dataDir() + L"\\bitxr.log";
     g_path = path;
     g_file = _wfsopen(path.c_str(), L"w", _SH_DENYWR);
     // The writer thread runs code in this DLL, so the DLL must never unload.
@@ -95,4 +95,4 @@ void logf(const char* fmt, ...) {
     g_cv.notify_one();
 }
 
-}  // namespace oxring
+}  // namespace bitxr

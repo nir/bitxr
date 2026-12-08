@@ -7,7 +7,7 @@
 
 #include "gpu.h"
 
-namespace oxring {
+namespace bitxr {
 
 // Saves rect r of one slice of tex as a PNG (8-bit RGBA/BGRA formats only).
 // Reads the pixels back right away, which waits for the GPU once, then encodes
@@ -22,4 +22,4 @@ bool dumpPng(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* te
 // orange 4x2/2x4/4x4.
 void dumpMaskPng(const std::vector<uint8_t>& rates, int tw, int th, int scale, const std::wstring& path);
 
-}  // namespace oxring
+}  // namespace bitxr

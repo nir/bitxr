@@ -15,7 +15,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-namespace oxring {
+namespace bitxr {
 namespace {
 
 std::wstring env(const wchar_t* name) {
@@ -24,24 +24,45 @@ std::wstring env(const wchar_t* name) {
     return n > 0 && n < MAX_PATH ? std::wstring(buf) : std::wstring();
 }
 
-bool sandboxed() { return !env(L"OXRING_UI_SANDBOX").empty(); }
+bool sandboxed() { return !env(L"BITXR_UI_SANDBOX").empty(); }
 
-std::wstring uninstallKey() {
-    return sandboxed() ? L"Software\\oxring-ui-test\\Uninstall\\oxring"
-                       : L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\oxring";
+std::wstring uninstallKey(const wchar_t* name = L"BitXR") {
+    return std::wstring(sandboxed() ? L"Software\\bitxr-ui-test\\Uninstall\\"
+                                    : L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\") +
+           name;
 }
 
 std::wstring layerDir() { return installDir() + L"\\layer"; }
-std::wstring installedExe() { return installDir() + L"\\oxring_ui.exe"; }
+std::wstring installedExe() { return installDir() + L"\\BitXR.exe"; }
 
-std::wstring startMenuLink() {
-    if (sandboxed()) return installDir() + L"\\StartMenu\\oxring.lnk";
+std::wstring parentDir(const std::wstring& path);
+
+std::wstring startMenuLink(const wchar_t* name = L"BitXR") {
+    if (sandboxed()) return installDir() + L"\\StartMenu\\" + name + L".lnk";
     PWSTR p = nullptr;
     std::wstring dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &p))) dir = p;
     CoTaskMemFree(p);
-    return dir.empty() ? std::wstring() : dir + L"\\oxring.lnk";
+    return dir.empty() ? std::wstring() : dir + L"\\" + name + L".lnk";
 }
+
+// BitXR was called oxring up to version 0.4.0. Its install (%LOCALAPPDATA%\oxring,
+// the oxring OpenXR registration, Apps & features entry and shortcut) is
+// removed by install and uninstall; its oxring.ini is carried over once.
+// Sandboxed: <sandbox>\oxring-legacy, or BITXR_UI_LEGACY_DIR.
+std::wstring legacyDir() {
+    std::wstring s = env(L"BITXR_UI_LEGACY_DIR");
+    if (!s.empty()) return s;
+    if (sandboxed()) return installDir() + L"\\oxring-legacy";
+    return parentDir(dataDir()) + L"\\oxring";
+}
+
+bool endsWith(std::wstring n, const wchar_t* tail) {
+    for (auto& c : n) c = towlower(c);
+    const size_t t = wcslen(tail);
+    return n.size() >= t && n.compare(n.size() - t, t, tail) == 0;
+}
+bool isLegacyManifest(const std::wstring& n) { return endsWith(n, L"oxring.json"); }
 
 std::wstring selfPath() {
     wchar_t buf[MAX_PATH];
@@ -56,10 +77,8 @@ bool samePath(const std::wstring& a, const std::wstring& b) {
     return _wcsicmp(fa, fb) == 0;
 }
 
-bool endsWithManifest(std::wstring n) {
-    for (auto& c : n) c = towlower(c);
-    return n.size() >= 11 && n.compare(n.size() - 11, 11, L"oxring.json") == 0;
-}
+// A BitXR manifest, or an oxring one (the old name).
+bool endsWithManifest(const std::wstring& n) { return endsWith(n, L"bitxr.json") || isLegacyManifest(n); }
 
 // An embedded file (RCDATA), or an empty string if this build has none.
 std::string payload(int id) {
@@ -178,7 +197,7 @@ bool createShortcut(const std::wstring& link, const std::wstring& target) {
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) return false;
     sl->SetPath(target.c_str());
     sl->SetWorkingDirectory(parentDir(target).c_str());
-    sl->SetDescription(L"oxring settings: foveated rendering for DCS in VR");
+    sl->SetDescription(L"BitXR settings: foveated rendering for DCS in VR");
     ComPtr<IPersistFile> pf;
     return SUCCEEDED(sl.As(&pf)) && SUCCEEDED(pf->Save(link.c_str(), TRUE));
 }
@@ -196,7 +215,7 @@ bool writeUninstallEntry(DWORD sizeKb) {
     auto dword = [&](const wchar_t* name, DWORD v) {
         return RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
     };
-    bool ok = str(L"DisplayName", L"oxring") && str(L"DisplayVersion", widen(OXRING_VERSION)) &&
+    bool ok = str(L"DisplayName", L"BitXR") && str(L"DisplayVersion", widen(BITXR_VERSION)) &&
               str(L"DisplayIcon", exe) && str(L"InstallLocation", installDir()) &&
               str(L"UninstallString", L"\"" + exe + L"\" --uninstall") && dword(L"NoModify", 1) &&
               dword(L"NoRepair", 1) && dword(L"EstimatedSize", sizeKb);
@@ -204,7 +223,7 @@ bool writeUninstallEntry(DWORD sizeKb) {
     return ok;
 }
 
-// Deletes every oxring manifest value in the OpenXR key except keep.
+// Deletes every BitXR (and old oxring) manifest value in the OpenXR key except keep.
 bool removeLayerValues(const std::wstring& keep) {
     HKEY k;
     LONG r = RegOpenKeyExW(HKEY_CURRENT_USER, regKeyPath().c_str(), 0, KEY_READ | KEY_SET_VALUE, &k);
@@ -223,15 +242,43 @@ bool removeLayerValues(const std::wstring& keep) {
     return ok;
 }
 
+// Removes what an oxring install left (its OpenXR registration goes with
+// removeLayerValues): the layer files, the app, the shortcut and the Apps &
+// features entry. Keeps oxring.ini and the log. Files in use (a running old
+// app) are moved aside and go with the next cleanup.
+void removeLegacy() {
+    RegDeleteKeyW(HKEY_CURRENT_USER, uninstallKey(L"oxring").c_str());
+    const std::wstring link = startMenuLink(L"oxring");
+    if (!link.empty()) DeleteFileW(link.c_str());
+    const std::wstring dir = legacyDir(), layer = dir + L"\\layer";
+    if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    removeFile(layer + L"\\oxring.dll");
+    removeFile(layer + L"\\oxring.json");
+    deleteLeftovers(layer);
+    RemoveDirectoryW(layer.c_str());
+    removeFile(dir + L"\\oxring_ui.exe");
+    deleteLeftovers(dir);
+}
+
+// The old oxring.ini becomes bitxr.ini when there is none yet; its [oxring]
+// section is [bitxr] now. Returns true if it was carried over.
+bool migrateLegacyIni() {
+    const std::wstring to = configPath(), from = legacyDir() + L"\\oxring.ini";
+    std::string text;
+    if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES || !readFile(from, text)) return false;
+    for (size_t p = 0; (p = text.find("[oxring]", p)) != std::string::npos;) text.replace(p, 8, "[bitxr]");
+    return makeDirs(parentDir(to)) && writeFile(to, text);
+}
+
 }  // namespace
 
 std::wstring installDir() {
-    std::wstring s = env(L"OXRING_UI_SANDBOX");
+    std::wstring s = env(L"BITXR_UI_SANDBOX");
     return s.empty() ? dataDir() : s;
 }
 
 std::wstring regKeyPath() {
-    std::wstring k = env(L"OXRING_UI_REGKEY");
+    std::wstring k = env(L"BITXR_UI_REGKEY");
     return k.empty() ? L"Software\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit" : k;
 }
 
@@ -244,10 +291,12 @@ LayerReg readLayerReg() {
         DWORD nameLen = 1024, type = 0, data = 0, dataLen = sizeof(data);
         if (RegEnumValueW(k, i, name, &nameLen, nullptr, &type, (BYTE*)&data, &dataLen) != ERROR_SUCCESS) break;
         if (type == REG_DWORD && endsWithManifest(name)) {
+            const bool legacy = isLegacyManifest(name);
+            if (r.found && legacy) continue;  // a BitXR registration wins over a leftover oxring one
             r.found = true;
             r.enabled = data == 0;  // OpenXR: 0 = enabled
             r.valueName = name;
-            break;
+            if (!legacy) break;
         }
     }
     RegCloseKey(k);
@@ -285,12 +334,18 @@ InstallState checkInstall(const LayerReg& r) {
     s.runningInstalled = samePath(selfPath(), installedExe());
     if (!s.installed || !s.canInstall) return s;
     // The installed layer is the DLL next to the registered manifest.
-    const std::wstring dllPath = parentDir(r.valueName) + L"\\oxring.dll";
+    s.legacy = isLegacyManifest(r.valueName);
+    const std::wstring dllPath = parentDir(r.valueName) + (s.legacy ? L"\\oxring.dll" : L"\\bitxr.dll");
     s.installedVersion = fileVersion(dllPath);
-    long long theirs = parseVersion(s.installedVersion), ours = parseVersion(OXRING_VERSION);
+    long long theirs = parseVersion(s.installedVersion), ours = parseVersion(BITXR_VERSION);
+    if (s.legacy) {  // always replaced by BitXR, whatever its version
+        s.updateAvailable = true;
+        s.newer = true;
+        return s;
+    }
     if (theirs > ours) return s;  // never offer to go back to an older version
     std::string have;
-    s.updateAvailable = !samePath(r.valueName, layerDir() + L"\\oxring.json") ||  // registered from elsewhere
+    s.updateAvailable = !samePath(r.valueName, layerDir() + L"\\bitxr.json") ||  // registered from elsewhere
                         !readFile(dllPath, have) || have != dll || !readFile(r.valueName, have) || have != json;
     s.newer = s.updateAvailable && theirs >= 0 && theirs < ours;
     HKEY k;
@@ -307,14 +362,15 @@ std::string installLayer() {
     const LayerReg before = readLayerReg();
     const bool enable = !before.found || before.enabled;
 
-    const std::wstring dir = layerDir(), manifest = dir + L"\\oxring.json";
-    if (!makeDirs(dir)) return "Couldn't create the oxring folder.";
+    const std::wstring dir = layerDir(), manifest = dir + L"\\bitxr.json";
+    if (!makeDirs(dir)) return "Couldn't create the BitXR folder.";
     deleteLeftovers(dir);
     deleteLeftovers(installDir());
-    if (!replaceFile(dir + L"\\oxring.dll", dll) || !replaceFile(manifest, json))
+    if (!replaceFile(dir + L"\\bitxr.dll", dll) || !replaceFile(manifest, json))
         return "Couldn't write the layer files. Close any VR apps and try again.";
 
-    // The settings file, only if there is none yet.
+    // The settings file, only if there is none yet: the old oxring.ini, else the example.
+    migrateLegacyIni();
     const std::wstring iniPath = configPath();
     if (!ini.empty() && GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES && makeDirs(parentDir(iniPath)))
         writeFile(iniPath, ini);
@@ -323,7 +379,7 @@ std::string installLayer() {
     std::string self;
     if (!samePath(selfPath(), installedExe()) &&
         !(readFile(selfPath(), self) && replaceFile(installedExe(), self)))
-        return "Couldn't copy the settings app to the oxring folder.";
+        return "Couldn't copy the settings app to the BitXR folder.";
 
     // Register the layer; drop registrations of other copies (install.ps1, builds).
     HKEY k;
@@ -334,7 +390,8 @@ std::string installLayer() {
     bool ok = RegSetValueExW(k, manifest.c_str(), 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
     RegCloseKey(k);
     if (!ok) return "Couldn't register the layer with OpenXR.";
-    removeLayerValues(manifest);
+    removeLayerValues(manifest);  // includes an oxring registration
+    removeLegacy();
 
     std::string exe;
     readFile(installedExe(), exe);
@@ -348,13 +405,14 @@ std::string uninstallLayer(bool* selfDelete) {
     if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
     if (!removeLayerValues(L"")) return "Couldn't remove the layer from the OpenXR registry key.";
     RegDeleteKeyW(HKEY_CURRENT_USER, uninstallKey().c_str());
+    removeLegacy();
     const std::wstring link = startMenuLink();
     if (!link.empty()) DeleteFileW(link.c_str());
     if (sandboxed()) RemoveDirectoryW(parentDir(link).c_str());
 
     const std::wstring dir = layerDir();
-    removeFile(dir + L"\\oxring.dll");
-    removeFile(dir + L"\\oxring.json");
+    removeFile(dir + L"\\bitxr.dll");
+    removeFile(dir + L"\\bitxr.json");
     deleteLeftovers(dir);
     RemoveDirectoryW(dir.c_str());
     deleteLeftovers(installDir());
@@ -378,4 +436,4 @@ std::string uninstallLayer(bool* selfDelete) {
     return {};
 }
 
-}  // namespace oxring
+}  // namespace bitxr

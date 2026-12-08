@@ -5,7 +5,7 @@
 #include <map>
 #include <tuple>
 
-namespace oxring {
+namespace bitxr {
 
 using Microsoft::WRL::ComPtr;
 
@@ -13,7 +13,7 @@ struct Rect {
     int x, y, w, h;
 };
 
-// oxring's own GPU work on the app's D3D11 device: the VRS debug overlay and
+// bitxr's own GPU work on the app's D3D11 device: the VRS debug overlay and
 // the optional downsampling. The overlay runs inside begin()/end(), which swap in a
 // private device context state so the app's pipeline state is left exactly
 // as it was.
@@ -81,4 +81,4 @@ private:
     std::map<ViewKey, ComPtr<ID3D11RenderTargetView>> m_rtvs;
 };
 
-}  // namespace oxring
+}  // namespace bitxr

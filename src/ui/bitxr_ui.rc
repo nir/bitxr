@@ -1,8 +1,8 @@
 #include "ui/payload.h"
 
 // Icon resource 1 (the app loads it with MAKEINTRESOURCE(1)); drawn by tools/make_icon.py.
-1 ICON "oxring.ico"
+1 ICON "bitxr.ico"
 
 // The layer, its manifest and the example ini, for the app's installer. The
-// build writes their paths into oxring_payload.rc2 (see CMakeLists.txt).
-#include "oxring_payload.rc2"
+// build writes their paths into bitxr_payload.rc2 (see CMakeLists.txt).
+#include "bitxr_payload.rc2"

@@ -12,11 +12,11 @@
 
 #include "log.h"
 
-namespace oxring {
+namespace bitxr {
 namespace {
 
 std::string readString(const std::wstring& file, const wchar_t* key, const char* def,
-                       const wchar_t* section = L"oxring") {
+                       const wchar_t* section = L"bitxr") {
     wchar_t buf[512];
     std::wstring wdef(def, def + strlen(def));
     GetPrivateProfileStringW(section, key, wdef.c_str(), buf, 512, file.c_str());
@@ -42,8 +42,8 @@ std::string lower(std::string s) {
 
 std::wstring configPath() {
     wchar_t over[MAX_PATH];  // used by tests
-    if (GetEnvironmentVariableW(L"OXRING_CONFIG", over, MAX_PATH) > 0) return over;
-    return dataDir() + L"\\oxring.ini";
+    if (GetEnvironmentVariableW(L"BITXR_CONFIG", over, MAX_PATH) > 0) return over;
+    return dataDir() + L"\\bitxr.ini";
 }
 
 
@@ -272,4 +272,4 @@ bool appMatches(const Config& cfg, const std::string& exeName, const std::string
     return false;
 }
 
-}  // namespace oxring
+}  // namespace bitxr

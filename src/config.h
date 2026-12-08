@@ -2,7 +2,7 @@
 #include <string>
 #include <vector>
 
-namespace oxring {
+namespace bitxr {
 
 // Shading rate used in a VRS ring.
 // 1x2 = full rate horizontally, half vertically (one shade per 1 wide x 2 tall).
@@ -53,7 +53,7 @@ struct Config {
     float vrsDebugAlpha = 0.12f;
 
     // Downsampling (live). When on and the app renders an eye larger than
-    // downsampleScale x the runtime's recommended size, oxring resamples it
+    // downsampleScale x the runtime's recommended size, bitxr resamples it
     // to that size (area-correct Lanczos) and submits the smaller image.
     bool downsample = false;
     float downsampleScale = 0.667f;
@@ -89,7 +89,7 @@ struct Config {
 
 const char* toString(VrsRing r);
 
-// Reads %LOCALAPPDATA%\oxring\oxring.ini; missing keys keep their defaults.
+// Reads %LOCALAPPDATA%\bitxr\bitxr.ini; missing keys keep their defaults.
 Config loadConfig();
 
 bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName);
@@ -114,4 +114,4 @@ private:
     Impl* m_impl = nullptr;
 };
 
-}  // namespace oxring
+}  // namespace bitxr

@@ -1,8 +1,8 @@
-# oxring: technical notes
+# BitXR: technical notes
 
 For developers and the curious. Pilots: see the [README](../README.md).
 
-oxring is an OpenXR API layer for Windows that adds foveated variable rate
+BitXR is an OpenXR API layer for Windows that adds foveated variable rate
 shading to DCS World (D3D11) on NVIDIA GPUs, via NVAPI. It never changes the
 resolution: the size DCS is told, the swapchains, the views and the pixels DCS
 renders all reach the runtime as DCS made them. With `downsample=1`, eyes that
@@ -12,7 +12,7 @@ that size with an area-correct filter. (The earlier upscaling version is tagged
 
 ## How it works
 
-| OpenXR call | What oxring does |
+| OpenXR call | What BitXR does |
 | --- | --- |
 | `xrCreateSession` | Takes the app's D3D11 device, initialises NVAPI and checks for VRS support, and installs the render-target hooks. Non-D3D11 sessions pass through. |
 | `xrCreateSwapchain` | Passes the request through unchanged and remembers the images (only used by the debug overlay). |
@@ -22,7 +22,7 @@ that size with an area-correct filter. (The earlier upscaling version is tagged
 
 ### The VRS hook
 
-oxring hooks `ID3D11DeviceContext::OMSetRenderTargets` and
+BitXR hooks `ID3D11DeviceContext::OMSetRenderTargets` and
 `OMSetRenderTargetsAndUnorderedAccessViews`: the functions in d3d11.dll, with
 MinHook. (Patching the context's vtable doesn't stick: the D3D11 runtime
 rewrites those entries itself, for example after `SwapDeviceContextState`.)
@@ -78,7 +78,7 @@ The log says which rule is in use ("eyes told apart by drawing order"), and
 the `vrs: bind` and `vrs_trace` lines say which rule decided each pass.
 
 `vrs_debug=1` tints the image sent to VD by rate so the rings can be tuned in
-the headset. That overlay is the only time oxring writes to DCS's images, and
+the headset. That overlay is the only time BitXR writes to DCS's images, and
 its own draws never use VRS.
 
 Apps whose exe name or OpenXR application name don't match `apps` see the layer
@@ -96,54 +96,64 @@ are fetched at configure time: OpenXR headers (KhronosGroup/OpenXR-SDK
 build.bat
 ```
 
-Output: `build\oxring.dll`, `build\oxring.json`, `build\oxring_ui.exe` (settings
-app), `build\oxring_harness.exe`. The settings app also fetches Dear ImGui
+Output: `build\bitxr.dll`, `build\bitxr.json`, `build\BitXR.exe` (settings
+app), `build\bitxr_harness.exe`. The settings app also fetches Dear ImGui
 (ocornut/imgui v1.91.9, MIT).
 
 ## Testing without a headset
 
-`oxring_harness.exe` loads the layer on top of a fake OpenXR runtime backed by a
+`bitxr_harness.exe` loads the layer on top of a fake OpenXR runtime backed by a
 real D3D11 device and drives frames the way DCS would. It checks that the
 recommended size, swapchains, views and pixels reach the runtime unchanged and
 that the app's D3D11 state is not disturbed. It writes crops as BMP files.
 
 ```bat
-set OXRING_CONFIG=none
-build\oxring_harness.exe build\oxring.dll build
-build\oxring_harness.exe build\oxring.dll build double-wide
+set BITXR_CONFIG=none
+build\bitxr_harness.exe build\bitxr.dll build
+build\bitxr_harness.exe build\bitxr.dll build double-wide
 ```
 
 | Variable | Effect |
 | --- | --- |
-| `OXRING_CONFIG` | Ini the layer reads instead of the real one; `none` = defaults. |
-| `OXRING_HARNESS_PD` | The fake app renders at this multiple of the recommended size (DCS pixel density). |
-| `OXRING_HARNESS_VRS=1` | VRS check (needs an NVIDIA GPU with VRS): draws a per-pixel hash pattern into an eye-size render target with depth, reads it back, and verifies that neighbouring pixels are distinct in the centre, identical in horizontal pairs in the mid ring (2x1), identical in 2x2 blocks in the corner, and that a pass without depth stays at full rate. |
-| `OXRING_HARNESS_OVERLAY=1` | Use with an ini that has `vrs_debug=1`: expects the centre untouched and the corners tinted. |
-| `OXRING_HARNESS_FRAMES` | Number of frames (for the stats line). |
-| `OXRING_HARNESS_FULLBMP=1` | Also write each eye's whole image. |
+| `BITXR_CONFIG` | Ini the layer reads instead of the real one; `none` = defaults. |
+| `BITXR_HARNESS_PD` | The fake app renders at this multiple of the recommended size (DCS pixel density). |
+| `BITXR_HARNESS_VRS=1` | VRS check (needs an NVIDIA GPU with VRS): draws a per-pixel hash pattern into an eye-size render target with depth, reads it back, and verifies that neighbouring pixels are distinct in the centre, identical in horizontal pairs in the mid ring (2x1), identical in 2x2 blocks in the corner, and that a pass without depth stays at full rate. |
+| `BITXR_HARNESS_OVERLAY=1` | Use with an ini that has `vrs_debug=1`: expects the centre untouched and the corners tinted. |
+| `BITXR_HARNESS_FRAMES` | Number of frames (for the stats line). |
+| `BITXR_HARNESS_FULLBMP=1` | Also write each eye's whole image. |
 
 ## Installing
 
-The settings app installs the layer: `oxring_ui.exe` carries the DLL, its
+The settings app installs the layer: `BitXR.exe` carries the DLL, its
 manifest and the example ini, so it is the only file to ship. Start it and
 click **Install** on Home. No admin rights are needed; everything goes under
 your user account:
 
-- `%LOCALAPPDATA%\oxring\layer\oxring.dll` and `oxring.json`, the layer;
-- `%LOCALAPPDATA%\oxring\oxring_ui.exe`, a copy of the app;
-- `%LOCALAPPDATA%\oxring\oxring.ini`, from `oxring.ini.example`, only if missing;
+- `%LOCALAPPDATA%\BitXR\layer\bitxr.dll` and `bitxr.json`, the layer;
+- `%LOCALAPPDATA%\BitXR\BitXR.exe`, a copy of the app;
+- `%LOCALAPPDATA%\BitXR\bitxr.ini`, from `bitxr.ini.example`, only if missing;
 - the manifest under `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`
-  (enabled), replacing any other oxring registration there;
-- an `oxring` Start menu shortcut and an Apps & features entry.
+  (enabled), replacing any other BitXR registration there;
+- a `BitXR` Start menu shortcut and an Apps & features entry.
 
 When the app carries a different build than the installed one (and not an
 older version, by the installed DLL's version), Home offers **Update**, which
 keeps the layer's enabled state. An install without the app copy or the Apps &
 features entry (from `install.ps1`) gets **Finish**, which adds them.
-**Uninstall** (or Apps & features, which runs `oxring_ui.exe --uninstall`)
+**Uninstall** (or Apps & features, which runs `BitXR.exe --uninstall`)
 removes all of the above except the ini and the log. Both need DCS closed,
 since DCS keeps the DLL loaded. Files that other OpenXR apps still hold are
 renamed to `*.old` and deleted by the next install.
+
+BitXR was called oxring up to version 0.4.0. When the registered layer is the
+old `oxring.json`, Home offers **Update from oxring**. Install copies
+`%LOCALAPPDATA%\oxring\oxring.ini` to `bitxr.ini` (renaming its `[oxring]`
+section) when there is no `bitxr.ini` yet, and both install and uninstall
+remove what oxring left: its OpenXR registration, `layer\oxring.dll` and
+`oxring.json`, `oxring_ui.exe`, its Start menu shortcut and its Apps & features
+entry. The old folder keeps `oxring.ini` and `oxring.log`. For tests,
+`BITXR_UI_LEGACY_DIR` (or `<sandbox>\oxring-legacy` when sandboxed) stands in
+for the old folder.
 
 The scripts do the same without the app (no shortcut or Apps & features entry):
 
@@ -151,27 +161,27 @@ The scripts do the same without the app (no shortcut or Apps & features entry):
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-It copies the DLL and manifest to `%LOCALAPPDATA%\oxring\layer`, creates
-`%LOCALAPPDATA%\oxring\oxring.ini` from `oxring.ini.example` if missing, and
+It copies the DLL and manifest to `%LOCALAPPDATA%\BitXR\layer`, creates
+`%LOCALAPPDATA%\BitXR\bitxr.ini` from `bitxr.ini.example` if missing, and
 adds the manifest under
 `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`. Undo with
 `scripts\uninstall.ps1`. To turn the layer off without uninstalling, set its
 registry value to 1 (that is what "disabled" means for an implicit layer), or
-set the environment variable `DISABLE_XR_APILAYER_NIR_OXRING=1`; either way
+set the environment variable `DISABLE_XR_APILAYER_NIR_BITXR=1`; either way
 the loader never loads the DLL. `vrs=0` in the ini keeps it loaded but idle
 (two atomic loads per render-target bind), for live A/B comparison.
 
-After a rebuild, click **Update** in the new `build\oxring_ui.exe`, or run
+After a rebuild, click **Update** in the new `build\BitXR.exe`, or run
 `install.ps1` again (DCS must be closed).
 
 ## Settings app
 
-`build\oxring_ui.exe` is a small window for the everyday switches; everything
+`build\BitXR.exe` is a small window for the everyday switches; everything
 else stays in the ini.
 
 - **Home:** status (installed, layer on/off, DCS running, and while DCS runs
   the per-eye size, fps and VRS state from the log), **Install** (see
-  Installing), then the **Enable the oxring OpenXR layer** switch (the registry
+  Installing), then the **Enable the BitXR OpenXR layer** switch (the registry
   value above; takes effect the next time DCS starts) with **Update** and
   **Uninstall**.
 - **Foveation:** the **Turn on** switch next to the title is `vrs=` (live). One
@@ -180,24 +190,24 @@ else stays in the ini.
   `[mask.binocular]`: **Full detail** (`inner_deg`), **VRS x2**
   (`outer_deg`), **Vertical offset** (`center_y_deg`) and **Instrument panel distance**
   (`near`). The rates stay in the ini. It uses your headset's
-  field of view from the log once DCS has run with oxring, Quest 3 values until
-  then. **Reset to defaults** puts the mask back to oxring's defaults.
+  field of view from the log once DCS has run with BitXR, Quest 3 values until
+  then. **Reset to defaults** puts the mask back to BitXR's defaults.
 
 Every change is written to the ini straight away (only the keys that changed,
 comments are kept), so the layer picks it up live. If you edit the ini by hand
 while the app is open, the app reloads it.
 
-For tests, `OXRING_CONFIG`, `OXRING_LOG` and `OXRING_UI_REGKEY` (a key under
-HKCU instead of the OpenXR one) point it elsewhere, `OXRING_UI_SANDBOX=<dir>`
+For tests, `BITXR_CONFIG`, `BITXR_LOG` and `BITXR_UI_REGKEY` (a key under
+HKCU instead of the OpenXR one) point it elsewhere, `BITXR_UI_SANDBOX=<dir>`
 makes Install put its files and shortcut in that folder and its Apps & features
-entry under `HKCU\Software\oxring-ui-test\Uninstall`, and
+entry under `HKCU\Software\bitxr-ui-test\Uninstall`, and
 `--page foveation --screenshot out.png [--scroll n] [--click x,y ...]` renders,
 clicks and saves the window, then exits.
 
 ## Settings
 
-`%LOCALAPPDATA%\oxring\oxring.ini`, read when the app creates its OpenXR
-instance. See [oxring.ini.example](../oxring.ini.example).
+`%LOCALAPPDATA%\BitXR\bitxr.ini`, read when the app creates its OpenXR
+instance. See [bitxr.ini.example](../bitxr.ini.example).
 
 The ini is also reloaded live: save it while flying and every key except
 `apps` takes effect on the next frame (`vrs=0` vs `vrs=1` for A/B comparison).
@@ -233,11 +243,11 @@ The older fraction keys `inner`, `outer` and `center_y` still work when the
 degree keys aren't set (fractions of a Quest 3 view, half-FOV 0.922 in
 tangents); the settings app rewrites them as degrees. `vrs_mask`,
 `[mask.radial]` and the old flat `vrs_inner`, `vrs_outer`, ... keys in
-`[oxring]` are no longer read; the settings app removes them from the ini.
+`[bitxr]` are no longer read; the settings app removes them from the ini.
 
 ## Log
 
-`%LOCALAPPDATA%\oxring\oxring.log`. It records the settings, the swapchains DCS
+`%LOCALAPPDATA%\BitXR\bitxr.log`. It records the settings, the swapchains DCS
 creates, the hooked functions, each shading-rate image it builds, and the
 first 60 eye-size render-target binds with the decision for each
 (`vrs: bind 1: 3072x3216 tex ... depth=1 ctx ... -> VRS on, left eye (swapchain image)`),
@@ -281,7 +291,7 @@ extra work. Set `vrs_trace` back to 0 to stop (a last summary is logged).
 - Suggested start: MSAA off, PD 1.3 to 1.5, `vrs=1`, `stats_interval_sec=10`.
   Then compare per-pass GPU times with `vrs_trace=3` while flipping `vrs`
   between 0 and 1 (the ini reloads live), and tune the rings with `vrs_debug=1`.
-- Quad views is not supported; oxring only handles primary stereo.
+- Quad views is not supported; BitXR only handles primary stereo.
 
 ## Status
 

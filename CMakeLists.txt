@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
-project(oxring VERSION 0.4.0 LANGUAGES C CXX)
+project(bitxr VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(NOT WIN32)
-  message(FATAL_ERROR "oxring is a Windows-only D3D11 OpenXR API layer")
+  message(FATAL_ERROR "bitxr is a Windows-only D3D11 OpenXR API layer")
 endif()
 
 # --- OpenXR headers (Apache-2.0). Only the headers are used; the loader is not built.
@@ -58,8 +58,8 @@ add_shader(overlay_ps    ps_5_0)
 add_shader(downscale_h_ps ps_5_0)
 add_shader(downscale_v_ps ps_5_0)
 
-configure_file(src/oxring_version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/oxring_version.rc @ONLY)
-add_library(oxring SHARED
+configure_file(src/bitxr_version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc @ONLY)
+add_library(bitxr SHARED
   src/layer.cpp
   src/gpu.cpp
   src/config.cpp
@@ -69,16 +69,16 @@ add_library(oxring SHARED
   src/vrs_timing.cpp
   src/dump.cpp
   src/d3d11_offsets.c
-  src/oxring.def
-  ${CMAKE_CURRENT_BINARY_DIR}/oxring_version.rc
+  src/bitxr.def
+  ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc
   ${SHADER_HEADERS})
-target_include_directories(oxring PRIVATE ${OPENXR_INCLUDE_DIR} ${SHADER_OUT} src ${nvapi_SOURCE_DIR})
-target_compile_definitions(oxring PRIVATE
+target_include_directories(bitxr PRIVATE ${OPENXR_INCLUDE_DIR} ${SHADER_OUT} src ${nvapi_SOURCE_DIR})
+target_compile_definitions(bitxr PRIVATE
   XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D11
   WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
-  OXRING_VERSION="${PROJECT_VERSION}")
-target_compile_options(oxring PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive-> /utf-8)
-target_link_libraries(oxring PRIVATE minhook d3d11 dxgi dxguid windowscodecs ole32 ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
+  BITXR_VERSION="${PROJECT_VERSION}")
+target_compile_options(bitxr PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive-> /utf-8)
+target_link_libraries(bitxr PRIVATE minhook d3d11 dxgi dxguid windowscodecs ole32 ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
 
 # --- Dear ImGui (MIT), for the settings app.
 FetchContent_Declare(imgui
@@ -88,11 +88,11 @@ FetchContent_Declare(imgui
   SOURCE_SUBDIR  do-not-add-subdirectory)
 FetchContent_MakeAvailable(imgui)
 
-# Settings app: layer and VRS on/off, mask tuning with a preview. Edits oxring.ini.
-add_executable(oxring_ui WIN32
+# Settings app (BitXR.exe): layer and VRS on/off, mask tuning with a preview. Edits bitxr.ini.
+add_executable(bitxr_ui WIN32
   src/ui/main.cpp
   src/ui/install.cpp
-  src/ui/oxring_ui.rc
+  src/ui/bitxr_ui.rc
   src/config.cpp
   src/log.cpp
   src/mask.cpp
@@ -103,38 +103,39 @@ add_executable(oxring_ui WIN32
   ${imgui_SOURCE_DIR}/imgui_demo.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
-target_include_directories(oxring_ui PRIVATE src ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends
+target_include_directories(bitxr_ui PRIVATE src ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends
   ${CMAKE_CURRENT_BINARY_DIR})
-target_compile_definitions(oxring_ui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS
-  OXRING_VERSION="${PROJECT_VERSION}")
-target_compile_options(oxring_ui PRIVATE /utf-8)
-target_link_libraries(oxring_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32 uuid version)
+target_compile_definitions(bitxr_ui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS
+  BITXR_VERSION="${PROJECT_VERSION}")
+target_compile_options(bitxr_ui PRIVATE /utf-8)
+target_link_libraries(bitxr_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32 uuid version)
 
 # The app carries the layer so it can install it: the DLL, its manifest and the
 # example ini go in as resources, and the resource is rebuilt when they change.
-file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/oxring_payload.rc2 CONTENT
-"kPayloadDll RCDATA \"$<TARGET_FILE:oxring>\"
-kPayloadManifest RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/oxring.json\"
-kPayloadIni RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/oxring.ini.example\"
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/bitxr_payload.rc2 CONTENT
+"kPayloadDll RCDATA \"$<TARGET_FILE:bitxr>\"
+kPayloadManifest RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/bitxr.json\"
+kPayloadIni RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example\"
 ")
 # (OBJECT_DEPENDS takes no generator expressions, hence the DLL's path.)
-set_source_files_properties(src/ui/oxring_ui.rc PROPERTIES OBJECT_DEPENDS
-  "${CMAKE_CURRENT_BINARY_DIR}/oxring${CMAKE_SHARED_LIBRARY_SUFFIX};${CMAKE_CURRENT_BINARY_DIR}/oxring.json;${CMAKE_CURRENT_SOURCE_DIR}/oxring.ini.example;${CMAKE_CURRENT_BINARY_DIR}/oxring_payload.rc2")
-add_dependencies(oxring_ui oxring)
+set_source_files_properties(src/ui/bitxr_ui.rc PROPERTIES OBJECT_DEPENDS
+  "${CMAKE_CURRENT_BINARY_DIR}/bitxr${CMAKE_SHARED_LIBRARY_SUFFIX};${CMAKE_CURRENT_BINARY_DIR}/bitxr.json;${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example;${CMAKE_CURRENT_BINARY_DIR}/bitxr_payload.rc2")
+add_dependencies(bitxr_ui bitxr)
+set_target_properties(bitxr_ui PROPERTIES OUTPUT_NAME BitXR)
 
 # Offline test: fake OpenXR runtime under the layer, real D3D11 device.
-add_executable(oxring_harness tests/harness.cpp)
-target_include_directories(oxring_harness PRIVATE ${OPENXR_INCLUDE_DIR})
-target_compile_definitions(oxring_harness PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
-target_compile_options(oxring_harness PRIVATE /W3 /utf-8)
-target_link_libraries(oxring_harness PRIVATE d3d11 d3dcompiler dxguid)
-add_dependencies(oxring_harness oxring)
+add_executable(bitxr_harness tests/harness.cpp)
+target_include_directories(bitxr_harness PRIVATE ${OPENXR_INCLUDE_DIR})
+target_compile_definitions(bitxr_harness PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(bitxr_harness PRIVATE /W3 /utf-8)
+target_link_libraries(bitxr_harness PRIVATE d3d11 d3dcompiler dxguid)
+add_dependencies(bitxr_harness bitxr)
 
 # Layer manifest next to the DLL.
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/oxring.json
-               ${CMAKE_CURRENT_BINARY_DIR}/oxring.json COPYONLY)
-add_custom_command(TARGET oxring POST_BUILD
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/bitxr.json
+               ${CMAKE_CURRENT_BINARY_DIR}/bitxr.json COPYONLY)
+add_custom_command(TARGET bitxr POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          ${CMAKE_CURRENT_BINARY_DIR}/oxring.json $<TARGET_FILE_DIR:oxring>/oxring.json
+          ${CMAKE_CURRENT_BINARY_DIR}/bitxr.json $<TARGET_FILE_DIR:bitxr>/bitxr.json
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          ${CMAKE_CURRENT_SOURCE_DIR}/oxring.ini.example $<TARGET_FILE_DIR:oxring>/oxring.ini.example)
+          ${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example $<TARGET_FILE_DIR:bitxr>/bitxr.ini.example)
