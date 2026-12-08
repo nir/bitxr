@@ -907,8 +907,9 @@ void layerNotice(const App& a) {
 // One compact row: label on the left, slider on the right. Its help shows in
 // the help line above the sliders while the mouse is on the row.
 bool sliderRow(App& a, const char* title, const char* help, const char* id, float* v, float lo, float hi,
-               const char* f, float inner) {
+               const char* f, float inner, bool enabled = true) {
     const float labelW = S(220);
+    ImGui::BeginDisabled(!enabled);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(S(14), S(4)));  // slimmer rows
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::AlignTextToFramePadding();
@@ -925,7 +926,9 @@ bool sliderRow(App& a, const char* title, const char* help, const char* id, floa
     char val[32];
     snprintf(val, sizeof(val), f, *v);
     ImVec2 vs = ImGui::CalcTextSize(val);
-    ImGui::GetWindowDrawList()->AddText(ImVec2(r1.x + valueW - vs.x, r0.y + (r1.y - r0.y - vs.y) * 0.5f), kInk, val);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(r1.x + valueW - vs.x, r0.y + (r1.y - r0.y - vs.y) * 0.5f),
+                                        enabled ? kInk : kInkSoft, val);
+    ImGui::EndDisabled();
     if (ImGui::IsItemActive() || ImGui::IsMouseHoveringRect(p0, ImVec2(p0.x + inner, ImGui::GetItemRectMax().y)))
         a.helpNext = help;
     ImGui::Dummy(ImVec2(0, S(2)));
@@ -1031,17 +1034,17 @@ void pageFoveation(App& a, float width) {
     bool ch = false;
     ch |= sliderRow(a, "Full detail",
                     "Full detail: size of the full detail area. Larger looks sharper, smaller saves more GPU time.",
-                    "##inner", &c.vrsInner, 0.0f, 50.0f, "%.0f\xC2\xB0", inner);
+                    "##inner", &c.vrsInner, 0.0f, 50.0f, "%.0f\xC2\xB0", inner, layerOn);
     if (c.vrsOuter < c.vrsInner) c.vrsOuter = c.vrsInner;
     ch |= sliderRow(a, "VRS x2",
                     "VRS x2: outer edge of the VRS x2 area. Everything beyond it is VRS x4.",
-                    "##outer", &c.vrsOuter, 0.0f, 60.0f, "%.0f\xC2\xB0", inner);
+                    "##outer", &c.vrsOuter, 0.0f, 60.0f, "%.0f\xC2\xB0", inner, layerOn);
     if (c.vrsOuter < c.vrsInner) c.vrsInner = c.vrsOuter;
     if (c.vrsEdge < c.vrsOuter) c.vrsEdge = c.vrsOuter;
     ch |= sliderRow(a, "VRS x4",
                     "VRS x4: outer edge of the VRS x4 area. Everything beyond it is VRS x16, for the edges of the view "
                     "you hardly see in the headset. 90 turns VRS x16 off.",
-                    "##edge", &c.vrsEdge, 0.0f, 90.0f, "%.0f\xC2\xB0", inner);
+                    "##edge", &c.vrsEdge, 0.0f, 90.0f, "%.0f\xC2\xB0", inner, layerOn);
     if (c.vrsEdge < c.vrsOuter) {
         c.vrsOuter = c.vrsEdge;
         if (c.vrsInner > c.vrsOuter) c.vrsInner = c.vrsOuter;
@@ -1049,11 +1052,11 @@ void pageFoveation(App& a, float width) {
     ch |= sliderRow(a, "Vertical offset",
                     "Vertical offset: moves the mask down (negative) or up. Most pilots look slightly down at their "
                     "instruments.",
-                    "##cy", &c.vrsCenterY, -25.0f, 25.0f, "%.0f\xC2\xB0", inner);
+                    "##cy", &c.vrsCenterY, -25.0f, 25.0f, "%.0f\xC2\xB0", inner, layerOn);
     ch |= sliderRow(a, "Instrument panel distance",
                     "Instrument panel distance: set it to how far away your instrument panel is, so it looks equally "
                     "sharp in both eyes. Lower widens the full detail area toward the nose.",
-                    "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner);
+                    "##near", &c.vrsNear, 0.2f, 2.0f, "%.2f m", inner, layerOn);
     if (ch) {
         // Whole degrees, as written to the ini.
         c.vrsInner = std::round(c.vrsInner);
@@ -1255,7 +1258,7 @@ void drawFrame(App& a) {
     ImGui::PopStyleColor();
     ImGui::EndGroup();
     // Reset the selected mask's shape (Foveation page only).
-    bool canReset = a.page == Page::kFoveation && !isDefaultMask(a.cfg);
+    bool canReset = a.page == Page::kFoveation && !isDefaultMask(a.cfg) && a.reg.found && a.reg.enabled;
     if (a.page == Page::kFoveation) {
         const char* label = "Reset to defaults";
         ImGui::PushFont(g_bodyBold);
