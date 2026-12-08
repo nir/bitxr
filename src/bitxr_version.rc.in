@@ -12,8 +12,11 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
+      VALUE "CompanyName", "Nir Aides"
       VALUE "FileDescription", "BitXR OpenXR layer: foveated rendering for DCS"
       VALUE "FileVersion", "@PROJECT_VERSION@"
+      VALUE "LegalCopyright", "Copyright (c) Nir Aides. MIT license."
+      VALUE "OriginalFilename", "bitxr.dll"
       VALUE "ProductName", "BitXR"
       VALUE "ProductVersion", "@PROJECT_VERSION@"
     END

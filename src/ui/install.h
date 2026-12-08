@@ -8,6 +8,9 @@ namespace bitxr {
 //   %LOCALAPPDATA%\BitXR\layer\bitxr.dll, bitxr.json   the layer
 //   %LOCALAPPDATA%\BitXR\BitXR.exe                       this app
 //   HKCU OpenXR implicit layer value, Start menu shortcut, Apps & features entry.
+// The MSI variant (BITXR_MSI builds) installs the same files with the BitXR MSI
+// instead, which marks its install with HKCU\Software\BitXR; then the app
+// neither installs nor uninstalls (see InstallState::msi).
 // For tests, BITXR_UI_SANDBOX=<dir> moves the files, the shortcut and the
 // Apps & features entry (to HKCU\Software\bitxr-ui-test\Uninstall), and
 // BITXR_UI_REGKEY moves the OpenXR key.
@@ -32,7 +35,11 @@ struct InstallState {
     std::string installedVersion;  // of the installed DLL, e.g. "0.3.0"; empty if it has no version
     bool canInstall = false;       // this app carries the layer
     bool runningInstalled = false; // this process is the installed copy of the app
+    bool msi = false;              // installed by the BitXR MSI: the installer updates and uninstalls, not the app
 };
+
+// The BitXR MSI is installed (its HKCU\Software\BitXR key exists).
+bool msiInstalled();
 InstallState checkInstall(const LayerReg& r);
 
 // Install or update: files, registry, shortcut, Apps & features. Keeps the

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the MSI's dialogs that differ from WiX's defaults. -->
+<WixLocalization Culture="en-us" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="WelcomeDlgTitle">{\WixUI_Font_Bigger}Install BitXR</String>
+  <String Id="WelcomeDlgDescription">BitXR adds soft foveated rendering to DCS World in VR. It saves 5 to 10% of GPU load, or up to 20% when SSAO is enabled in DCS, without lowering the resolution.
+
+Click Install to continue.</String>
+  <String Id="WixUINext">Install</String>
+</WixLocalization>

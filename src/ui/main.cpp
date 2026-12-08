@@ -40,6 +40,14 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM,
 using Microsoft::WRL::ComPtr;
 using namespace bitxr;
 
+// The MSI variant (cmake -DBITXR_MSI=ON): the app ships inside the BitXR MSI,
+// without the embedded layer, and leaves installing and uninstalling to it.
+#ifdef BITXR_MSI
+constexpr bool kMsiBuild = true;
+#else
+constexpr bool kMsiBuild = false;
+#endif
+
 namespace {
 
 // ------------------------------------------------------------------ colours
@@ -608,7 +616,8 @@ void poll(App& a) {
         a.status = "The settings were changed outside the app; showing the new values.";
     }
     LayerReg reg = readLayerReg();
-    if (reg.found != a.reg.found || reg.valueName != a.reg.valueName) a.inst = checkInstall(reg);
+    if (reg.found != a.reg.found || reg.valueName != a.reg.valueName || msiInstalled() != a.inst.msi)
+        a.inst = checkInstall(reg);
     a.reg = reg;
     a.dcs = dcsRunning();
     a.log = readLog();
@@ -743,7 +752,21 @@ void pageHome(App& a, float width) {
              "stutters, or room for a higher resolution or better graphics settings.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
-    if (!a.reg.found) {
+    if (kMsiBuild || a.inst.msi) {
+        // The MSI installs, updates and uninstalls; the app only says so.
+        char title[96];
+        const char* desc;
+        if (!a.reg.found) {
+            snprintf(title, sizeof(title), "Not installed");
+            desc = "Run the BitXR installer to install the layer and this app.";
+        } else {
+            const std::string& iv = a.inst.installedVersion;
+            snprintf(title, sizeof(title), iv.empty() ? "Installed" : "Installed, version %s", iv.c_str());
+            desc = "Installed by the BitXR installer. To update, run a newer installer. To uninstall, use Windows' "
+                   "Apps & features.";
+        }
+        buttonRow("##manage", title, desc, nullptr, 0, false, inner);
+    } else if (!a.reg.found) {
         const RowButton install[] = {{"Install", true}};
         const char* desc = !a.inst.canInstall ? "This build of the app doesn't include the layer."
                            : a.dcs            ? "Close DCS first."
@@ -800,7 +823,8 @@ void pageHome(App& a, float width) {
                                    : "DCS is running without the BitXR layer.");
         else
             snprintf(line, sizeof(line), "%s",
-                     !a.reg.found    ? "The BitXR OpenXR layer isn't installed yet. Install it above."
+                     !a.reg.found    ? (kMsiBuild ? "The BitXR OpenXR layer isn't installed yet. Run the BitXR installer."
+                                                  : "The BitXR OpenXR layer isn't installed yet. Install it above.")
                      : a.reg.enabled ? "The layer is enabled. DCS loads it the next time it starts."
                                      : "The layer is disabled. DCS will start without it.");
         const char* b1 = !a.reg.found ? "LAYER NOT INSTALLED" : a.reg.enabled ? "LAYER ENABLED" : "LAYER DISABLED";
@@ -885,7 +909,9 @@ void pageAbout(App&, float width) {
 void layerNotice(const App& a) {
     if (a.reg.found && a.reg.enabled) return;
     const char* title = a.reg.found ? "The BitXR OpenXR layer is disabled" : "The BitXR OpenXR layer isn't installed";
-    const char* line = a.reg.found ? "Enable it on Home to use these settings." : "Install it on Home to use these settings.";
+    const char* line = a.reg.found ? "Enable it on Home to use these settings."
+                       : kMsiBuild ? "Run the BitXR installer to use these settings."
+                                   : "Install it on Home to use these settings.";
     ImGui::PushFont(g_bodyBold);
     ImVec2 ts = ImGui::CalcTextSize(title);
     ImGui::PopFont();
@@ -1471,7 +1497,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // From Apps & features: --uninstall, with a confirmation, and no window.
-    for (int i = 1; i < argc; i++)
+    // (The MSI variant is uninstalled by Windows Installer instead.)
+    for (int i = 1; i < argc && !kMsiBuild; i++)
         if (!wcscmp(argv[i], L"--uninstall")) {
             if (!confirmUninstall(nullptr)) return 0;
             bool selfDelete = false;

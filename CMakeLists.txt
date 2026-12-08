@@ -58,7 +58,13 @@ add_shader(overlay_ps    ps_5_0)
 add_shader(downscale_h_ps ps_5_0)
 add_shader(downscale_v_ps ps_5_0)
 
+# Two variants of the settings app: the default carries the layer and installs
+# it itself (BitXR.exe); BITXR_MSI=ON builds it without the layer, for the BitXR
+# MSI (installer/bitxr.wxs), which installs, updates and uninstalls instead.
+option(BITXR_MSI "Build the MSI variant: the app without the embedded layer, and BitXR-<version>.msi" OFF)
+
 configure_file(src/bitxr_version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc @ONLY)
+configure_file(src/ui/bitxr_ui_version.rc2.in ${CMAKE_CURRENT_BINARY_DIR}/bitxr_ui_version.rc2 @ONLY)
 add_library(bitxr SHARED
   src/layer.cpp
   src/gpu.cpp
@@ -112,11 +118,18 @@ target_link_libraries(bitxr_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole3
 
 # The app carries the layer so it can install it: the DLL, its manifest and the
 # example ini go in as resources, and the resource is rebuilt when they change.
+# Not in the MSI variant, where the MSI carries them.
+if(BITXR_MSI)
+  target_compile_definitions(bitxr_ui PRIVATE BITXR_MSI)
+  file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/bitxr_payload.rc2 CONTENT "// MSI variant: no embedded layer
+")
+else()
 file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/bitxr_payload.rc2 CONTENT
 "kPayloadDll RCDATA \"$<TARGET_FILE:bitxr>\"
 kPayloadManifest RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/bitxr.json\"
 kPayloadIni RCDATA \"${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example\"
 ")
+endif()
 # (OBJECT_DEPENDS takes no generator expressions, hence the DLL's path.)
 set_source_files_properties(src/ui/bitxr_ui.rc PROPERTIES OBJECT_DEPENDS
   "${CMAKE_CURRENT_BINARY_DIR}/bitxr${CMAKE_SHARED_LIBRARY_SUFFIX};${CMAKE_CURRENT_BINARY_DIR}/bitxr.json;${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example;${CMAKE_CURRENT_BINARY_DIR}/bitxr_payload.rc2")
@@ -139,3 +152,25 @@ add_custom_command(TARGET bitxr POST_BUILD
           ${CMAKE_CURRENT_BINARY_DIR}/bitxr.json $<TARGET_FILE_DIR:bitxr>/bitxr.json
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           ${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example $<TARGET_FILE_DIR:bitxr>/bitxr.ini.example)
+
+# The MSI variant also packs the MSI (WiX Toolset 3): BitXR-<version>.msi in the
+# build folder, with the layer, its manifest, the app and the example ini.
+if(BITXR_MSI)
+  set(WIX_HINTS "$ENV{WIX}bin" "C:/Program Files (x86)/WiX Toolset v3.14/bin")
+  find_program(WIX_CANDLE candle HINTS ${WIX_HINTS} REQUIRED)
+  find_program(WIX_LIGHT light HINTS ${WIX_HINTS} REQUIRED)
+  set(MSI_OUT ${CMAKE_CURRENT_BINARY_DIR}/BitXR-${PROJECT_VERSION}.msi)
+  set(WXS ${CMAKE_CURRENT_SOURCE_DIR}/installer/bitxr.wxs)
+  set(WXL ${CMAKE_CURRENT_SOURCE_DIR}/installer/bitxr.wxl)
+  add_custom_command(OUTPUT ${MSI_OUT}
+    COMMAND ${WIX_CANDLE} -nologo -arch x64 -dBuildDir=${CMAKE_CURRENT_BINARY_DIR}
+            -dSourceDir=${CMAKE_CURRENT_SOURCE_DIR} -dVersion=${PROJECT_VERSION}
+            -ext WixUIExtension -ext WixUtilExtension ${WXS} -o ${CMAKE_CURRENT_BINARY_DIR}/bitxr.wixobj
+    COMMAND ${WIX_LIGHT} -nologo -ext WixUIExtension -ext WixUtilExtension -cultures:en-us -loc ${WXL}
+            -spdb ${CMAKE_CURRENT_BINARY_DIR}/bitxr.wixobj -o ${MSI_OUT}
+    DEPENDS bitxr bitxr_ui ${WXS} ${WXL} ${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/bitxr.ico ${CMAKE_CURRENT_BINARY_DIR}/bitxr.json
+    COMMENT "WiX: BitXR-${PROJECT_VERSION}.msi"
+    VERBATIM)
+  add_custom_target(bitxr_msi ALL DEPENDS ${MSI_OUT})
+endif()

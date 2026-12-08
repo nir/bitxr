@@ -277,6 +277,14 @@ std::wstring installDir() {
     return s.empty() ? dataDir() : s;
 }
 
+bool msiInstalled() {
+    HKEY k;
+    const std::wstring key = sandboxed() ? L"Software\\bitxr-ui-test\\msi" : L"Software\\BitXR";
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
+    RegCloseKey(k);
+    return true;
+}
+
 std::wstring regKeyPath() {
     std::wstring k = env(L"BITXR_UI_REGKEY");
     return k.empty() ? L"Software\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit" : k;
@@ -332,11 +340,13 @@ InstallState checkInstall(const LayerReg& r) {
     s.canInstall = !dll.empty() && !json.empty();
     s.installed = r.found;
     s.runningInstalled = samePath(selfPath(), installedExe());
-    if (!s.installed || !s.canInstall) return s;
+    s.msi = msiInstalled();
+    if (!s.installed) return s;
     // The installed layer is the DLL next to the registered manifest.
     s.legacy = isLegacyManifest(r.valueName);
     const std::wstring dllPath = parentDir(r.valueName) + (s.legacy ? L"\\oxring.dll" : L"\\bitxr.dll");
     s.installedVersion = fileVersion(dllPath);
+    if (!s.canInstall || s.msi) return s;
     long long theirs = parseVersion(s.installedVersion), ours = parseVersion(BITXR_VERSION);
     if (s.legacy) {  // always replaced by BitXR, whatever its version
         s.updateAvailable = true;
@@ -356,6 +366,7 @@ InstallState checkInstall(const LayerReg& r) {
 }
 
 std::string installLayer() {
+    if (msiInstalled()) return "BitXR was installed with the BitXR installer. Run a newer installer to update it.";
     if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
     const std::string dll = payload(kPayloadDll), json = payload(kPayloadManifest), ini = payload(kPayloadIni);
     if (dll.empty() || json.empty()) return "This build of the app doesn't include the layer.";
@@ -402,6 +413,7 @@ std::string installLayer() {
 
 std::string uninstallLayer(bool* selfDelete) {
     *selfDelete = false;
+    if (msiInstalled()) return "BitXR was installed with the BitXR installer. Uninstall it from Apps & features.";
     if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
     if (!removeLayerValues(L"")) return "Couldn't remove the layer from the OpenXR registry key.";
     RegDeleteKeyW(HKEY_CURRENT_USER, uninstallKey().c_str());

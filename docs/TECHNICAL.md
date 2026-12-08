@@ -123,6 +123,24 @@ Output: `build\bitxr.dll`, `build\bitxr.json`, `build\BitXR.exe` (settings
 app), `build\bitxr_harness.exe`. The settings app also fetches Dear ImGui
 (ocornut/imgui v1.91.9, MIT).
 
+Each release has two variants:
+
+- **`BitXR.exe`**, the self-installing app (above): it carries the layer and
+  installs it from Home.
+- **`BitXR-<version>.msi`**, a Windows Installer package. Its app is built with
+  `-DBITXR_MSI=ON`: no embedded layer, no Install, Update or Uninstall (Home
+  says "Installed by the BitXR installer"), no `--uninstall`.
+
+```bat
+build.bat msi
+build.bat all
+```
+
+`msi` builds the MSI variant in `build-msi\` and packs
+`build-msi\BitXR-<version>.msi` with WiX Toolset 3 (found through `%WIX%` or
+its default folder), from `installer\bitxr.wxs` and `bitxr.wxl`. `all` builds
+both variants.
+
 ## Testing without a headset
 
 `bitxr_harness.exe` loads the layer on top of a fake OpenXR runtime backed by a
@@ -158,6 +176,19 @@ your user account:
 - the manifest under `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`
   (enabled), replacing any other BitXR registration there;
 - a `BitXR` Start menu shortcut and an Apps & features entry.
+
+The MSI installs the same files, value and shortcut in the same places, per
+user and without admin rights, plus `HKCU\Software\BitXR`, which marks an MSI
+install. With that key present, either variant of the app shows "Installed by
+the BitXR installer" on Home and refuses to install or uninstall: updates come
+from a newer MSI (a major upgrade), removal from Apps & features. The MSI also
+takes over a self-installed BitXR: it overwrites its files (`REINSTALLMODE=emus`,
+so the same version too), removes its Apps & features entry and replaces its
+shortcut, and removes an old oxring registration, entry and shortcut. An
+existing `bitxr.ini` is never replaced, and uninstall keeps it. It does not
+carry an old `oxring.ini` over. `-dTest=1` builds a test MSI that uses scratch
+registry keys and `%LOCALAPPDATA%\bitxr-msi-test`, so it never touches a real
+install.
 
 When the app carries a different build than the installed one (and not an
 older version, by the installed DLL's version), Home offers **Update**, which

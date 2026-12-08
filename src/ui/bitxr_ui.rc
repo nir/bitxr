@@ -6,3 +6,6 @@
 // The layer, its manifest and the example ini, for the app's installer. The
 // build writes their paths into bitxr_payload.rc2 (see CMakeLists.txt).
 #include "bitxr_payload.rc2"
+
+// Version details (company, product, description) from the build.
+#include "bitxr_ui_version.rc2"
