@@ -15,6 +15,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -143,6 +144,35 @@ uint64_t fileTime(const std::wstring& path) {
     WIN32_FILE_ATTRIBUTE_DATA d;
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d)) return 0;
     return (uint64_t(d.ftLastWriteTime.dwHighDateTime) << 32) | d.ftLastWriteTime.dwLowDateTime;
+}
+
+// DCS's options.lua (Saved Games\DCS or DCS.openbeta, the newer one), and its
+// upscaling setting: "OFF", or the upscaler (with one, DCS renders the 3D world
+// smaller than the eye size, and BitXR has no effect).
+std::wstring dcsOptionsPath() {
+    PWSTR sg = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_SavedGames, 0, nullptr, &sg))) return {};
+    std::wstring base = sg;
+    CoTaskMemFree(sg);
+    std::wstring best;
+    uint64_t bestT = 0;
+    for (const wchar_t* dir : {L"\\DCS", L"\\DCS.openbeta"}) {
+        std::wstring p = base + dir + L"\\Config\\options.lua";
+        uint64_t t = fileTime(p);
+        if (t > bestT) bestT = t, best = p;
+    }
+    return best;
+}
+
+std::string readShared(const std::wstring& path, size_t maxBytes);
+
+std::string dcsUpscaling(const std::wstring& path) {
+    std::string text = readShared(path, 1u << 20);
+    size_t k = text.find("[\"Upscaling\"]");
+    if (k == std::string::npos) return {};
+    size_t q = text.find('"', text.find('=', k));
+    size_t e = q == std::string::npos ? q : text.find('"', q + 1);
+    return e == std::string::npos ? std::string() : text.substr(q + 1, e - q - 1);
 }
 
 uint64_t nowFileTime() {
@@ -543,6 +573,9 @@ struct App {
     bool dcs = false;
     LogState log;
     double lastPoll = -10;
+    std::wstring optPath;  // DCS's options.lua
+    uint64_t optTime = 0;
+    std::string upscaling;  // its upscaling setting when on (e.g. DLSS); empty = off
 
     // Mask preview.
     ID3D11Device* device = nullptr;
@@ -637,6 +670,14 @@ void poll(App& a) {
     a.reg = reg;
     a.dcs = dcsRunning();
     a.log = readLog();
+    std::wstring op = dcsOptionsPath();
+    uint64_t ot = op.empty() ? 0 : fileTime(op);
+    if (op != a.optPath || ot != a.optTime) {
+        a.optPath = op;
+        a.optTime = ot;
+        std::string up = ot ? dcsUpscaling(op) : std::string();
+        a.upscaling = _stricmp(up.c_str(), "OFF") == 0 ? std::string() : up;  // layerNotice shows it
+    }
 }
 
 // ------------------------------------------------------------------ preview
@@ -920,14 +961,22 @@ void pageAbout(App&, float width) {
 }
 
 // With the OpenXR layer not installed or disabled, the Geometry and SSAO & water switches do nothing in DCS:
-// they are greyed out, and this box floats over the middle of the page to say what to do. It is drawn only
-// (no item), so it takes no clicks.
+// they are greyed out, and this box floats over the middle of the page to say what to do. With upscaling on in
+// DCS (DLSS and others render the 3D world below the eye size), BitXR has no effect either: the same box says so.
+// It is drawn only (no item), so it takes no clicks.
 void layerNotice(const App& a) {
-    if (a.reg.found && a.reg.enabled) return;
-    const char* title = a.reg.found ? "The BitXR OpenXR layer is disabled" : "The BitXR OpenXR layer isn't installed";
-    const char* line = a.reg.found ? "Enable it on Home to use these settings."
-                       : kMsiBuild ? "Run the BitXR MSI installer to use these settings."
-                                   : "Install it on Home to use these settings.";
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    if (layerOn && a.upscaling.empty()) return;
+    char upLine[160];
+    snprintf(upLine, sizeof(upLine), "BitXR is currently incompatible with %s. Turn Upscaling off in DCS to use BitXR.",
+             a.upscaling.c_str());
+    const char* title = !layerOn      ? (a.reg.found ? "The BitXR OpenXR layer is disabled"
+                                                     : "The BitXR OpenXR layer isn't installed")
+                                      : "Upscaling is on in DCS";
+    const char* line = layerOn        ? upLine
+                       : a.reg.found ? "Enable it on Home to use these settings."
+                       : kMsiBuild   ? "Run the BitXR MSI installer to use these settings."
+                                     : "Install it on Home to use these settings.";
     ImGui::PushFont(g_bodyBold);
     ImVec2 ts = ImGui::CalcTextSize(title);
     ImGui::PopFont();
@@ -1162,7 +1211,7 @@ void pageEffects(App& a, float width) {
         if (c.ssaoOff && !fov) a.status += " (Turn off SSAO is on, and wins for SSAO.)";
     }
     if (switchRow("##ssaooff", "Turn off SSAO",
-                  "Skips SSAO everywhere and saves its whole cost, as if it were off in DCS, without a restart.",
+                  "Similar to turning SSAO off in the DCS settings, without leaving the flight.",
                   c.ssaoOff, inner, layerOn)) {
         c.ssaoOff = !c.ssaoOff;
         writeIni(a);

@@ -114,7 +114,7 @@ Config loadConfig() {
     cfg.vrsTrace = std::clamp(atoi(readString(file, L"vrs_trace", "0").c_str()), 0, 3);
     cfg.vrsCycle = readString(file, L"vrs_cycle", "0") != "0";
     {
-        std::string list = readString(file, L"vrs_skip", "[RG8+RG8+RG8],[RGBA16F] depth=[D24S8],[R8] depth=[D32FS8]");
+        std::string list = readString(file, L"vrs_skip", "[RG8+RG8+RG8],[RG8+RG8+RG8+RG16F],[RGBA16F] depth=[D24S8],[R8] depth=[D32FS8]");
         size_t p = 0;
         while (p <= list.size()) {
             size_t c = list.find(',', p);

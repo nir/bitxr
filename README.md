@@ -21,6 +21,7 @@ graphics settings.
 - An NVIDIA RTX 20 series card or newer
 - DCS World in VR through OpenXR (for example Virtual Desktop with VDXR, or
   Quest Link)
+- MSAA, DLAA or no anti-aliasing in DCS (upscaling off)
 
 Nothing else to download: no runtimes, no redistributables.
 
@@ -42,49 +43,10 @@ features**. Close DCS first in both cases.
 
 ## The settings app
 
-**Home** shows whether BitXR is installed and whether DCS is running with it.
-While you fly, it shows your per-eye resolution and frame rate. The **Enable the
-BitXR OpenXR layer** switch turns the whole layer on or off; DCS picks that up
-the next time it starts.
-
-**Geometry** foveates the geometry passes, which draw the 3D world: terrain,
-aircraft, clouds and the cockpit. It is also where you shape the foveated area.
-The preview shows both eyes:
-
-- **No VRS (full detail area):** the centre, shaded as usual.
-- **VRS x2:** a ring around it, shaded at half the rate.
-- **VRS x4:** the next ring, shaded at a quarter of the rate.
-- **VRS x16 (least work area):** the rest, at the edges of the view you hardly
-  see in the headset.
-
-The sliders:
-
-- **Full detail:** size of the full detail area. Larger looks sharper, smaller
-  saves more GPU time.
-- **VRS x2:** outer edge of the VRS x2 area.
-- **VRS x4:** outer edge of the VRS x4 area. Everything beyond it is VRS x16;
-  90 turns VRS x16 off.
-- **Vertical offset:** moves the areas down or up. Most pilots look slightly
-  down at their instruments.
-- **Instrument panel distance:** set it to how far away your instrument panel
-  is, so the gauges look equally sharp in both eyes.
-
-**Turn on** switches foveation of the geometry passes on and off instantly,
-even in flight, which makes it easy to compare. **Show mask in headset**
-colours the areas in your headset so you can see them while you tune; turn it
-off before you fly. **Reset to defaults** brings back BitXR's defaults.
-
-**SSAO & water** is for SSAO (when enabled in DCS) and water, which DCS draws
-as separate passes after the geometry passes, with their own switch.
-**Foveate SSAO and water** softens them the same way, with the same
-areas: full detail in the centre, VRS x4 out to the edge of the VRS x4 area,
-VRS x16 beyond it. **Turn off SSAO** skips SSAO entirely, as if it were off in
-DCS, without a restart. **Adaptive** makes foveated SSAO and water one step
-coarser while the GPU is nearly maxed out, and the **PERFORMANCE MODE** badge
-lights while it does. **Show mask in headset** draws lines where SSAO and water
-get coarser.
-
-Every change applies right away, even in flight.
+BitXR works out of the box with its defaults. The BitXR app in the Start menu
+lets you turn the layer on or off, resize the full detail area, and soften
+SSAO and water, with every change applied right away, even in flight. Each
+setting explains itself in the app.
 
 ## Tips
 
@@ -129,9 +91,8 @@ connected with BitXR; for help with BitXR, open an issue here.)
 ## Credits
 
 By Nir Aides. Built with Claude, Dear ImGui, MinHook, NVIDIA NVAPI and the
-Khronos OpenXR headers. Inspired by
-[OpenXR Toolkit](https://github.com/mbucchia/OpenXR-Toolkit) by Matthieu
-Bucchianeri, which had foveated rendering through VRS. BitXR is not affiliated
-with Eagle Dynamics or NVIDIA.
+Khronos OpenXR headers. Foveated rendering with VRS was previously done for DCS
+by [OpenXR Toolkit](https://github.com/mbucchia/OpenXR-Toolkit) by Matthieu
+Bucchianeri. BitXR is not affiliated with Eagle Dynamics or NVIDIA.
 
 MIT license, see [LICENSE](LICENSE).
