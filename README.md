@@ -15,6 +15,15 @@ BitXR saves 5 to 10% of GPU load, or up to 20% when SSAO is enabled in DCS,
 for a flight with fewer stutters, or room for a higher resolution or better
 graphics settings.
 
+&nbsp;
+
+<p float="left" align="center">
+    <a href="https://github.com/user-attachments/assets/87148a6c-12a4-402d-8fa6-2cfd2d95b1d5"><img alt="Spitfire over Normandy, BitXR off: 84 fps" width="400" src="https://github.com/user-attachments/assets/87148a6c-12a4-402d-8fa6-2cfd2d95b1d5" /></a>
+    <a href="https://github.com/user-attachments/assets/48cfb946-c77e-4a4d-8ad4-d9f98c6b4852"><img alt="Spitfire over Normandy, BitXR on: 106 fps" width="400" src="https://github.com/user-attachments/assets/48cfb946-c77e-4a4d-8ad4-d9f98c6b4852" /></a>
+    <br>
+    <sub>Same flight, same view: 84 fps with BitXR off (left), 106 fps with BitXR on (right). Click to zoom.</sub>
+</p>
+
 ## What you need
 
 - Windows 10 or 11
