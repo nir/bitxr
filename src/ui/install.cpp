@@ -48,7 +48,7 @@ std::wstring startMenuLink(const wchar_t* name = L"BitXR") {
 
 // BitXR was called oxring up to version 0.4.0. Its install (%LOCALAPPDATA%\oxring,
 // the oxring OpenXR registration, Apps & features entry and shortcut) is
-// removed by install and uninstall; its oxring.ini is carried over once.
+// removed by install and uninstall.
 // Sandboxed: <sandbox>\oxring-legacy, or BITXR_UI_LEGACY_DIR.
 std::wstring legacyDir() {
     std::wstring s = env(L"BITXR_UI_LEGACY_DIR");
@@ -260,16 +260,6 @@ void removeLegacy() {
     deleteLeftovers(dir);
 }
 
-// The old oxring.ini becomes bitxr.ini when there is none yet; its [oxring]
-// section is [bitxr] now. Returns true if it was carried over.
-bool migrateLegacyIni() {
-    const std::wstring to = configPath(), from = legacyDir() + L"\\oxring.ini";
-    std::string text;
-    if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES || !readFile(from, text)) return false;
-    for (size_t p = 0; (p = text.find("[oxring]", p)) != std::string::npos;) text.replace(p, 8, "[bitxr]");
-    return makeDirs(parentDir(to)) && writeFile(to, text);
-}
-
 }  // namespace
 
 std::wstring installDir() {
@@ -380,11 +370,14 @@ std::string installLayer() {
     if (!replaceFile(dir + L"\\bitxr.dll", dll) || !replaceFile(manifest, json))
         return "Couldn't write the layer files. Close any VR apps and try again.";
 
-    // The settings file, only if there is none yet: the old oxring.ini, else the example.
-    migrateLegacyIni();
+    // The settings file: for now every install replaces it with the example's new defaults (an old file
+    // keeps old defaults written out), keeping the old one as bitxr.ini.bak.
     const std::wstring iniPath = configPath();
-    if (!ini.empty() && GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES && makeDirs(parentDir(iniPath)))
+    if (!ini.empty() && makeDirs(parentDir(iniPath))) {
+        if (GetFileAttributesW(iniPath.c_str()) != INVALID_FILE_ATTRIBUTES)
+            CopyFileW(iniPath.c_str(), (iniPath + L".bak").c_str(), FALSE);
         writeFile(iniPath, ini);
+    }
 
     // This app, so the Start menu and Apps & features have one to start.
     std::string self;

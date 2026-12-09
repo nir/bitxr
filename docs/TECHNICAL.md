@@ -197,7 +197,8 @@ your user account:
 
 - `%LOCALAPPDATA%\BitXR\layer\bitxr.dll` and `bitxr.json`, the layer;
 - `%LOCALAPPDATA%\BitXR\BitXR.exe`, a copy of the app;
-- `%LOCALAPPDATA%\BitXR\bitxr.ini`, from `bitxr.ini.example`, only if missing;
+- `%LOCALAPPDATA%\BitXR\bitxr.ini`, from `bitxr.ini.example`, replacing an
+  existing one (kept as `bitxr.ini.bak`);
 - the manifest under `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`
   (enabled), replacing any other BitXR registration there;
 - a `BitXR` Start menu shortcut and an Apps & features entry.
@@ -209,9 +210,14 @@ the BitXR MSI installer" on Home and refuses to install or uninstall: updates co
 from a newer MSI (a major upgrade), removal from Apps & features. The MSI also
 takes over a self-installed BitXR: it overwrites its files (`REINSTALLMODE=emus`,
 so the same version too), removes its Apps & features entry and replaces its
-shortcut, and removes an old oxring registration, entry and shortcut. An
-existing `bitxr.ini` is never replaced, and uninstall keeps it. It does not
-carry an old `oxring.ini` over. `-dTest=1` builds a test MSI that uses scratch
+shortcut, and removes an old oxring registration, entry and shortcut. It
+replaces an existing `bitxr.ini` with `bitxr.ini.example` (without a backup),
+and uninstall keeps it.
+
+For now, both installers replace `bitxr.ini`: a file from an older release has
+that release's defaults written out (`vrs_skip`, `adaptive_load_high`), which
+would hide new defaults. A proper fix (old defaults read as the new ones, and
+the example leaving tuning keys commented out) is planned for the next release. `-dTest=1` builds a test MSI that uses scratch
 registry keys and `%LOCALAPPDATA%\bitxr-msi-test`, so it never touches a real
 install.
 
@@ -225,9 +231,7 @@ since DCS keeps the DLL loaded. Files that other OpenXR apps still hold are
 renamed to `*.old` and deleted by the next install.
 
 BitXR was called oxring up to version 0.4.0. When the registered layer is the
-old `oxring.json`, Home offers **Update from oxring**. Install copies
-`%LOCALAPPDATA%\oxring\oxring.ini` to `bitxr.ini` (renaming its `[oxring]`
-section) when there is no `bitxr.ini` yet, and both install and uninstall
+old `oxring.json`, Home offers **Update from oxring**. Both install and uninstall
 remove what oxring left: its OpenXR registration, `layer\oxring.dll` and
 `oxring.json`, `oxring_ui.exe`, its Start menu shortcut and its Apps & features
 entry. The old folder keeps `oxring.ini` and `oxring.log`. For tests,

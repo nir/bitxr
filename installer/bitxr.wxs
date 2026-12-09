@@ -10,7 +10,7 @@
 
   Installs the same files as the self-installing BitXR.exe, in the same place:
     %LOCALAPPDATA%\BitXR\BitXR.exe, layer\bitxr.dll and bitxr.json,
-    bitxr.ini (only if there is none; kept on uninstall),
+    bitxr.ini (replaced by the new defaults on every install; kept on uninstall),
   the OpenXR implicit layer value, a BitXR Start menu shortcut, and its own
   Apps & features entry. HKCU\Software\BitXR marks the install, so the app
   (either variant) shows "Installed by the BitXR MSI installer" and doesn't
@@ -56,13 +56,6 @@
     <Property Id="ARPSYSTEMCOMPONENT" Value="1" />
     <?endif ?>
 
-    <!-- An existing bitxr.ini (the user's settings) is never replaced. -->
-    <Property Id="INIEXISTS">
-      <DirectorySearch Id="IniDir" Path="[LocalAppDataFolder]$(var.InstallFolder)" Depth="0">
-        <FileSearch Id="IniFile" Name="bitxr.ini" />
-      </DirectorySearch>
-    </Property>
-
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="INSTALLDIR" Name="$(var.InstallFolder)">
@@ -82,9 +75,11 @@
         <RemoveRegistryKey Root="HKCU" Key="$(var.UninstallKey)\oxring" Action="removeOnInstall" />
         <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
       </Component>
-      <!-- The settings file: only if there is none yet, and kept on uninstall. -->
+      <!-- The settings file, kept on uninstall. For now every install replaces it with the new
+           defaults (an old file keeps old defaults written out); the old one goes first, since
+           Windows Installer never overwrites an unversioned file that was changed. -->
       <Component Id="Ini" Guid="BA6A699F-856E-43DB-B769-782AC358513D" Permanent="yes">
-        <Condition>NOT INIEXISTS</Condition>
+        <RemoveFile Id="OldIni" Name="bitxr.ini" On="install" />
         <File Id="bitxr.ini" Name="bitxr.ini" Source="$(var.SourceDir)\bitxr.ini.example" />
         <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="ini" Type="integer" Value="1" KeyPath="yes" />
       </Component>

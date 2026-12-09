@@ -744,9 +744,8 @@ void updatePreview(App& a) {
 enum InstallMode { kInstall, kUpdate, kFinish };
 
 void runInstall(App& a, InstallMode mode) {
-    const bool fromOxring = a.inst.legacy;
     std::string err = installLayer();
-    if (err.empty() && fromOxring) loadFromDisk(a);  // oxring.ini became bitxr.ini
+    if (err.empty()) loadFromDisk(a);  // install replaced bitxr.ini
     a.reg = readLayerReg();
     a.inst = checkInstall(a.reg);
     if (!err.empty()) {
