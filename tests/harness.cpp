@@ -897,7 +897,7 @@ int main(int argc, char** argv) {
             };
             double sch, scv, smh, smv, skh, skv;
             // Stock: full rate everywhere.
-            settle("[effects]\nssao_foveate=0\nx_foveate=0\nadaptive=0\n");
+            settle("[effects]\nssao_foveate=0\nwater_foveate=0\nadaptive=0\n");
             auto sp0 = ssaoPass();
             same8(sp0, 0, 0, 32, skh, skv);
             printf("ssao stock: corner %.2f/%.2f (expect 0/0)\n", skh, skv);
@@ -1055,7 +1055,7 @@ int main(int argc, char** argv) {
                 horiz = double(hs) / cnt;
                 vert = double(vsm) / cnt;
             };
-            settle("[effects]\nx_foveate=1\nadaptive=0\n");
+            settle("[effects]\nwater_foveate=1\nadaptive=0\n");
             auto x1 = xFrame();
             sameX(x1, ecx * 2 / 3 - 16, ecy * 2 / 3 - 16, 32, sch, scv);
             sameX(x1, 0, 0, 32, skh, skv);
@@ -1063,7 +1063,7 @@ int main(int argc, char** argv) {
             CHECK(sch < 0.05 && scv < 0.05, "x foveated: centre is not full rate");
             CHECK(skh > 0.95 && skv > 0.95, "x foveated: corner is not coarse");
             endFrame();
-            settle("[effects]\nx_off=1\n");
+            settle("[effects]\nwater_off=1\n");
             auto x3 = xFrame();
             size_t black = 0;
             for (uint16_t v : x3) black += v == 0;
@@ -1071,7 +1071,7 @@ int main(int argc, char** argv) {
                    x3[0], x3[x3.size() / 2]);
             CHECK(black == x3.size(), "x off: target not all black");
             endFrame();
-            settle("[effects]\nssao_foveate=0\nx_foveate=0\nadaptive=0\n");
+            settle("[effects]\nssao_foveate=0\nwater_foveate=0\nadaptive=0\n");
             endFrame();
         }
 

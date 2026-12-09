@@ -242,7 +242,8 @@ void Vrs::configure(const Config& cfg) {
     bool shape = cfg.vrsInner != m_cfg.vrsInner || cfg.vrsOuter != m_cfg.vrsOuter || cfg.vrsMid != m_cfg.vrsMid ||
                  cfg.vrsEdge != m_cfg.vrsEdge || cfg.vrsEdgeRate != m_cfg.vrsEdgeRate ||
                  cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterY != m_cfg.vrsCenterY ||
-                 cfg.vrsNear != m_cfg.vrsNear;
+                 cfg.vrsNear != m_cfg.vrsNear || cfg.fxMid != m_cfg.fxMid || cfg.fxFar != m_cfg.fxFar ||
+                 cfg.fxEdgeRate != m_cfg.fxEdgeRate;
     // vrs_trace: 1 = log the next frame's binds, 2 = the next 3 frames' (once
     // per change of the value); 3 = per-pass GPU timing for as long as it is 3.
     if ((cfg.vrsTrace == 1 || cfg.vrsTrace == 2) && cfg.vrsTrace != m_cfg.vrsTrace)
@@ -410,14 +411,15 @@ void Vrs::reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int 
 }
 
 void Vrs::fill(Mask& m, int w, int h, int kindIn) {
-    // The SSAO mask: the eye mask's full-rate region, 2x2 across its two middle
-    // rings, 4x4 beyond edge_deg (as in the eye mask; edge_deg=90: none).
+    // The SSAO/X mask: the eye mask's rings with the effects' own rates
+    // ([effects] mid_rate, far_rate, edge_rate; default 1x2, 2x2, 4x4).
     const bool soft = (kindIn & kSoft) != 0;
     const int kind = kindIn & 3;
     Config cfg = m_cfg;
     if (soft) {
-        cfg.vrsMid = cfg.vrsFar = VrsRing::k2x2;
-        cfg.vrsEdgeRate = VrsRing::k4x4;
+        cfg.vrsMid = cfg.fxMid;
+        cfg.vrsFar = cfg.fxFar;
+        cfg.vrsEdgeRate = cfg.fxEdgeRate;
     }
     const bool down = soft && (kindIn & kStepDown);
     if (down) {  // adaptive, GPU busy: one rate coarser
@@ -487,11 +489,15 @@ void Vrs::prepare() {
     if (!m_ready) return;
     std::lock_guard lock(m_mutex);
     int w = m_eyeW.load(), h = m_eyeH.load();
-    if (!m_device || w <= 0 || h <= 0 || !m_cfg.vrs) return;
-    maskFor(w, h, kLeft);
-    maskFor(w, h, kRight);
-    maskFor(2 * w, h, kPair);
-    if (m_cfg.ssaoShowBorder) {  // the SSAO rings at eye size, for the headset's border lines
+    if (!m_device || w <= 0 || h <= 0) return;
+    if (m_cfg.vrs) {
+        maskFor(w, h, kLeft);
+        maskFor(w, h, kRight);
+        maskFor(2 * w, h, kPair);
+    }
+    // The SSAO rings at eye size, for the headset's border lines: with
+    // foveated SSAO or water, whether or not the geometry passes have VRS.
+    if (m_cfg.ssaoShowBorder && (m_cfg.ssaoFoveate || m_cfg.xFoveate)) {
         const int soft = kSoft | (m_stepDown.load() ? kStepDown : 0);
         maskFor(w, h, soft | kLeft);
         maskFor(w, h, soft | kRight);
@@ -504,6 +510,7 @@ ID3D11ShaderResourceView* Vrs::maskSrvForImage(ID3D11Texture2D* image, int w, in
     std::lock_guard lock(m_mutex);
     int eyeW = m_eyeW.load(), eyeH = m_eyeH.load();
     if (!m_device || eyeW <= 0 || h != eyeH) return nullptr;
+    if (soft ? !(m_cfg.ssaoFoveate || m_cfg.xFoveate) : !m_cfg.vrs) return nullptr;  // nothing to show
     Mask* m = nullptr;
     const int extra = soft ? kSoft | (m_stepDown.load() ? kStepDown : 0) : 0;
     if (w == 2 * eyeW) {

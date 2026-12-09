@@ -103,15 +103,17 @@ the `vrs: bind` and `vrs_trace` lines say which rule decided each pass.
 have no depth buffer and so never match the scene rule above:
 
 - **SSAO:** the AO pass and its blur, R8 targets at half the eye size.
-- **Water** (`x_*` keys; "X" in the log): an HDR pass at 2/3 of the eye size,
+- **Water** (`water_*` keys; "X" in the log): an HDR pass at 2/3 of the eye size,
   one per eye. The UI calls it water.
 
-With `ssao_foveate` / `x_foveate` the hook binds a "soft" mask built for that
-pass's size from the same rings: 1x1 inside `inner_deg`, 2x2 out to
-`edge_deg`, 4x4 beyond. With `adaptive=1`, while the GPU load is above
-`adaptive_load_high` the mask is one step coarser (2x2 / 4x4 / 4x4), and the log
+With `ssao_foveate` / `water_foveate` the hook binds a "soft" mask built for that
+pass's size from the same rings, with the effects' own rates (`[effects]`
+`mid_rate`, `far_rate`, `edge_rate`): 1x1 inside `inner_deg`, 1x2 out to
+`outer_deg`, 2x2 out to `edge_deg`, 4x4 beyond by default (a 2x2 second ring
+showed SSAO's noise as moire). With `adaptive=1`, while the GPU load is above
+`adaptive_load_high` the mask is coarser (2x2 / 4x4 / 4x4 / 4x4), and the log
 says "effects: performance mode on". These passes ignore `vrs=`: the scene and
-the effects are switched separately. `ssao_off` / `x_off` don't use VRS: they
+the effects are switched separately. `ssao_off` / `water_off` don't use VRS: they
 skip the pass and clear its target (white = no occlusion for SSAO, black for
 water).
 
@@ -270,7 +272,7 @@ else stays in the ini.
   your headset's field of view from the log once DCS has run with BitXR, Quest 3
   values until then. **Reset to defaults** puts the mask back to BitXR's
   defaults.
-- **SSAO & water:** **Foveate SSAO and water** (`ssao_foveate` and `x_foveate`
+- **SSAO & water:** **Foveate SSAO and water** (`ssao_foveate` and `water_foveate`
   together), **Turn off SSAO** (`ssao_off`), **Adaptive** (`adaptive`, with a
   **PERFORMANCE MODE** badge lit from the log while stepped down) and **Show
   mask in headset** (`show_border`). All live.
@@ -307,7 +309,7 @@ no polling; the render thread checks one atomic counter per frame.
 | `downsample_scale` | `0.667` | Downsampling target as a fraction of the runtime's recommended per-eye size. |
 | `dump_frame` | `0` | Change to a new non-zero value to save the left eye as PNG next to the log (DCS's image, and the downsampled one when downsampling). One short stutter. |
 | `vrs_trace` | `0` | 1 / 2: log every render-target bind of the next 1 / 3 frames (order, size, formats, depth, debug names, context, VRS decision). 3: per-pass GPU timing for as long as it stays 3. |
-| `vrs_skip` | `[RG8+RG8+RG8],[RGBA16F] depth=[D24S8]` | Pass types that never get VRS: comma-separated substrings of the pass type as `vrs_cycle` logs it (`[colour formats] depth=[format]`, case ignored). The default is DCS's 3-target geometry pass that draws water, which flickers badly with VRS and costs ~0.1 ms, and (with MSAA) its per-sample edge lighting pass on the D24S8 stencil buffer, whose edges break up with VRS. Empty = skip nothing. |
+| `vrs_skip` | `[RG8+RG8+RG8],[RGBA16F] depth=[D24S8],[R8] depth=[D32FS8]` | Pass types that never get VRS: comma-separated substrings of the pass type as `vrs_cycle` logs it (`[colour formats] depth=[format]`, case ignored). The default is DCS's 3-target geometry pass that draws water, which flickers badly with VRS and costs ~0.1 ms, and (with MSAA) its per-sample edge lighting pass on the D24S8 stencil buffer, whose edges break up with VRS, and an eye-size one-channel pass (R8 on the D32FS8 depth buffer) whose fine noise turns into moire with VRS. Empty = skip nothing. |
 | `vrs_cycle`, `vrs_cycle_sec` | `0`, `2` | Diagnostic: VRS on one pass type at a time (step 0 = none, then each distinct target/depth format combination that qualifies), `vrs_cycle_sec` seconds each, on repeat. The step number is drawn in yellow in each eye, in the same viewing direction so the two fuse; the log says which pass type each number is. |
 | `vrs_debug` | `0` | Tint the image by rate: clear 1x1, blue 2x1, green 1x2, yellow 2x2, orange 4x2/2x4, red 4x4. |
 | `vrs_debug_alpha` | `0.12` | Opacity of that tint (4x rates get 1.25-1.5x this). |
@@ -326,11 +328,12 @@ SSAO and water are in `[effects]` (all live):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `ssao_foveate`, `x_foveate` | `1`, `1` | Foveate SSAO / water with the soft mask (see Effects: SSAO and water). |
-| `ssao_off`, `x_off` | `0`, `0` | Skip the pass and clear its target. Wins over the foveate key. |
-| `show_border` | `0` | Blue lines in the headset where foveated SSAO and water get coarser, red while stepped down. |
+| `ssao_foveate`, `water_foveate` | `1`, `1` | Foveate SSAO / water with the soft mask (see Effects: SSAO and water). |
+| `ssao_off`, `water_off` | `0`, `0` | Skip the pass and clear its target. Wins over the foveate key. |
+| `mid_rate`, `far_rate`, `edge_rate` | `1x2`, `2x2`, `4x4` | The foveated effects' rates in the mask's rings, apart from the geometry passes' (same values as in `[mask.binocular]`). |
+| `show_border` | `0` | Blue lines in the headset where foveated SSAO and water get coarser, red while stepped down. Works with `vrs=0` too. |
 | `adaptive` | `1` | Step the soft mask one rate coarser while the GPU is busy. |
-| `adaptive_load_high`, `adaptive_load_low` | `97`, `94` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |
+| `adaptive_load_high`, `adaptive_load_low` | `96`, `94` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |
 | `adaptive_quiet_sec` | `2` | How long the load must stay low before stepping back up; doubles (up to 30 s) on quick repeats. |
 
 The older fraction keys `inner`, `outer` and `center_y` still work when the

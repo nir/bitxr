@@ -430,22 +430,25 @@ std::string uninstallLayer(bool* selfDelete) {
     deleteLeftovers(installDir());
 
     const std::wstring exe = installedExe();
-    if (samePath(selfPath(), exe)) {
-        // A running exe can't delete itself: a hidden cmd waits ~3 s for the
-        // app to exit, then deletes it.
-        std::wstring cmd = L"cmd.exe /d /c ping -n 4 127.0.0.1 >nul & del /f /q \"" + exe + L"\"";
-        STARTUPINFOW si{sizeof(si)};
-        PROCESS_INFORMATION pi{};
-        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr,
-                           nullptr, &si, &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-        }
-        *selfDelete = true;
-    } else {
+    if (samePath(selfPath(), exe))
+        *selfDelete = true;  // the running installed copy: deleted after it exits
+    else
         removeFile(exe);
-    }
     return {};
+}
+
+void removeSelf() {
+    // A running exe can't be deleted, but it can be renamed: into the user's
+    // Temp folder, which Windows cleans up. Elsewhere (another drive), aside
+    // in place, where the next install deletes it.
+    const std::wstring self = selfPath();
+    wchar_t temp[MAX_PATH], to[MAX_PATH];
+    const DWORD n = GetTempPathW(MAX_PATH, temp);
+    if (n > 0 && n < MAX_PATH) {
+        swprintf(to, MAX_PATH, L"%sBitXR.%llu.old", temp, (unsigned long long)GetTickCount64());
+        if (MoveFileExW(self.c_str(), to, 0)) return;
+    }
+    moveAside(self);
 }
 
 }  // namespace bitxr

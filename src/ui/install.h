@@ -48,8 +48,13 @@ InstallState checkInstall(const LayerReg& r);
 std::string installLayer();
 
 // Removes everything installLayer added except bitxr.ini and the log. When this
-// process is the installed copy, it is deleted once the app exits (selfDelete).
+// process is the installed copy, its exe is left (selfDelete = true): call
+// removeSelf as the app exits, if BitXR is still uninstalled then.
 std::string uninstallLayer(bool* selfDelete);
+
+// Takes this running exe out of the install folder: moved into the user's
+// Temp folder (Windows cleans it up), or else renamed aside in place.
+void removeSelf();
 
 std::wstring installDir();
 

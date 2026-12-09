@@ -209,6 +209,21 @@ void dropObsoleteKeys() {
             WritePrivateProfileStringW(sec, k.oldKey, nullptr, ini.c_str());
         }
     }
+    // [effects]: the water pass's keys were x_foveate / x_off; sss_* went
+    // when that pass turned out to be water.
+    for (const wchar_t* k : {L"sss_off", L"sss_foveate"})
+        if (has(L"effects", k)) WritePrivateProfileStringW(L"effects", k, nullptr, ini.c_str());
+    struct {
+        const wchar_t *oldKey, *newKey;
+    } fx[] = {{L"x_foveate", L"water_foveate"}, {L"x_off", L"water_off"}};
+    for (auto& k : fx) {
+        if (!has(L"effects", k.oldKey)) continue;
+        if (!has(L"effects", k.newKey)) {
+            GetPrivateProfileStringW(L"effects", k.oldKey, L"", buf, 64, ini.c_str());
+            WritePrivateProfileStringW(L"effects", k.newKey, buf, ini.c_str());
+        }
+        WritePrivateProfileStringW(L"effects", k.oldKey, nullptr, ini.c_str());
+    }
 }
 
 std::string fmt(const char* f, double v) {
@@ -524,6 +539,7 @@ struct App {
     std::string statusTitle = "Settings saved";
     LayerReg reg;
     InstallState inst;
+    bool deleteSelf = false;  // uninstalled from the installed copy: its exe goes when the app closes
     bool dcs = false;
     LogState log;
     double lastPoll = -10;
@@ -569,8 +585,8 @@ void writeIni(App& a) {
     if (c.vrsFar != disk.vrsFar) writeKey(sec, L"far_rate", toString(c.vrsFar));
     if (c.ssaoFoveate != disk.ssaoFoveate) writeKey(L"effects", L"ssao_foveate", c.ssaoFoveate ? "1" : "0");
     if (c.ssaoOff != disk.ssaoOff) writeKey(L"effects", L"ssao_off", c.ssaoOff ? "1" : "0");
-    if (c.xFoveate != disk.xFoveate) writeKey(L"effects", L"x_foveate", c.xFoveate ? "1" : "0");
-    if (c.xOff != disk.xOff) writeKey(L"effects", L"x_off", c.xOff ? "1" : "0");
+    if (c.xFoveate != disk.xFoveate) writeKey(L"effects", L"water_foveate", c.xFoveate ? "1" : "0");
+    if (c.xOff != disk.xOff) writeKey(L"effects", L"water_off", c.xOff ? "1" : "0");
     if (c.ssaoShowBorder != disk.ssaoShowBorder) writeKey(L"effects", L"show_border", c.ssaoShowBorder ? "1" : "0");
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
     a.iniTime = fileTime(iniPath());
@@ -724,13 +740,13 @@ void runUninstall(App& a) {
     if (!err.empty()) {
         a.statusTitle = "Couldn't uninstall";
         a.status = err;
-    } else if (selfDelete) {
-        // This was the installed copy of the app; it's deleted once it exits.
-        MessageBoxW(GetActiveWindow(), L"BitXR was uninstalled.", L"BitXR", MB_ICONINFORMATION);
-        PostQuitMessage(0);
     } else {
+        // From the installed copy, the app stays open; its own file goes when
+        // it closes, unless BitXR is installed again by then.
+        if (selfDelete) a.deleteSelf = true;
         a.statusTitle = "BitXR uninstalled";
-        a.status = "DCS starts without the layer now. Your settings file stays.";
+        a.status = selfDelete ? "DCS starts without the layer now. Your settings file stays. This app is removed when you close it."
+                              : "DCS starts without the layer now. Your settings file stays.";
     }
 }
 
@@ -1137,8 +1153,8 @@ void pageEffects(App& a, float width) {
     // One switch for both effects (the ini keeps a key for each).
     const bool fov = c.ssaoFoveate || c.xFoveate;
     if (switchRow("##fxfov", "Foveate SSAO and water",
-                  "Full detail in the Geometry page's full detail area, VRS x4 out to the VRS x4 ring's edge, VRS x16 "
-                  "beyond it. Hard to tell apart from full detail.",
+                  "The same areas as on the Geometry page: full detail, VRS x2, VRS x4 and VRS x16. "
+                  "Hard to tell apart from full detail.",
                   fov, inner, layerOn)) {
         c.ssaoFoveate = c.xFoveate = !fov;
         writeIni(a);
@@ -1180,7 +1196,7 @@ void pageEffects(App& a, float width) {
     }
     divider(inner);
     if (switchRow("##ssaoborder", "Show mask in headset",
-                  "Blue lines where foveated SSAO and water get coarser (to VRS x4, then VRS x16), red in performance mode. "
+                  "Blue lines where foveated SSAO and water get coarser (to VRS x2, VRS x4, then VRS x16), red in performance mode. "
                   "Turn it off to fly.",
                   c.ssaoShowBorder, inner, layerOn)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
@@ -1505,6 +1521,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             std::string err = uninstallLayer(&selfDelete);
             std::wstring msg = err.empty() ? L"BitXR was uninstalled." : std::wstring(err.begin(), err.end());
             MessageBoxW(nullptr, msg.c_str(), L"BitXR", err.empty() ? MB_ICONINFORMATION : MB_ICONERROR);
+            if (selfDelete) removeSelf();
             return err.empty() ? 0 : 1;
         }
 
@@ -1655,6 +1672,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         g_swap->Present(1, 0);
     }
     if (app.pending) writeIni(app);
+    if (app.deleteSelf && !checkInstall(readLayerReg()).installed) removeSelf();
 
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();

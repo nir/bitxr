@@ -62,8 +62,8 @@ struct Config {
     int dumpFrame = 0;
 
     // Screen-space effects ([effects], live). DCS's SSAO is two half-size
-    // passes (the AO pass and its blur). ssaoFoveate: full rate in the VRS
-    // mask's full-rate region, 2x2 out to edge_deg, 4x4 beyond. ssaoOff: both passes skipped and
+    // passes (the AO pass and its blur). ssaoFoveate: the VRS mask's rings with
+    // the effects' own rates (fxMid, fxFar, fxEdgeRate). ssaoOff: both passes skipped and
     // their output set to "no occlusion" (wins over ssaoFoveate).
     bool ssaoFoveate = true;
     bool ssaoOff = false;
@@ -73,13 +73,18 @@ struct Config {
     bool xOff = false;
     // Show the full-rate region's outer border in the headset as a blue line.
     bool ssaoShowBorder = false;
+    // The effects' rates in the mask's rings ([effects] mid_rate, far_rate,
+    // edge_rate), apart from the geometry passes'; full rate inside inner_deg.
+    VrsRing fxMid = VrsRing::k1x2;
+    VrsRing fxFar = VrsRing::k2x2;
+    VrsRing fxEdgeRate = VrsRing::k4x4;
     // Adaptive ([effects] adaptive_load_high/low in percent, adaptive_quiet_sec):
     // when the running mean of the GPU frame time goes above adaptiveOn x the
     // display period, foveated SSAO and X step down one rate (full/2x2/4x4 ->
     // 2x2/4x4/4x4); back up once mean + the step-down's measured saving has
     // stayed below adaptiveOff x the period for adaptiveQuietSec.
     bool adaptive = true;
-    float adaptiveOn = 0.97f;
+    float adaptiveOn = 0.96f;
     float adaptiveOff = 0.94f;
     float adaptiveQuietSec = 2.0f;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the

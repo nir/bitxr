@@ -46,9 +46,10 @@ vrs_trace=0
 ; against the pass type as vrs_cycle logs it: "[colour formats] depth=[format]".
 ; Default: DCS's 3-target water geometry pass, which flickers with VRS and
 ; costs ~0.1 ms anyway, and with MSAA its per-sample edge lighting pass
-; (RGBA16F with the D24S8 stencil buffer), whose edges break up with VRS.
-; Empty = skip nothing.
-vrs_skip=[RG8+RG8+RG8],[RGBA16F] depth=[D24S8]
+; (RGBA16F with the D24S8 stencil buffer), whose edges break up with VRS, and
+; an eye-size one-channel pass (R8 with the D32FS8 depth buffer) whose fine
+; noise turns into moire with VRS. Empty = skip nothing.
+vrs_skip=[RG8+RG8+RG8],[RGBA16F] depth=[D24S8],[R8] depth=[D32FS8]
 
 ; Diagnostic, live: to find which render pass shows an artefact (e.g. water
 ; flicker). 1 = VRS on only one pass type at a time, cycling: step 0 = no pass,
@@ -120,22 +121,29 @@ near=0.35
 [effects]
 ; SSAO (ambient occlusion; on in DCS's graphics settings). DCS draws it as two
 ; passes at half the eye size: the AO pass and its blur.
-; 1 = foveated: full rate inside the mask's inner_deg ring, 2x2 out to edge_deg,
-; 4x4 beyond it.
+; 1 = foveated: full rate inside the mask's inner_deg ring, then the rates
+; below in its other rings.
 ssao_foveate=1
 ; 1 = SSAO skipped everywhere, its result set to "no occlusion" (as if it were
 ; off in DCS, without a restart). Wins over ssao_foveate.
 ssao_off=0
-; X: an unidentified HDR pass at 2/3 of the eye size (2218x2181 at 3328x3272),
-; one per eye. Same two modes as SSAO; x_off wins and clears it to black.
-x_foveate=1
-x_off=0
+; Water: an HDR pass at 2/3 of the eye size (2218x2181 at 3328x3272), one per
+; eye ("X" in the log). Same two modes as SSAO; water_off wins and clears it to black.
+water_foveate=1
+water_off=0
+; The foveated effects' rates, in the same rings as [mask.binocular] but apart
+; from the geometry passes' rates: mid_rate out to outer_deg, far_rate out to
+; edge_deg, edge_rate beyond. Same values as there. 1x2 in the second ring
+; shows less of SSAO's noise as moire than 2x2.
+mid_rate=1x2
+far_rate=2x2
+edge_rate=4x4
 ; 1 = blue lines in the headset where foveated SSAO/X get coarser: around the
-; full-rate region (inner_deg, to 2x2) and at edge_deg (to 4x4). For tuning;
-; needs vrs=1.
+; full-rate region (inner_deg), at outer_deg and at edge_deg. For tuning; works
+; with the geometry passes' VRS on or off.
 show_border=0
 ; 1 = adaptive: when the GPU load goes above adaptive_load_high, foveated SSAO
-; and water (X) get one rate coarser (full rate -> 2x2, 2x2 -> 4x4). The load
+; and water (X) get coarser (full rate -> 2x2, the rest -> 4x4). The load
 ; is the driver's GPU utilization: the share of the last second the GPU was
 ; busy (so it follows the headset's refresh rate, and time the GPU waits for
 ; the CPU doesn't count). 1.5 s after stepping down, the layer measures what
@@ -146,6 +154,6 @@ show_border=0
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
 ; show_border draws its lines red while stepped down.
 adaptive=1
-adaptive_load_high=97
+adaptive_load_high=96
 adaptive_load_low=94
 adaptive_quiet_sec=2

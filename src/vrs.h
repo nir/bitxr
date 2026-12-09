@@ -73,7 +73,7 @@ public:
     // For the debug overlay: the mask (R8_UINT SRV, one texel per 16x16 tile)
     // the hook would bind for an image of w x h (one eye or a side-by-side
     // pair); null if that size isn't an eye image or masks aren't ready.
-    // soft = the SSAO mask's rings at that size (full rate, 2x2, 4x4), for
+    // soft = the SSAO mask's rings at that size (full rate, 1x2, 2x2, 4x4), for
     // the border lines.
     ID3D11ShaderResourceView* maskSrvForImage(ID3D11Texture2D* image, int w, int h, bool soft = false);
 
@@ -122,8 +122,8 @@ private:
     };
 
     // Mask kinds: one eye (left or right), or a side-by-side pair. kSoft +
-    // an eye: the SSAO/X mask (full rate where the eye mask is, 2x2 out to
-    // edge_deg, 4x4 beyond). kStepDown + kSoft: one rate coarser (2x2, 4x4, 4x4).
+    // an eye: the SSAO/X mask (the eye mask's rings with the effects'
+    // rates, by default 1x2, 2x2, 4x4). kStepDown + kSoft: coarser (2x2, 4x4, 4x4, 4x4).
     enum Kind { kLeft = 0, kRight = 1, kPair = 2, kSoft = 4, kStepDown = 8 };
     Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only

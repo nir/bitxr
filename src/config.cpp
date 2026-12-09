@@ -114,7 +114,7 @@ Config loadConfig() {
     cfg.vrsTrace = std::clamp(atoi(readString(file, L"vrs_trace", "0").c_str()), 0, 3);
     cfg.vrsCycle = readString(file, L"vrs_cycle", "0") != "0";
     {
-        std::string list = readString(file, L"vrs_skip", "[RG8+RG8+RG8],[RGBA16F] depth=[D24S8]");
+        std::string list = readString(file, L"vrs_skip", "[RG8+RG8+RG8],[RGBA16F] depth=[D24S8],[R8] depth=[D32FS8]");
         size_t p = 0;
         while (p <= list.size()) {
             size_t c = list.find(',', p);
@@ -131,13 +131,17 @@ Config loadConfig() {
     cfg.dumpFrame = atoi(readString(file, L"dump_frame", "0").c_str());
     cfg.ssaoFoveate = readString(file, L"ssao_foveate", "1", L"effects") != "0";
     cfg.ssaoOff = readString(file, L"ssao_off", "0", L"effects") != "0";
-    cfg.xFoveate = readString(file, L"x_foveate", "1", L"effects") != "0";
-    cfg.xOff = readString(file, L"x_off", "0", L"effects") != "0";
+    // The water pass ("X" in the log); its keys were x_foveate / x_off.
+    cfg.xFoveate = readString(file, L"water_foveate", readString(file, L"x_foveate", "1", L"effects").c_str(), L"effects") != "0";
+    cfg.xOff = readString(file, L"water_off", readString(file, L"x_off", "0", L"effects").c_str(), L"effects") != "0";
     cfg.ssaoShowBorder = readString(file, L"show_border", "0", L"effects") != "0";
+    cfg.fxMid = parseRing(trim(readString(file, L"mid_rate", "1x2", L"effects")), VrsRing::k1x2);
+    cfg.fxFar = parseRing(trim(readString(file, L"far_rate", "2x2", L"effects")), VrsRing::k2x2);
+    cfg.fxEdgeRate = parseRing(trim(readString(file, L"edge_rate", "4x4", L"effects")), VrsRing::k4x4);
     cfg.adaptive = readString(file, L"adaptive", "1", L"effects") != "0";
     // Percent of the frame budget.
     cfg.adaptiveOn =
-        std::clamp((float)atof(readString(file, L"adaptive_load_high", "97", L"effects").c_str()), 30.0f, 200.0f) / 100;
+        std::clamp((float)atof(readString(file, L"adaptive_load_high", "96", L"effects").c_str()), 30.0f, 200.0f) / 100;
     cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "94", L"effects").c_str()) / 100,
                                  0.2f, cfg.adaptiveOn);
     cfg.adaptiveQuietSec =
@@ -176,9 +180,10 @@ Config loadConfig() {
     }
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
-    logf("config: ssao_foveate=%d ssao_off=%d x_foveate=%d x_off=%d show_border=%d adaptive=%d (load high %.0f%%, low %.0f%%, "
-         "quiet %.1fs)",
-         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, cfg.adaptive, 100 * cfg.adaptiveOn,
+    logf("config: ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d show_border=%d effects rates %s/%s/%s adaptive=%d "
+         "(load high %.0f%%, low %.0f%%, quiet %.1fs)",
+         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
+         toString(cfg.fxEdgeRate), cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec);
     return cfg;
 }
