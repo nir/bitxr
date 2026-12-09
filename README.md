@@ -27,9 +27,9 @@ Nothing else to download: no runtimes, no redistributables.
 
 ## Install
 
-[![VirusTotal: clean](https://img.shields.io/badge/VirusTotal-clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/9192ba4d25059f882f22a7d9a768935cacb243f3dfe8b7e65a4fde11a3de0a2a)
+[![VirusTotal: clean](https://img.shields.io/badge/VirusTotal-clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/cbffb94392195501e9c512bb4c55c2f6f8cc7348759eb1738af06c5e34b627ec)
 
-1. Download `BitXR-0.4.0.msi` from the
+1. Download `BitXR-0.4.5.msi` from the
    [Releases page](https://github.com/nir/bitxr/releases).
 2. Run it and click **Install**. If Windows shows "Windows protected your PC",
    click **More info**, then **Run anyway**.
