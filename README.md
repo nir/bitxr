@@ -1,6 +1,6 @@
 # BitXR
 
-**Soft foveated rendering for DCS World in VR.**
+**Soft foveated rendering for DCS World on Meta Quest 3 and other headsets without eye tracking.**
 
 BitXR is an OpenXR layer that adds soft foveated rendering to DCS in VR. It
 shades the centre of your view in full detail and, moving outward, shades the
