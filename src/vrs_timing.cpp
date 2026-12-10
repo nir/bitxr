@@ -85,8 +85,9 @@ void Vrs::endFrame() {
     ComPtr<ID3D11DeviceContext> imm;
     m_device->GetImmediateContext(&imm);
     loadTick();
-    if (!m_timingWanted && !m_cur.disjoint && m_timed.empty()) return;  // dormant
     const unsigned long long now = GetTickCount64();
+    fxTick(imm.Get(), now);
+    if (!m_timingWanted && !m_cur.disjoint && m_timed.empty()) return;  // dormant
 
     // Close this frame.
     if (m_cur.disjoint) {
@@ -280,6 +281,8 @@ std::string fmtQuiet(unsigned long long ms) {
     return b;
 }
 constexpr double kMaxSaving = 12.0;  // points; more is a measurement fluke (e.g. a load screen ending)
+// GPU time per frame as points of load (the share of each second it takes).
+double fxPts(double msPerFrame, double fps) { return msPerFrame * fps / 10.0; }
 }  // namespace
 
 void Vrs::loadTick() {
@@ -287,6 +290,7 @@ void Vrs::loadTick() {
     const unsigned long long now = GetTickCount64();
     if (!want) {
         if (m_loadOn) {
+            if (m_adaptSkip.exchange(false)) logf("effects: adaptive SSAO on (adaptive stopped)");
             if (m_stepDown.exchange(false)) logf("effects: performance mode off (adaptive stopped)");
             logf("effects: adaptive off");
             releaseLoad();
@@ -296,13 +300,20 @@ void Vrs::loadTick() {
     if (!m_loadOn) {
         m_loadOn = true;
         m_loadSamples = 0;
-        m_quietSince = 0;
         m_lastUp = 0;
         m_lastSample = 0;
         m_loadWindowStart = now;
         logf("effects: adaptive on; steps foveated SSAO/X down when the GPU load goes above %.0f%%, back when load + "
-             "the measured saving stays under %.0f%% for %.1f s",
-             100 * m_cfg.adaptiveOn, 100 * m_cfg.adaptiveOff, m_cfg.adaptiveQuietSec);
+             "the measured saving stays under %.0f%% for %.1f s%s",
+             100 * m_cfg.adaptiveOn, 100 * m_cfg.adaptiveOff, m_cfg.adaptiveQuietSec,
+             m_cfg.adaptiveSsaoOff ? "; skips SSAO too when that isn't enough" : "");
+    }
+    // Stage 2 only while it applies: SSAO foveated, not already off, switch on.
+    if (m_adaptSkip.load() && (!m_cfg.adaptiveSsaoOff || !m_cfg.ssaoFoveate || m_cfg.ssaoOff)) {
+        m_adaptSkip = false;
+        m_lastUnskip = now;
+        m_watchFrom = now + 1000;
+        logf("effects: adaptive SSAO on (stage 2 switched off)");
     }
     if (now - m_lastSample < 250) return;
     m_lastSample = now;
@@ -353,49 +364,265 @@ void Vrs::loadSample(double pct) {
     // The driver already averages over a second; this only smooths the steps.
     m_loadMean = m_loadSamples == 0 ? pct : m_loadMean + 0.5 * (pct - m_loadMean);
     const double mean = m_loadMean;
+    m_raw[m_rawPos] = pct;
+    m_rawPos = (m_rawPos + 1) % 4;
+    if (m_rawN < 4) m_rawN++;
+    m_hist.emplace_back(now, mean);
+    while (m_hist.size() > 160) m_hist.pop_front();  // 40 s
     if (++m_loadSamples < 4) return;  // about a second after adaptive starts
     const double high = 100.0 * m_cfg.adaptiveOn, low = 100.0 * m_cfg.adaptiveOff;
     const unsigned long long baseQuiet = (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f);
+    const bool stage2 = m_cfg.adaptiveSsaoOff && m_cfg.ssaoFoveate && !m_cfg.ssaoOff;
+
+    // A coarse timing window finished while stepped down: the saving.
+    if (m_fxNew) {
+        m_fxNew = false;
+        if (m_stepDown.load() && m_fxHave[0] && m_fxHave[1] && m_fxAt[1] > m_downSince) {
+            const double full = m_fxSsaoMs[0] + m_fxXMs[0], coarse = m_fxSsaoMs[1] + m_fxXMs[1];
+            m_saving = std::clamp(fxPts(full - coarse, m_fxFps[1]), 0.0, 30.0);
+            logf("effects: performance mode saves %.1f points of GPU load (SSAO %.3f -> %.3f ms, water %.3f -> %.3f ms "
+                 "per frame at %.0f fps, timed)",
+                 m_saving, m_fxSsaoMs[0], m_fxSsaoMs[1], m_fxXMs[0], m_fxXMs[1], m_fxFps[1]);
+        }
+        // SSAO went off before the coarse window's results were back: its saving.
+        if (m_adaptSkip.load() && m_skipSaving < 0 && m_fxHave[1] && m_fxAt[1] > m_skipSince) {
+            m_skipSaving = std::clamp(fxPts(m_fxSsaoMs[1], m_fxFps[1]), 0.0, 30.0);
+            logf("effects: adaptive SSAO off saves %.1f points (SSAO %.3f ms per frame, timed)", m_skipSaving,
+                 m_fxSsaoMs[1]);
+        }
+    }
+
     if (!m_stepDown.load()) {
+        // Nearing the limit for the first time: time the passes at full rate (later
+        // full-rate numbers come from the window after each step up).
+        if (!m_fxTo && !m_fxHave[0] && mean > high - 6) fxWindow(0, now, 0);
         if (mean > high) {
             m_stepDown = true;
-            m_quietSince = 0;
             m_meanAtDown = mean;
             m_saving = -1;
             m_downSince = now;
+            m_watchFrom = now + 1000;  // stage 2: settle a second first
+            m_rawN = 0;
+            fxWindow(1, now, 1000);
             // Back down again soon after stepping up: wait longer before the next step up.
             m_quietMs = m_lastUp && now - m_lastUp < 5000 ? std::min<unsigned long long>(m_quietMs * 2, 30000)
                                                           : baseQuiet;
             logf("effects: performance mode on (GPU load %.0f%%, over %.0f%%)%s", mean, high,
                  m_quietMs > baseQuiet ? fmtQuiet(m_quietMs).c_str() : "");
         }
-    } else {
-        m_loadDownCount++;
-        // The driver's one-second window must pass the switch before the saving shows.
-        if (m_saving < 0 && now - m_downSince >= 1500) {
-            m_saving = std::clamp(m_meanAtDown - mean, 0.0, kMaxSaving);
-            logf("effects: performance mode saves %.0f points of GPU load (%.0f%% -> %.0f%%%s)", m_saving,
-                 m_meanAtDown, mean, m_meanAtDown - mean > kMaxSaving ? ", capped" : "");
-        }
-        const double quality = mean + std::max(0.0, m_saving);  // what quality mode would load the GPU to now
-        if (m_saving < 0 || quality >= low) {
-            m_quietSince = 0;
-        } else if (!m_quietSince) {
-            m_quietSince = now;
-        } else if (now - m_quietSince >= m_quietMs) {
-            m_stepDown = false;
-            m_lastUp = now;
-            logf("effects: performance mode off (GPU load %.0f%% + %.0f saving, under %.0f%% for %.1f s)", mean,
-                 m_saving, low, (now - m_quietSince) / 1000.0);
+        return;
+    }
+    m_loadDownCount++;
+    // No timing to go by (full rate never timed, or the window failed): the
+    // load before minus the load 1.5 s later, once the driver's window has
+    // passed the switch.
+    if (m_saving < 0 && !m_adaptSkip.load() && now - m_downSince >= (m_fxHave[0] ? 3000u : 1500u)) {
+        m_saving = std::clamp(m_meanAtDown - mean, 0.0, kMaxSaving);
+        logf("effects: performance mode saves %.0f points of GPU load (%.0f%% -> %.0f%%%s, not timed)", m_saving,
+             m_meanAtDown, mean, m_meanAtDown - mean > kMaxSaving ? ", capped" : "");
+    }
+    // Stage 2: still above high over a whole second (4 raw samples), after settling.
+    if (stage2 && !m_adaptSkip.load()) {
+        if (now < m_watchFrom) {
+            m_rawN = 0;  // samples from before the settling don't count
+        } else if (m_rawN == 4) {
+            const double avg = (m_raw[0] + m_raw[1] + m_raw[2] + m_raw[3]) / 4;
+            if (avg > high) {
+                m_adaptSkip = true;
+                m_skipSince = now;
+                m_meanAtSkip = avg;
+                // Nothing to time with SSAO off: a coarse window still running ends
+                // here, with the frames from before the switch.
+                if (m_fxTo) m_fxTo = std::max(m_fxFrom, now);
+                const bool timed = m_fxHave[1] && m_fxAt[1] > std::max(m_downSince, m_lastUnskip);
+                m_skipSaving = timed ? std::clamp(fxPts(m_fxSsaoMs[1], m_fxFps[1]), 0.0, 30.0) : -1;
+                m_skipQuietMs = m_lastUnskip && now - m_lastUnskip < 10000
+                                    ? std::min<unsigned long long>(m_skipQuietMs * 2, 30000)
+                                    : baseQuiet;
+                char saves[96] = "";
+                if (timed)
+                    snprintf(saves, sizeof(saves), "; saves %.1f points (SSAO %.3f ms per frame, timed)", m_skipSaving,
+                             m_fxSsaoMs[1]);
+                logf("effects: adaptive SSAO off (GPU load %.0f%% over a second, over %.0f%%, in performance mode)%s%s",
+                     avg, high, saves, m_skipQuietMs > baseQuiet ? fmtQuiet(m_skipQuietMs).c_str() : "");
+            }
         }
     }
+    if (m_adaptSkip.load()) {
+        if (m_skipSaving < 0 && now - m_skipSince >= 1500 && !m_fxTo) {
+            m_skipSaving = std::clamp(m_meanAtSkip - mean, 0.0, 25.0);
+            logf("effects: adaptive SSAO off saves %.0f points of GPU load (%.0f%% -> %.0f%%, not timed)", m_skipSaving,
+                 m_meanAtSkip, mean);
+        }
+        const unsigned long long q = m_skipSaving < 0 ? 0 : quietFor(m_skipSince + 1000, m_skipSaving, low, now);
+        if (q >= m_skipQuietMs) {
+            m_adaptSkip = false;
+            m_lastUnskip = now;
+            m_watchFrom = now + 1000;
+            m_rawN = 0;
+            fxWindow(1, now, 1000);  // the coarse SSAO cost again
+            logf("effects: adaptive SSAO on (GPU load %.0f%% + %.1f saving, under %.0f%% for %.1f s)", mean,
+                 m_skipSaving, low, q / 1000.0);
+        }
+        return;  // stage 1 waits for stage 2 to end
+    }
+    const unsigned long long q =
+        m_saving < 0 ? 0 : quietFor(std::max(m_downSince, m_lastUnskip) + 1000, m_saving, low, now);
+    if (q >= m_quietMs) {
+        m_stepDown = false;
+        m_lastUp = now;
+        fxWindow(0, now, 1000);  // full rate again, for the next step down
+        logf("effects: performance mode off (GPU load %.0f%% + %.1f saving, under %.0f%% for %.1f s)", mean, m_saving,
+             low, q / 1000.0);
+    }
+}
+
+// How long the load plus `extra` has stayed under `low`, counting only samples
+// from `from` on: the time since the first sample of the latest unbroken run.
+unsigned long long Vrs::quietFor(unsigned long long from, double extra, double low, unsigned long long now) const {
+    unsigned long long first = 0;
+    for (auto it = m_hist.rbegin(); it != m_hist.rend(); ++it) {
+        if (it->first < from || it->second + extra >= low) break;
+        first = it->first;
+    }
+    return first ? now - first : 0;
 }
 
 void Vrs::releaseLoad() {
     m_stepDown = false;
+    m_adaptSkip = false;
+    m_rawN = 0;
     m_loadOn = false;
     m_loadSum = m_loadMax = 0;
     m_loadCount = m_loadDownCount = 0;
+    m_hist.clear();
+    m_fxTo = 0;
+    m_fxGen++;
+    m_fxHave[0] = m_fxHave[1] = m_fxNew = false;
+}
+
+// ------------------------------------------------------------ adaptive pass timing
+
+void Vrs::fxWindow(int mode, unsigned long long now, unsigned long long delayMs) {
+    // A window cut short by the next switch: keep what it got (frames from
+    // before the switch).
+    if (m_fxTo) fxFinish(now, true);
+    m_fxGen++;  // frames of an unfinished window are dropped
+    m_fxMode = mode;
+    m_fxFrom = now + delayMs;  // after a switch: the new rates are in from the next frame
+    m_fxTo = m_fxFrom + 1000;
+    m_fxFrames = m_fxSubmitted = 0;
+    m_fxSsaoSum = m_fxXSum = 0;
+}
+
+ComPtr<ID3D11Query> Vrs::fxQuery() {
+    ComPtr<ID3D11Query> q;
+    if (!m_fxFree.empty()) {
+        q = std::move(m_fxFree.back());
+        m_fxFree.pop_back();
+    } else if (m_fxQueries < 4096) {
+        D3D11_QUERY_DESC d = {D3D11_QUERY_TIMESTAMP, 0};
+        if (SUCCEEDED(m_device->CreateQuery(&d, &q))) m_fxQueries++;
+    }
+    return q;
+}
+
+void Vrs::fxBind(ID3D11DeviceContext* ctx, bool effect, bool ssao) {
+    if (ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return;
+    ComPtr<ID3D11Device> dev;
+    ctx->GetDevice(&dev);
+    if (dev.Get() != m_device.Get()) return;
+    if (m_fxOpen) {  // the effect pass before this bind ends here
+        if (ComPtr<ID3D11Query> e = fxQuery()) {
+            ctx->End(e.Get());
+            m_fxCur.stamps.push_back({std::move(m_fxOpen), std::move(e), m_fxOpenSsao});
+        } else {
+            m_fxFree.push_back(std::move(m_fxOpen));
+        }
+        m_fxOpen.Reset();
+    }
+    if (effect && m_fxCur.stamps.size() < 64) {
+        m_fxOpen = fxQuery();
+        if (m_fxOpen) {
+            ctx->End(m_fxOpen.Get());
+            m_fxOpenSsao = ssao;
+        }
+    }
+}
+
+void Vrs::fxTick(ID3D11DeviceContext* imm, unsigned long long now) {
+    // Close this frame.
+    if (m_fxCur.disjoint) {
+        if (m_fxOpen) fxBind(imm, false, false);  // an effect pass still open ends at xrEndFrame
+        imm->End(m_fxCur.disjoint.Get());
+        m_fxPending.push_back(std::move(m_fxCur));
+        m_fxCur = FxFrame{};
+    }
+    // Open the next one, inside the window.
+    if (m_fxTo && now >= m_fxFrom && now < m_fxTo) {
+        ComPtr<ID3D11Query> dj;
+        if (!m_fxFreeDisjoint.empty()) {
+            dj = std::move(m_fxFreeDisjoint.back());
+            m_fxFreeDisjoint.pop_back();
+        } else {
+            D3D11_QUERY_DESC d = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+            m_device->CreateQuery(&d, &dj);
+        }
+        if (dj) {
+            imm->Begin(dj.Get());
+            m_fxCur.disjoint = std::move(dj);
+            m_fxCur.gen = m_fxGen;
+            m_fxSubmitted++;
+        }
+    }
+    // Collect, never waiting: results not back yet are tried next frame.
+    while (!m_fxPending.empty()) {
+        FxFrame& f = m_fxPending.front();
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
+        bool all = imm->GetData(f.disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+        std::vector<UINT64> tb(f.stamps.size()), te(f.stamps.size());
+        for (size_t i = 0; all && i < f.stamps.size(); i++)
+            all = imm->GetData(f.stamps[i].b.Get(), &tb[i], sizeof(UINT64), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                  imm->GetData(f.stamps[i].e.Get(), &te[i], sizeof(UINT64), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+        if (!all && ++f.age < kMaxAge) break;
+        if (all && !dj.Disjoint && dj.Frequency && f.gen == m_fxGen) {
+            const double toMs = 1000.0 / double(dj.Frequency);
+            for (size_t i = 0; i < f.stamps.size(); i++) {
+                if (te[i] < tb[i]) continue;
+                const double ms = double(te[i] - tb[i]) * toMs;
+                if (ms > kMaxGapMs) continue;
+                (f.stamps[i].ssao ? m_fxSsaoSum : m_fxXSum) += ms;
+            }
+            m_fxFrames++;
+        }
+        for (auto& s : f.stamps) {
+            m_fxFree.push_back(std::move(s.b));
+            m_fxFree.push_back(std::move(s.e));
+        }
+        m_fxFreeDisjoint.push_back(std::move(f.disjoint));
+        m_fxPending.pop_front();
+    }
+    // The window is done once its last frame is back.
+    if (m_fxTo && now >= m_fxTo && !m_fxCur.disjoint && m_fxPending.empty()) fxFinish(now, false);
+}
+
+void Vrs::fxFinish(unsigned long long now, bool cut) {
+    const int mode = m_fxMode;
+    if (m_fxFrames >= 10) {
+        m_fxSsaoMs[mode] = m_fxSsaoSum / m_fxFrames;
+        m_fxXMs[mode] = m_fxXSum / m_fxFrames;
+        m_fxFps[mode] = m_fxSubmitted * 1000.0 / double(std::max(1ull, std::min(now, m_fxTo) - m_fxFrom));
+        m_fxHave[mode] = true;
+        m_fxAt[mode] = now;
+        m_fxNew = true;
+        logf("effects: timed at %s: SSAO %.3f ms, water %.3f ms per frame (%d frames, %.0f fps%s)",
+             mode ? "coarse" : "full rate", m_fxSsaoMs[mode], m_fxXMs[mode], m_fxFrames, m_fxFps[mode],
+             cut ? ", cut short" : "");
+    } else {
+        logf("effects: timing at %s got too few frames (%d%s)", mode ? "coarse" : "full rate", m_fxFrames,
+             cut ? ", cut short" : "");
+    }
+    m_fxTo = 0;
 }
 
 void Vrs::releaseTiming() {

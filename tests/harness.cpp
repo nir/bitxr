@@ -846,7 +846,7 @@ int main(int argc, char** argv) {
             g_device->CreateRenderTargetView(aoTex.Get(), nullptr, &aoRtv);
             g_device->CreateRenderTargetView(dTex.Get(), nullptr, &dRtv);
             const D3D11_VIEWPORT hvp = {0, 0, (float)hw, (float)hh, 0, 1};
-            auto ssaoPass = [&]() {
+            auto ssaoDraw = [&]() {
                 ID3D11RenderTargetView* r[2] = {aoRtv.Get(), dRtv.Get()};
                 g_ctx->OMSetRenderTargets(2, r, nullptr);
                 g_ctx->RSSetViewports(1, &hvp);
@@ -854,9 +854,12 @@ int main(int argc, char** argv) {
                 g_ctx->IASetInputLayout(nullptr);
                 g_ctx->VSSetShader(svs.Get(), nullptr, 0);
                 g_ctx->PSSetShader(sps.Get(), nullptr, 0);
-                g_ctx->Draw(3, 0);
+                for (int i = 0; i < 8; i++) g_ctx->Draw(3, 0);  // some GPU time for adaptive's pass timing
                 ID3D11RenderTargetView* none = nullptr;
                 g_ctx->OMSetRenderTargets(1, &none, nullptr);
+            };
+            auto ssaoPass = [&]() {
+                ssaoDraw();
                 std::vector<uint8_t> out((size_t)hw * hh);
                 g_ctx->CopyResource(stage.Get(), aoTex.Get());
                 D3D11_MAPPED_SUBRESOURCE m;
@@ -933,14 +936,14 @@ int main(int argc, char** argv) {
             CHECK(skh > 0.95 && skv > 0.95 && corner4 > 0.95, "ssao foveated: corner is not 4x4");
             endFrame();
             // Adaptive, with a fake GPU load: 99% steps foveated SSAO down (centre
-            // 2x2, mid 4x4). Dropping to 80% measures a saving of 19 (capped at 12)
-            // points, so at 85% quality would not fit under 90% and it stays down; at
-            // 60% it steps up.
+            // 2x2, mid 4x4); still 99% a second later skips SSAO (stage 2, the AO
+            // target cleared to white); at 60% both come back.
             auto adaptiveFrames = [&](int ms) {  // frames for ms of wall time
                 for (const ULONGLONG t0 = GetTickCount64(); GetTickCount64() - t0 < (ULONGLONG)ms;) {
                     XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
                     xrBeginFrame(session, &fbi);
                     drawPass(true);
+                    ssaoDraw();
                     endFrame();
                     Sleep(50);
                 }
@@ -966,16 +969,18 @@ int main(int argc, char** argv) {
             CHECK(ach > 0.95 && acv > 0.95 && ac4 < 0.05, "ssao adaptive: centre did not step down to 2x2");
             CHECK(am4 > 0.95, "ssao adaptive: mid ring did not step down to 4x4");
             endFrame();
-            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "80");  // the step-down's saving: 19, capped to 12
-            adaptiveFrames(1500);
-            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "85");
-            adaptiveFrames(2500);
-            centreRate(ach, acv);
-            printf("ssao adaptive, load 85%% (+12 saving): centre %.2f/%.2f (expect 1/1, still down)\n", ach, acv);
-            CHECK(ach > 0.95 && acv > 0.95, "ssao adaptive: stepped up although quality would not fit");
+            adaptiveFrames(2000);  // still 99%: stage 2
+            {
+                auto sp4 = ssaoPass();
+                size_t w4 = 0;
+                for (uint8_t v : sp4) w4 += v == 255;
+                printf("ssao adaptive, load 99%% for 3 s: %.4f of the AO target white (expect 1, SSAO skipped)\n",
+                       double(w4) / sp4.size());
+                CHECK(w4 == sp4.size(), "ssao adaptive: stage 2 did not skip SSAO");
+            }
             endFrame();
             SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "60");
-            adaptiveFrames(1500);
+            adaptiveFrames(5000);  // SSAO back after ~2 s, full rate ~2 s later
             centreRate(ach, acv);
             printf("ssao adaptive, load 60%%: centre %.2f/%.2f (expect 0/0)\n", ach, acv);
             CHECK(ach < 0.05 && acv < 0.05, "ssao adaptive: centre did not go back to full rate");

@@ -26,8 +26,10 @@ float4 main(float4 pos : SV_Position) : SV_Target
         if (inTile.x >= 16.0 - lw && tile.x < size.x - 1) edge = edge || mask.Load(int3(tile + int2(1, 0), 0)) > rate;
         if (inTile.y < lw && tile.y > 0) edge = edge || mask.Load(int3(tile + int2(0, -1), 0)) > rate;
         if (inTile.y >= 16.0 - lw && tile.y < size.y - 1) edge = edge || mask.Load(int3(tile + int2(0, 1), 0)) > rate;
-        // border 2: red (adaptive has stepped the effects down).
-        float3 col = border > 1.5 ? float3(1.0, 0.12, 0.08) : float3(0.1, 0.45, 1.0);
+        // As the app's adaptive badge: border 1 blue (normal), 2 orange (stepped
+        // down, performance), 3 grey (stage 2, SSAO off).
+        float3 col = border > 2.5 ? float3(0.6, 0.6, 0.6)
+                   : border > 1.5 ? float3(1.0, 0.55, 0.1) : float3(0.1, 0.45, 1.0);
         return edge ? float4(col, 1.0) : float4(0, 0, 0, 0);
     }
 

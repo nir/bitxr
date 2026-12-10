@@ -5,5 +5,5 @@ cbuffer Params : register(b0)
     float4 dstRect;     // destination rect in the current render target: x, y, width, height
     float2 srcTexSize;  // unused
     float  alpha;       // overlay tint opacity
-    float  border;      // overlay: 1 = only the soft mask's borders, as blue lines; 2 = as red lines
+    float  border;      // overlay: 1 = only the soft mask's borders, as blue lines; 2 = orange; 3 = grey
 };

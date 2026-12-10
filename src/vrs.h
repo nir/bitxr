@@ -58,6 +58,8 @@ public:
     void endFrame();
     // [effects] adaptive: foveated SSAO/X stepped down one rate right now.
     bool stepDown() const { return m_stepDown.load(std::memory_order_relaxed); }
+    // [effects] adaptive stage 2: SSAO skipped right now.
+    bool ssaoSkipped() const { return m_adaptSkip.load(std::memory_order_relaxed); }
 
     // Creates/refreshes the shading-rate images for the current eye size and
     // settings. Uses the immediate context, so call it on the render thread
@@ -149,6 +151,13 @@ private:
     void loadTick();
     void loadSample(double pct);
     void releaseLoad();
+    // Adaptive's pass timing (see vrs_timing.cpp).
+    void fxWindow(int mode, unsigned long long now, unsigned long long delayMs);
+    void fxBind(ID3D11DeviceContext* ctx, bool effect, bool ssao);
+    void fxTick(ID3D11DeviceContext* imm, unsigned long long now);
+    void fxFinish(unsigned long long now, bool cut);
+    Microsoft::WRL::ComPtr<ID3D11Query> fxQuery();
+    unsigned long long quietFor(unsigned long long from, double extra, double low, unsigned long long now) const;
 
     std::mutex m_mutex;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
@@ -179,14 +188,55 @@ private:
     unsigned long long m_lastSample = 0;
     int m_loadSamples = 0;
     double m_loadMean = 0;  // running mean of the samples, percent
-    // While stepped down: what quality mode would cost is the current load plus
-    // the saving measured when stepping down (load before minus load ~1.5 s
-    // later, once the driver's 1 s window has moved past the switch; at most
-    // 15 points), so the step-down's own saving doesn't switch it back.
+    // While stepped down: what full quality would cost is the current load plus
+    // the saving: the SSAO and water passes' GPU time at full rate minus at
+    // coarse (timed, see m_fx*), in points of load. Without timing results, the
+    // load before stepping down minus the load 1.5 s later (at most 12 points).
     double m_meanAtDown = 0, m_saving = -1;  // percent; m_saving < 0: not measured yet
     unsigned long long m_downSince = 0, m_lastUp = 0;
-    unsigned long long m_quietMs = 2000;  // doubles (to 30 s) when it steps down again soon after stepping up
-    unsigned long long m_quietSince = 0;  // 0: not quiet
+    unsigned long long m_quietMs = 1000;  // doubles (to 30 s) when it steps down again soon after stepping up
+    // Recent smoothed load samples (time, percent): "quiet" is judged on them
+    // once the saving is known, from a second after the switch (the driver's
+    // window), so measuring and waiting overlap.
+    std::deque<std::pair<unsigned long long, double>> m_hist;
+    // Stage 2 (adaptive_ssao_off): SSAO skipped. Watched from a second after
+    // stage 1 starts (or stage 2 ends): the mean of the last 4 raw samples (a
+    // second) still above high skips SSAO. Its saving is the SSAO passes' timed
+    // coarse cost; back once load + that saving stays under low for
+    // m_skipQuietMs (adaptive_quiet_sec, doubling to 30 s when it skips again
+    // within 10 s of coming back).
+    std::atomic<bool> m_adaptSkip{false};
+    unsigned long long m_watchFrom = 0, m_skipSince = 0, m_lastUnskip = 0;
+    unsigned long long m_skipQuietMs = 1000;
+    double m_meanAtSkip = 0, m_skipSaving = -1;
+    double m_raw[4] = {};
+    int m_rawN = 0, m_rawPos = 0;
+    // Pass timing for adaptive: for a second (a window) when the load first
+    // nears adaptive_load_high and after each switch, timestamps go around the
+    // SSAO and water passes on the immediate context (one before, one at the
+    // next bind) plus a disjoint query per frame; results are read back frames
+    // later without waiting. Mode 0 = full rate, 1 = coarse.
+    struct FxStamp {
+        Microsoft::WRL::ComPtr<ID3D11Query> b, e;
+        bool ssao;
+    };
+    struct FxFrame {
+        Microsoft::WRL::ComPtr<ID3D11Query> disjoint;
+        std::vector<FxStamp> stamps;
+        int age = 0, gen = 0;
+    };
+    FxFrame m_fxCur;
+    std::deque<FxFrame> m_fxPending;
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Query>> m_fxFree, m_fxFreeDisjoint;
+    Microsoft::WRL::ComPtr<ID3D11Query> m_fxOpen;  // an effect pass's start, waiting for the next bind
+    bool m_fxOpenSsao = false;
+    size_t m_fxQueries = 0;
+    int m_fxGen = 0, m_fxMode = 0, m_fxFrames = 0, m_fxSubmitted = 0;
+    unsigned long long m_fxFrom = 0, m_fxTo = 0;  // m_fxTo 0: no window
+    double m_fxSsaoSum = 0, m_fxXSum = 0;
+    bool m_fxHave[2] = {}, m_fxNew = false;
+    double m_fxSsaoMs[2] = {}, m_fxXMs[2] = {}, m_fxFps[2] = {};
+    unsigned long long m_fxAt[2] = {};
     // Per stats interval.
     double m_loadSum = 0, m_loadMax = 0;
     uint64_t m_loadCount = 0, m_loadDownCount = 0;

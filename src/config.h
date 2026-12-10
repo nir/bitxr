@@ -86,7 +86,11 @@ struct Config {
     bool adaptive = true;
     float adaptiveOn = 0.96f;
     float adaptiveOff = 0.94f;
-    float adaptiveQuietSec = 2.0f;
+    float adaptiveQuietSec = 1.0f;
+    // Adaptive stage 2 ([effects] adaptive_ssao_off): when the step-down isn't
+    // enough (the load, averaged over a second after a second of settling, is
+    // still above adaptiveOn), SSAO is skipped too, as with ssao_off.
+    bool adaptiveSsaoOff = true;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;

@@ -746,7 +746,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     const char* ssaoNote = "";
     const char* ssaoDecision = nullptr;
     bool ssaoOn = false;
-    const bool ssaoOff = m_ssaoOff.load(std::memory_order_relaxed);
+    const bool ssaoOff = m_ssaoOff.load(std::memory_order_relaxed) || m_adaptSkip.load(std::memory_order_relaxed);
     const bool ssaoFov = m_ssaoFoveate.load(std::memory_order_relaxed);
     const bool xOff = m_xOff.load(std::memory_order_relaxed);
     const bool xFov = m_xFoveate.load(std::memory_order_relaxed);
@@ -792,6 +792,8 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             }
         }
     }
+    // Adaptive's pass timing: an effect pass runs from its bind to the next bind.
+    if (m_fxCur.disjoint) fxBind(ctx, effect && !fxOff, effect && effect[0] != 'X');
     // A swapchain image bound as a target: the app is writing that eye's final
     // image, so (for the drawing-order rule) what follows is the next eye.
     if (want && tex && !m_imageEye.empty()) {

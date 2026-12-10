@@ -62,6 +62,7 @@ ImU32 kInk = rgb(30, 38, 33), kInkSoft = rgb(92, 104, 96), kOrange = rgb(206, 10
 ImU32 kPine = rgb(47, 75, 59), kPineText = rgb(244, 246, 240);  // active nav item, switch on
 ImU32 kGrey = rgb(222, 226, 220), kGreyText = rgb(110, 118, 112);  // inactive badge/button
 ImU32 kPeach = rgb(232, 170, 134), kPeachHot = rgb(214, 128, 82);  // lit button/badge
+ImU32 kAlert = rgb(200, 70, 58);  // badge: adaptive has SSAO off
 
 ImU32 hex(uint32_t v) { return rgb((v >> 16) & 255, (v >> 8) & 255, v & 255); }
 // Blend of two palette colours (t = 0: a, 1: b), so hover shades follow the theme.
@@ -276,6 +277,7 @@ struct LogState {
     float tan[2][4] = {};
     float ipd = 0.063f;
     bool performance = false;  // [effects] adaptive stepped down right now
+    bool ssaoSkip = false;     // [effects] adaptive stage 2: SSAO off right now
 };
 
 LogState readLog() {
@@ -299,6 +301,7 @@ LogState readLog() {
             if (at) {
                 s.attached = true;
                 s.performance = false;
+                s.ssaoSkip = false;
                 s.app = std::string(at + 12);
                 size_t sp = s.app.find(' ');
                 if (sp != std::string::npos) s.app.resize(sp);
@@ -319,7 +322,11 @@ LogState readLog() {
         } else if (strncmp(body, "effects: performance mode ", 26) == 0) {
             // "on (...)" / "off (...)"; not "saves ...".
             if (strncmp(body + 26, "on ", 3) == 0) s.performance = true;
-            else if (strncmp(body + 26, "off ", 4) == 0) s.performance = false;
+            else if (strncmp(body + 26, "off ", 4) == 0) s.performance = s.ssaoSkip = false;
+        } else if (strncmp(body, "effects: adaptive SSAO ", 23) == 0) {
+            // "off (...)" / "on (...)"; not "off saves ...".
+            if (strncmp(body + 23, "off (", 5) == 0) s.ssaoSkip = true;
+            else if (strncmp(body + 23, "on (", 4) == 0) s.ssaoSkip = false;
         } else if (strncmp(body, "first frame: per-eye ", 21) == 0) {
             sscanf(body + 21, "%dx%d", &s.eyeW, &s.eyeH);
         } else if (strncmp(body, "vrs: eye FOV tangents ", 22) == 0) {
@@ -622,6 +629,8 @@ void writeIni(App& a) {
     if (c.xOff != disk.xOff) writeKey(L"effects", L"water_off", c.xOff ? "1" : "0");
     if (c.ssaoShowBorder != disk.ssaoShowBorder) writeKey(L"effects", L"show_border", c.ssaoShowBorder ? "1" : "0");
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
+    if (c.adaptiveSsaoOff != disk.adaptiveSsaoOff)
+        writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1217,24 +1226,27 @@ void pageEffects(App& a, float width) {
         a.status = c.ssaoOff ? "SSAO is off." : c.ssaoFoveate ? "SSAO is on again, foveated." : "SSAO is on again.";
     }
     divider(inner);
-    // Adaptive, with the live state as a badge after its title (lit, like
-    // Home's DCS badge, while the layer has stepped down).
+    // Adaptive, with the live state as a badge after its title: NORMAL (grey),
+    // PERFORMANCE (lit, stage 1) or SSAO OFF (red, stage 2; adaptive_ssao_off,
+    // ini only).
     const char* adaptiveTitle = "Adaptive";
     const ImVec2 adaptiveAt = ImGui::GetCursorScreenPos();
-    char adaptiveDesc[200];
+    char adaptiveDesc[260];
     snprintf(adaptiveDesc, sizeof(adaptiveDesc),
-             "When the GPU load goes above %.0f%%, foveated SSAO and water get one step coarser, "
-             "until full quality fits again under %.0f%%.",
+             "When the GPU load goes above %.0f%%, foveated SSAO and water get one step coarser, and if that isn't "
+             "enough, SSAO turns off, until full quality fits again under %.0f%%.",
              100 * c.adaptiveOn, 100 * c.adaptiveOff);
     const bool adaptiveClicked = switchRow("##adaptive", adaptiveTitle, adaptiveDesc, c.adaptive, inner, layerOn);
     {
-        const char* label = "PERFORMANCE MODE";
-        const bool lit = c.adaptive && a.dcs && a.log.fresh && a.log.attached && a.log.performance;
+        const bool live = c.adaptive && a.dcs && a.log.fresh && a.log.attached;
+        const int state = !live || !a.log.performance ? 0 : a.log.ssaoSkip ? 2 : 1;
+        const char* labels[3] = {"NORMAL", "PERFORMANCE", "SSAO OFF"};
+        const float bw = std::max({badgeWidth(labels[0]), badgeWidth(labels[1]), badgeWidth(labels[2])});
         ImGui::PushFont(g_bodyBold);
         const float tw = ImGui::CalcTextSize(adaptiveTitle).x;
         ImGui::PopFont();
-        badge(ImVec2(adaptiveAt.x + tw + S(14), adaptiveAt.y - S(3)), label, lit ? kPeach : kGrey,
-              lit ? rgb(255, 255, 255) : kGreyText);
+        badge(ImVec2(adaptiveAt.x + tw + S(14), adaptiveAt.y - S(3)), labels[state],
+              state == 2 ? kAlert : state == 1 ? kPeach : kGrey, state ? rgb(255, 255, 255) : kGreyText, bw);
     }
     if (adaptiveClicked) {
         c.adaptive = !c.adaptive;
@@ -1244,7 +1256,7 @@ void pageEffects(App& a, float width) {
     }
     divider(inner);
     if (switchRow("##ssaoborder", "Show mask in headset",
-                  "Blue lines where foveated SSAO and water get coarser (to VRS x2, VRS x4, then VRS x16), red in performance mode. "
+                  "Blue lines where foveated SSAO and water get coarser (to VRS x2, VRS x4, then VRS x16): orange in performance mode, grey with SSAO off. "
                   "Turn it off to fly.",
                   c.ssaoShowBorder, inner, layerOn)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;

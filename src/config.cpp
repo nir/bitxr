@@ -145,7 +145,8 @@ Config loadConfig() {
     cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "94", L"effects").c_str()) / 100,
                                  0.2f, cfg.adaptiveOn);
     cfg.adaptiveQuietSec =
-        std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "2", L"effects").c_str()), 0.1f, 30.0f);
+        std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);
+    cfg.adaptiveSsaoOff = readString(file, L"adaptive_ssao_off", "1", L"effects") != "0";
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -181,10 +182,10 @@ Config loadConfig() {
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
     logf("config: ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d show_border=%d effects rates %s/%s/%s adaptive=%d "
-         "(load high %.0f%%, low %.0f%%, quiet %.1fs)",
+         "(load high %.0f%%, low %.0f%%, quiet %.1fs, ssao off %d)",
          cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
          toString(cfg.fxEdgeRate), cfg.adaptive, 100 * cfg.adaptiveOn,
-         100 * cfg.adaptiveOff, cfg.adaptiveQuietSec);
+         100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);
     return cfg;
 }
 

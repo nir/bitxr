@@ -146,14 +146,29 @@ show_border=0
 ; and water (X) get coarser (full rate -> 2x2, the rest -> 4x4). The load
 ; is the driver's GPU utilization: the share of the last second the GPU was
 ; busy (so it follows the headset's refresh rate, and time the GPU waits for
-; the CPU doesn't count). 1.5 s after stepping down, the layer measures what
-; that saved (at most 12 points). It steps back up once load + saving (what
-; full quality would load the GPU to) has stayed below adaptive_load_low for
-; adaptive_quiet_sec; that wait doubles (up to 30 s) each time it steps down
-; again within 5 s of going back. The log says "effects: performance mode
+; the CPU doesn't count). The saving is timed on the passes themselves: for a
+; second the first time the load nears adaptive_load_high (6 points under
+; it), and for a second starting a second after each switch, GPU timestamps
+; go around the SSAO and water passes. Each window replaces the last number
+; for its rate (full or coarse), and their time at full rate minus at coarse,
+; per second, is the saving in points
+; (without timing results: the load before stepping down minus 1.5 s later).
+; It steps back up once load + saving (what full quality would load the GPU
+; to) has stayed below adaptive_load_low for adaptive_quiet_sec, counted from
+; a second after the switch (the driver's window), so the earliest is about
+; 2 s; that wait doubles (up to 30 s) each time it steps down again within 5 s
+; of going back. The log says "effects: performance mode
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
-; show_border draws its lines red while stepped down.
+; show_border draws its lines orange while stepped down (grey with SSAO off).
 adaptive=1
 adaptive_load_high=96
 adaptive_load_low=94
-adaptive_quiet_sec=2
+adaptive_quiet_sec=1
+; 1 = adaptive stage 2: when stepping down isn't enough, SSAO is skipped too
+; (as with ssao_off). It watches from 1 s after stepping down; if the load,
+; averaged over the next second, is still above adaptive_load_high, SSAO goes
+; off. Its saving is the SSAO passes' timed cost at coarse, and SSAO comes back
+; once load + saving has stayed below adaptive_load_low for adaptive_quiet_sec
+; (doubling up to 30 s when it goes off again within 10 s). The log says "effects: adaptive SSAO off/on";
+; the settings app's badge shows SSAO OFF. Needs ssao_foveate=1, ssao_off=0.
+adaptive_ssao_off=1

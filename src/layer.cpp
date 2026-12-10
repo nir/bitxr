@@ -317,7 +317,7 @@ void drawOverlay(Session& s, Swapchain& sc, uint32_t index) {
                           g.cfg.vrsDebugAlpha, 0);
         if (rings)
             s.gpu.overlay(rings, sc.images[index], (DXGI_FORMAT)sc.info.format, slice, {0, 0, w, h}, 1.0f,
-                          Vrs::get().stepDown() ? 2 : 1);
+                          Vrs::get().ssaoSkipped() ? 3 : Vrs::get().stepDown() ? 2 : 1);
         if (step < 0) continue;
         if (pair)
             for (int e = 0; e < 2; e++) drawDigits(slice, e, e * (w / 2), w / 2);
