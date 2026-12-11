@@ -1,0 +1,83 @@
+#pragma once
+// Frame pacing, step 1: measuring only ([pacing] on). Nothing about when the
+// app runs changes.
+//
+// Per frame: when the app called xrWaitFrame and when the runtime released it,
+// xrBeginFrame and xrEndFrame on the CPU, and the frame's GPU work (a
+// timestamp at xrBeginFrame and one at xrEndFrame on the immediate context,
+// read back frames later without waiting). Missed refreshes come from gaps in
+// the runtime's predicted display times. A summary goes to the log every 10 s;
+// with [pacing] live, the numbers also go to shared memory (pacing_shared.h)
+// for the settings app.
+//
+// All calls are made with the layer's mutex held.
+
+#include <d3d11.h>
+#include <wrl/client.h>
+
+#include <cstdint>
+#include <deque>
+#include <vector>
+
+#include "pacing_shared.h"
+
+namespace bitxr {
+
+class Pacing {
+public:
+    static Pacing& get();
+    void configure(bool on, bool live);
+    bool on() const { return m_on; }
+    // XrTime (ns) -> QPC ticks, or false when the runtime can't convert.
+    using ToQpc = bool (*)(int64_t xrTime, int64_t* qpc);
+    void setToQpc(ToQpc f) { m_toQpc = f; }
+    void setDevice(ID3D11Device* dev);
+    void onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int64_t periodNs);
+    void onBegin(ID3D11DeviceContext* imm, int64_t qpc);
+    void onEnd(ID3D11DeviceContext* imm, int64_t qpc);
+    void reset();
+
+private:
+    struct Frame {
+        int64_t call = 0, release = 0, begin = 0, end = 0;  // QPC; 0 = not seen
+        int64_t displayQpc = 0;                             // 0 = unknown
+        Microsoft::WRL::ComPtr<ID3D11Query> disjoint, qb, qe;
+        int age = 0;
+    };
+    struct Sample {
+        uint64_t atMs;
+        float wait, lead, cpu, gpu, done, slack;  // ms; NaN = unknown
+    };
+    double ms(int64_t qpcDelta) const { return double(qpcDelta) * 1000.0 / double(m_freq); }
+    Microsoft::WRL::ComPtr<ID3D11Query> query(D3D11_QUERY type);
+    void collect(ID3D11DeviceContext* imm);
+    void summarize(uint64_t nowMs, bool log, bool publish);
+    void openShm();
+    void closeShm();
+
+    bool m_on = false, m_live = false;
+    ToQpc m_toQpc = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Device> m_device;
+    int64_t m_freq = 1;
+    Frame m_cur;        // waited, maybe begun
+    bool m_haveCur = false;
+    std::deque<Frame> m_pending;  // ended, GPU results not back yet
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Query>> m_freeStamps, m_freeDisjoint;
+    size_t m_queries = 0;
+    // GPU clock -> CPU ms: the largest (CPU time at xrBeginFrame - GPU time of
+    // its timestamp) over the last two 2 s windows. The GPU can't run a command
+    // before the CPU issued it, so this is the closest bound (exact whenever the
+    // GPU was idle at xrBeginFrame).
+    double m_offCur = -1e300, m_offPrev = -1e300;
+    uint64_t m_offSince = 0;
+    // Display times, for missed refreshes.
+    int64_t m_lastDisplay = 0, m_period = 0;
+    std::deque<Sample> m_samples;                       // last 10 s
+    std::deque<std::pair<uint64_t, uint32_t>> m_misses;  // (ms, refreshes missed)
+    uint64_t m_missedTotal = 0, m_framesTotal = 0;
+    uint64_t m_lastPublish = 0, m_lastLog = 0;
+    void* m_shmHandle = nullptr;
+    PacingShared* m_shm = nullptr;
+};
+
+}  // namespace bitxr

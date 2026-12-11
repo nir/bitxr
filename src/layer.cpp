@@ -35,6 +35,7 @@
 #include "dump.h"
 #include "gpu.h"
 #include "log.h"
+#include "pacing.h"
 #include "vrs.h"
 
 namespace bitxr {
@@ -59,6 +60,10 @@ struct Next {
     PFN_xrEndFrame EndFrame = nullptr;
     PFN_xrBeginFrame BeginFrame = nullptr;
     PFN_xrLocateViews LocateViews = nullptr;
+    PFN_xrWaitFrame WaitFrame = nullptr;
+    // Only when the runtime has XR_KHR_win32_convert_performance_counter_time
+    // (bitxr enables it at instance creation if it can), for [pacing].
+    PFN_xrConvertTimeToWin32PerformanceCounterKHR ConvertTimeToQpc = nullptr;
 };
 
 // ---------------------------------------------------------------- state
@@ -183,6 +188,7 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     logf("session %p created, vrs %s", (void*)*session, vrs ? "ready" : "unavailable");
 
     std::lock_guard lock(g.mutex);
+    Pacing::get().setDevice(binding->device);
     g.sessions[*session] = std::move(s);
     return res;
 }
@@ -215,6 +221,7 @@ XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
             g.sessions.erase(it);
         }
         Vrs::get().shutdown();
+        Pacing::get().setDevice(nullptr);
     }
     logf("session %p destroyed", (void*)session);
     return g.next.DestroySession(session);
@@ -359,6 +366,7 @@ void applyLiveConfig(const Config& n) {
     c = n;
     c.apps = apps;
     Vrs::get().configure(c);
+    Pacing::get().configure(c.pacingOn, c.pacingLive);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -380,8 +388,39 @@ void applyLiveConfig(const Config& n) {
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {
     XrResult res = g.next.BeginFrame(session, info);
     if (XR_SUCCEEDED(res)) {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
         std::lock_guard lock(g.mutex);
         Vrs::get().beginFrame();
+        if (Pacing::get().on()) {
+            auto sit = g.sessions.find(session);
+            Pacing::get().onBegin(sit != g.sessions.end() && sit->second->ok ? sit->second->gpu.context() : nullptr,
+                                  t.QuadPart);
+        }
+    }
+    return res;
+}
+
+// [pacing]: XrTime -> QPC through the runtime, when it can.
+bool xrTimeToQpc(int64_t xrTime, int64_t* qpc) {
+    if (!g.next.ConvertTimeToQpc) return false;
+    LARGE_INTEGER li;
+    if (XR_FAILED(g.next.ConvertTimeToQpc(g.instance, xrTime, &li))) return false;
+    *qpc = li.QuadPart;
+    return true;
+}
+
+// Unchanged for the app; with [pacing] on, the time it was held and the
+// runtime's predicted display time are recorded.
+XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    XrResult res = g.next.WaitFrame(session, info, state);
+    QueryPerformanceCounter(&t1);
+    if (XR_SUCCEEDED(res) && state) {
+        std::lock_guard lock(g.mutex);
+        if (Pacing::get().on())
+            Pacing::get().onWait(t0.QuadPart, t1.QuadPart, state->predictedDisplayTime, state->predictedDisplayPeriod);
     }
     return res;
 }
@@ -609,6 +648,12 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             applyLiveConfig(g.watcher.take());
         }
         auto sit = g.sessions.find(session);
+        if (Pacing::get().on()) {
+            LARGE_INTEGER t;
+            QueryPerformanceCounter(&t);
+            Pacing::get().onEnd(sit != g.sessions.end() && sit->second->ok ? sit->second->gpu.context() : nullptr,
+                                t.QuadPart);
+        }
         if (sit != g.sessions.end() && sit->second->ok) {
             Session& s = *sit->second;
             for (uint32_t l = 0; l < frameEndInfo->layerCount; l++) {
@@ -704,6 +749,7 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
     BITXR_HOOK(EndFrame)
     BITXR_HOOK(BeginFrame)
     BITXR_HOOK(LocateViews)
+    BITXR_HOOK(WaitFrame)
 #undef BITXR_HOOK
     return res;
 }
@@ -716,7 +762,23 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     XrApiLayerCreateInfo chain = *layerInfo;
     chain.nextInfo = layerInfo->nextInfo->next;
     PFN_xrGetInstanceProcAddr nextGipa = layerInfo->nextInfo->nextGetInstanceProcAddr;
-    XrResult res = layerInfo->nextInfo->nextCreateApiLayerInstance(info, &chain, instance);
+    // For [pacing]: ask for XrTime <-> QPC conversion too (only for the apps
+    // bitxr works on); a runtime without it gets the app's request unchanged.
+    static const char kQpcExt[] = XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME;
+    bool appHasExt = false, addedExt = false;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
+        appHasExt |= strcmp(info->enabledExtensionNames[i], kQpcExt) == 0;
+    XrResult res = XR_ERROR_INITIALIZATION_FAILED;
+    if (!appHasExt && appMatches(loadConfig(), exeName(), info->applicationInfo.applicationName)) {
+        std::vector<const char*> exts(info->enabledExtensionNames, info->enabledExtensionNames + info->enabledExtensionCount);
+        exts.push_back(kQpcExt);
+        XrInstanceCreateInfo withExt = *info;
+        withExt.enabledExtensionCount = (uint32_t)exts.size();
+        withExt.enabledExtensionNames = exts.data();
+        res = layerInfo->nextInfo->nextCreateApiLayerInstance(&withExt, &chain, instance);
+        addedExt = XR_SUCCEEDED(res);
+    }
+    if (!addedExt) res = layerInfo->nextInfo->nextCreateApiLayerInstance(info, &chain, instance);
     if (XR_FAILED(res)) return res;
 
     std::lock_guard lock(g.mutex);
@@ -751,7 +813,14 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     BITXR_NEXT(EndFrame)
     BITXR_NEXT(BeginFrame)
     BITXR_NEXT(LocateViews)
+    BITXR_NEXT(WaitFrame)
 #undef BITXR_NEXT
+    if (appHasExt || addedExt)
+        nextGipa(*instance, "xrConvertTimeToWin32PerformanceCounterKHR",
+                 reinterpret_cast<PFN_xrVoidFunction*>(&g.next.ConvertTimeToQpc));
+    logf("pacing: runtime %s convert display times to QPC", g.next.ConvertTimeToQpc ? "can" : "can't");
+    Pacing::get().setToQpc(xrTimeToQpc);
+    Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive);
     if (!ok) {
         logf("could not resolve next-layer functions; passthrough");
         g.active = false;

@@ -73,6 +73,7 @@ add_library(bitxr SHARED
   src/vrs.cpp
   src/mask.cpp
   src/vrs_timing.cpp
+  src/pacing.cpp
   src/dump.cpp
   src/d3d11_offsets.c
   src/bitxr.def

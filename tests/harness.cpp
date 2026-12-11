@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include "../src/pacing_shared.h"
+
 using Microsoft::WRL::ComPtr;
 
 static int g_failures = 0;
@@ -123,6 +125,12 @@ XrResult XRAPI_CALL rt_WaitSwapchainImage(XrSwapchain, const XrSwapchainImageWai
 XrResult XRAPI_CALL rt_ReleaseSwapchainImage(XrSwapchain, const XrSwapchainImageReleaseInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_BeginFrame(XrSession, const XrFrameBeginInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* st) {
+    // Display times one period apart, skipping one refresh every 50 frames
+    // (a missed frame, for [pacing]).
+    static int64_t display = 1000000000;
+    static int n = 0;
+    display += g_periodNs * (++n % 50 == 0 ? 2 : 1);
+    st->predictedDisplayTime = display;
     st->predictedDisplayPeriod = g_periodNs;
     st->shouldRender = XR_TRUE;
     return XR_SUCCESS;
@@ -397,8 +405,18 @@ int main(int argc, char** argv) {
         uint32_t nv = 0;
         xrLocateViews(session, &li, &vs, 2, &nv, xv);
     }
+    // BITXR_HARNESS_PACING (with an ini that has [pacing] on=1 live=1): the
+    // loop calls xrWaitFrame too, and the live block must show the frames and
+    // the missed refreshes.
+    const bool pacingMode = getenv("BITXR_HARNESS_PACING") != nullptr;
+    if (pacingMode) frames = std::max(frames, 200);
     for (int frame = 0; frame < frames; frame++) {
         if (downMode && frame == 10) writeIni(0, 1);
+        if (pacingMode) {
+            XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
+            XrFrameState fs{XR_TYPE_FRAME_STATE};
+            CHECK(XR_SUCCEEDED(xrWaitFrame(session, &fwi, &fs)), "xrWaitFrame failed");
+        }
         XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
         xrBeginFrame(session, &fbi);
         for (int eye = 0; eye < 2; eye++) {
@@ -429,7 +447,28 @@ int main(int argc, char** argv) {
         fei.layers = layers;
         g_ctx->RSSetViewports(1, &appVp);
         CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "xrEndFrame failed");
+        if (pacingMode) g_ctx->Flush();  // as a runtime's submit would
         if (frames > 2) Sleep(11);  // ~90 Hz pacing so stats windows hold a realistic frame count
+    }
+    if (pacingMode) {
+        bitxr::PacingShared p{};
+        bool got = false;
+        if (HANDLE m = OpenFileMappingW(FILE_MAP_READ, FALSE, bitxr::kPacingShmName)) {
+            if (auto* v = (const bitxr::PacingShared*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(bitxr::PacingShared))) {
+                memcpy(&p, (const void*)v, sizeof(p));
+                got = !(p.seq & 1) && p.version == 1;
+                UnmapViewOfFile(v);
+            }
+            CloseHandle(m);
+        }
+        printf("pacing live: %u frames, %.0f Hz, %.1f fps, missed %u (total %llu of %llu frames), cpu %.2f/%.2f ms, "
+               "gpu %.3f/%.3f ms, done %.2f/%.2f ms, display times %u\n",
+               p.frames, p.refreshHz, p.fps, p.missed, (unsigned long long)p.missedTotal,
+               (unsigned long long)p.framesTotal, p.cpuMs[0], p.cpuMs[1], p.gpuMs[0], p.gpuMs[1], p.doneMs[0],
+               p.doneMs[1], p.haveDisplayTime);
+        CHECK(got && p.frames > 50, "pacing: no live numbers");
+        CHECK(p.missedTotal >= 3, "pacing: missed refreshes not counted");
+        CHECK(p.haveGpu && std::isfinite(p.doneMs[0]), "pacing: no GPU times");
     }
 
     // 4. App state untouched.

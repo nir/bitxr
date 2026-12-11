@@ -34,6 +34,7 @@
 #include "../config.h"
 #include "../log.h"
 #include "../mask.h"
+#include "../pacing_shared.h"
 #include "install.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -562,7 +563,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kEffects, kAbout };
+enum class Page { kHome, kFoveation, kEffects, kPacing, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -583,6 +584,10 @@ struct App {
     std::wstring optPath;  // DCS's options.lua
     uint64_t optTime = 0;
     std::string upscaling;  // its upscaling setting when on (e.g. DLSS); empty = off
+    // Pacing page: the layer's live numbers ([pacing] live), from shared memory.
+    HANDLE pacingMap = nullptr;
+    const PacingShared* pacingView = nullptr;
+    double pacingTried = -10;
 
     // Mask preview.
     ID3D11Device* device = nullptr;
@@ -631,6 +636,8 @@ void writeIni(App& a) {
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
     if (c.adaptiveSsaoOff != disk.adaptiveSsaoOff)
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
+    if (c.pacingOn != disk.pacingOn) writeKey(L"pacing", L"on", c.pacingOn ? "1" : "0");
+    if (c.pacingLive != disk.pacingLive) writeKey(L"pacing", L"live", c.pacingLive ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1267,6 +1274,111 @@ void pageEffects(App& a, float width) {
     layerNotice(a);
 }
 
+// ------------------------------------------------------------------ pacing
+// A consistent copy of the layer's live numbers, or false (not published, or
+// older than 2 s). Opens the shared block on demand, retrying once a second.
+bool readPacing(App& a, PacingShared& out) {
+    if (!a.pacingView) {
+        if (now() - a.pacingTried < 1.0) return false;
+        a.pacingTried = now();
+        a.pacingMap = OpenFileMappingW(FILE_MAP_READ, FALSE, kPacingShmName);
+        if (!a.pacingMap) return false;
+        a.pacingView = static_cast<const PacingShared*>(MapViewOfFile(a.pacingMap, FILE_MAP_READ, 0, 0, sizeof(PacingShared)));
+        if (!a.pacingView) {
+            CloseHandle(a.pacingMap);
+            a.pacingMap = nullptr;
+            return false;
+        }
+    }
+    for (int tries = 0; tries < 4; tries++) {
+        const uint32_t s0 = a.pacingView->seq;
+        if (s0 & 1) continue;
+        MemoryBarrier();
+        memcpy(&out, (const void*)a.pacingView, sizeof(out));
+        MemoryBarrier();
+        if (a.pacingView->seq == s0) return out.version == 1 && GetTickCount64() - out.updatedMs < 2000;
+    }
+    return false;
+}
+
+void pagePacing(App& a, float width) {
+    Config& c = a.cfg;
+    CardScope card = beginCard(width);
+    float inner = width - 2 * padX();
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Pacing");
+    ImGui::PopFont();
+    softText("Experimental. When DCS gets to start each frame, and how close each frame comes to missing the "
+             "headset's refresh. For now BitXR only measures; nothing about the frames changes.");
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    divider(inner);
+    if (switchRow("##pacingon", "Measure frame pacing",
+                  "Times every frame and writes a summary to the log every 10 seconds.", c.pacingOn, inner, layerOn)) {
+        c.pacingOn = !c.pacingOn;
+        writeIni(a);
+        a.status = c.pacingOn ? "Measuring frame pacing." : "Frame pacing is no longer measured.";
+    }
+    divider(inner);
+    if (switchRow("##pacinglive", "Show live stats",
+                  "The numbers below, updated a few times a second while DCS runs. The layer shares them in memory; "
+                  "nothing is written to disk.",
+                  c.pacingLive, inner, layerOn && c.pacingOn)) {
+        c.pacingLive = !c.pacingLive;
+        writeIni(a);
+        a.status = c.pacingLive ? "Live stats on." : "Live stats off.";
+    }
+    if (c.pacingOn && c.pacingLive) {
+        divider(inner);
+        PacingShared p{};
+        if (!readPacing(a, p)) {
+            softText(a.dcs ? "Waiting for numbers from DCS (they start once a flight is running)."
+                           : "Start DCS to see live numbers.");
+        } else {
+            char line[160];
+            ImGui::PushFont(g_bodyBold);
+            snprintf(line, sizeof(line), "%.0f Hz headset, %.1f fps", p.refreshHz, p.fps);
+            ImGui::TextUnformatted(line);
+            ImGui::PopFont();
+            snprintf(line, sizeof(line), "Missed refreshes: %u in the last 10 s, %llu since measuring started", p.missed,
+                     (unsigned long long)p.missedTotal);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(p.missed ? kOrange : kInk));
+            ImGui::TextUnformatted(line);
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(0, S(6)));
+            const float x0 = ImGui::GetCursorPosX(), c1 = x0 + inner * 0.62f, c2 = x0 + inner * 0.82f;
+            auto row = [&](const char* label, const float v[2], bool head = false) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(head ? kInkSoft : kInk));
+                ImGui::TextUnformatted(label);
+                char b[32];
+                ImGui::SameLine(c1);
+                if (head) ImGui::TextUnformatted("typical");
+                else if (std::isfinite(v[0])) { snprintf(b, sizeof(b), "%.2f ms", v[0]); ImGui::TextUnformatted(b); }
+                else ImGui::TextUnformatted("-");
+                ImGui::SameLine(c2);
+                if (head) ImGui::TextUnformatted("worst 5%");
+                else if (std::isfinite(v[1])) { snprintf(b, sizeof(b), "%.2f ms", v[1]); ImGui::TextUnformatted(b); }
+                else ImGui::TextUnformatted("-");
+                ImGui::PopStyleColor();
+            };
+            const float none[2] = {0, 0};
+            row("", none, true);
+            row("Held back by the headset runtime", p.waitMs);
+            row("Head start: released before the image is shown", p.leadMs);
+            row("DCS's CPU work (release to submit)", p.cpuMs);
+            row("GPU work per frame", p.gpuMs);
+            row("Release to GPU done", p.doneMs);
+            row("Spare time: GPU done before the image is shown", p.slackMs);
+            ImGui::Dummy(ImVec2(0, S(4)));
+            if (!p.haveDisplayTime)
+                softText("The headset runtime can't share its display times, so head start and spare time are unknown.");
+            else
+                softText("Spare time below zero means the frame was late. GPU done is estimated from GPU timestamps.");
+        }
+    }
+    endCard(card);
+    layerNotice(a);
+}
+
 // ------------------------------------------------------------------ frame
 void navItem(App& a, const char* label, Page page, float width) {
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1310,6 +1422,8 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "SSAO & water", Page::kEffects, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Pacing", Page::kPacing, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
     ImGui::EndGroup();
     {
@@ -1339,6 +1453,8 @@ void drawFrame(App& a) {
         pageFoveation(a, w);
     else if (a.page == Page::kEffects)
         pageEffects(a, w);
+    else if (a.page == Page::kPacing)
+        pagePacing(a, w);
     else
         pageAbout(a, w);
     ImGui::EndChild();
@@ -1567,6 +1683,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             i++;
             if (!wcscmp(argv[i], L"geometry") || !wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
             if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
+            if (!wcscmp(argv[i], L"pacing")) startPage = Page::kPacing;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;
         }
     }
@@ -1688,7 +1805,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     while (!done) {
         MSG msg;
         // Idle: wait for input, but wake up twice a second to refresh the status.
-        if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE, app.pending ? 16 : 500, QS_ALLINPUT);
+        if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE,
+                                      app.pending                                               ? 16
+                                      : app.page == Page::kPacing && app.cfg.pacingLive ? 250
+                                                                                                : 500,
+                                      QS_ALLINPUT);
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

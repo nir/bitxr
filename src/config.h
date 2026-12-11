@@ -91,6 +91,13 @@ struct Config {
     // enough (the load, averaged over a second after a second of settling, is
     // still above adaptiveOn), SSAO is skipped too, as with ssao_off.
     bool adaptiveSsaoOff = true;
+
+    // Frame pacing ([pacing], live; experimental). on: measure each frame
+    // (release from xrWaitFrame, xrEndFrame, GPU done, missed refreshes) and
+    // log a summary every 10 s. live: also publish the numbers in shared memory
+    // for the settings app's Pacing page.
+    bool pacingOn = false;
+    bool pacingLive = false;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;

@@ -1,0 +1,36 @@
+#pragma once
+// Live frame-pacing numbers, published by the layer ([pacing] live=1) in a
+// small named shared-memory block and read by the settings app's Pacing page.
+// The layer only copies a struct into it a few times a second (no file I/O in
+// the frame loop). Seqlock: seq is odd while the layer writes; a reader copies
+// the struct and keeps it only if seq was even and unchanged around the copy.
+
+#include <cstdint>
+
+namespace bitxr {
+
+constexpr wchar_t kPacingShmName[] = L"Local\\BitXR.Pacing.v1";
+
+struct PacingShared {
+    volatile uint32_t seq;
+    uint32_t version;              // 1
+    uint64_t updatedMs;            // GetTickCount64 at the last update
+    float refreshHz;               // from the runtime's predicted display period
+    float fps;                     // frames released per second, last ~10 s
+    uint32_t frames;               // frames in the window
+    uint32_t missed;               // refreshes missed in the window
+    uint64_t missedTotal;          // since pacing was turned on
+    uint64_t framesTotal;
+    // Over the window, ms: [0] median, [1] the worst 5% (95th percentile; for
+    // leadMs and slackMs, where small is bad, the 5th).
+    float waitMs[2];               // time the app was held in xrWaitFrame
+    float leadMs[2];               // release -> predicted display time (head start)
+    float cpuMs[2];                // release -> xrEndFrame (the app's CPU frame)
+    float gpuMs[2];                // the frame's GPU time (xrBeginFrame -> xrEndFrame commands)
+    float doneMs[2];               // release -> GPU done (estimate)
+    float slackMs[2];              // GPU done -> predicted display time (estimate; < 0: late)
+    uint32_t haveDisplayTime;      // 0: runtime can't convert XrTime (lead/slack unknown)
+    uint32_t haveGpu;              // 0: no GPU results yet
+};
+
+}  // namespace bitxr
