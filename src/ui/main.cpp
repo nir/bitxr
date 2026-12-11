@@ -1350,7 +1350,7 @@ void pagePacing(App& a, float width) {
                 else if (std::isfinite(v[1])) { snprintf(b, sizeof(b), "%.2f ms", v[1]); ImGui::TextUnformatted(b); }
                 else ImGui::TextUnformatted("-");
                 ImGui::SameLine(c3);
-                if (head) ImGui::TextUnformatted("dropped (mean)");
+                if (head) ImGui::TextUnformatted("dropped (median)");
                 else {
                     const float d = p.dropMs[di++];
                     if (std::isfinite(d)) { snprintf(b, sizeof(b), "%.2f ms", d); ImGui::TextUnformatted(b); }
@@ -1403,7 +1403,7 @@ void pagePacing(App& a, float width) {
             if (!p.haveDisplayTime)
                 softText("The headset runtime can't share its display times, so the rows that end at display are unknown.");
             else
-                softText("Dropped (mean): the average over the last 100 frames just before a missed refresh. Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases. For dropped frames the second column is the total since measuring started.");
+                softText("Dropped (median): the median of the last 100 frames just before a missed refresh. Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases. For dropped frames the second column is the total since measuring started.");
         }
     }
     endCard(card);

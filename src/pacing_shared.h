@@ -32,9 +32,9 @@ struct PacingShared {
     uint32_t haveDisplayTime;      // 0: runtime can't convert XrTime (lead/slack unknown)
     uint32_t haveGpu;              // 0: no GPU results yet
     float frameFps[2];             // 1000 / release-to-release time: [0] median, [1] at the p95 (slow) frame time
-    // Means over the last (up to) 100 frames just before a missed refresh.
+    // Medians over the last (up to) 100 frames just before a missed refresh.
     uint32_t dropFrames;           // how many frames these means cover
-    float dropFps;                 // 1000 / mean release-to-release time
+    float dropFps;                 // 1000 / median release-to-release time
     float dropMs[6];               // wait, lead, cpu, gpu, done, slack, as above
 };
 

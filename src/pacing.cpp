@@ -108,6 +108,11 @@ ComPtr<ID3D11Query> Pacing::query(D3D11_QUERY type) {
 }
 
 void Pacing::addDrop(const Sample& s) {
+    // One line per dropped frame, to compare with the 10 s medians (the log
+    // is written by a background thread).
+    logf("pacing: dropped frame %llu: since last release %.2f ms, wait %.2f ms, release to display %.2f ms, "
+         "release to xrEndFrame %.2f ms, GPU %.2f ms, release to GPU done %.2f ms, GPU done to display %.2f ms",
+         (unsigned long long)s.id, s.interval, s.wait, s.lead, s.cpu, s.gpu, s.done, s.slack);
     m_drop.push_back(s);
     while (m_drop.size() > 100) m_drop.pop_front();
 }
@@ -286,12 +291,10 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
     p.haveDisplayTime = std::isfinite(p.leadMs[0]);
     p.haveGpu = std::isfinite(p.gpuMs[0]);
     {
-        auto mean = [&](float Sample::*m) {
-            double sum = 0;
-            int n = 0;
-            for (auto& s : m_drop)
-                if (std::isfinite(s.*m)) sum += s.*m, n++;
-            return n ? float(sum / n) : kNaN;
+        auto mean = [&](float Sample::*m) {  // the median, so a few long stalls don't dominate
+            v.clear();
+            for (auto& s : m_drop) v.push_back(s.*m);
+            return pct(v, 0.5);
         };
         p.dropFrames = (uint32_t)m_drop.size();
         const float iv = mean(&Sample::interval);
@@ -330,7 +333,7 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
              p.leadMs[0], p.leadMs[1], p.cpuMs[0], p.cpuMs[1], p.gpuMs[0], p.gpuMs[1], p.doneMs[0], p.doneMs[1],
              p.slackMs[0], p.slackMs[1], m_gq[1], m_gq[0], m_gq[2], m_gq[3], m_gq[4], m_gq[5], m_gq[6], m_overlap);
         if (p.dropFrames)
-            logf("pacing: frames before a missed refresh (mean of the last %u): wait %.2f ms, release to display "
+            logf("pacing: frames before a missed refresh (median of the last %u): wait %.2f ms, release to display "
                  "%.2f ms, release to xrEndFrame %.2f ms, GPU %.2f ms, release to GPU done %.2f ms, GPU done to "
                  "display %.2f ms",
                  p.dropFrames, p.dropMs[0], p.dropMs[1], p.dropMs[2], p.dropMs[3], p.dropMs[4], p.dropMs[5]);
