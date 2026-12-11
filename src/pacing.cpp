@@ -158,6 +158,7 @@ void Pacing::onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int6
     if (m_haveBegun) m_overlap++;
     recycle(m_cur);  // waited again without beginning the last one
     m_cur = Frame{};
+    m_tidWait = GetCurrentThreadId();
     m_cur.call = callQpc;
     m_cur.id = ++m_waitSeq;
     m_cur.release = releaseQpc;
@@ -175,6 +176,7 @@ void Pacing::onBegin(ID3D11DeviceContext* imm, int64_t qpc) {
     m_cur = Frame{};
     m_haveCur = false;
     m_haveBegun = true;
+    m_tidBegin = GetCurrentThreadId();
     Frame& f = m_begun;
     f.begin = qpc;
     f.noContext = !imm;
@@ -191,6 +193,7 @@ void Pacing::onBegin(ID3D11DeviceContext* imm, int64_t qpc) {
 
 void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc) {
     if (!m_on) return;
+    m_tidEnd = GetCurrentThreadId();
     if (m_haveBegun) {
         Frame& f = m_begun;
         f.end = qpc;
@@ -338,6 +341,7 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
              p.refreshHz, p.fps, p.frameFps[0], p.frameFps[1], p.frames, p.missed, (unsigned long long)p.missedTotal, p.waitMs[0], p.waitMs[1],
              p.leadMs[0], p.leadMs[1], p.cpuMs[0], p.cpuMs[1], p.gpuMs[0], p.gpuMs[1], p.doneMs[0], p.doneMs[1],
              p.slackMs[0], p.slackMs[1], m_gq[1], m_gq[0], m_gq[2], m_gq[3], m_gq[4], m_gq[5], m_gq[6], m_overlap);
+        logf("pacing: threads calling xrWaitFrame %u, xrBeginFrame %u, xrEndFrame %u", m_tidWait, m_tidBegin, m_tidEnd);
         if (p.dropFrames)
             logf("pacing: frames before a missed refresh (median of the last %u): wait %.2f ms, release to display "
                  "%.2f ms, release to xrEndFrame %.2f ms, GPU %.2f ms, release to GPU done %.2f ms, GPU done to "

@@ -89,6 +89,7 @@ private:
     uint32_t m_gq[7] = {};  //  // no query, ready, disjoint, timed out, end before begin, no context, no xrBeginFrame
     bool m_queryFailLogged = false;
     int64_t m_prevRelease = 0;
+    uint32_t m_tidWait = 0, m_tidBegin = 0, m_tidEnd = 0;  // calling threads, for the log
     // Dropped frames: the frame before a gap in display times. Its sample may
     // not exist yet when the gap is seen, so its id waits in m_dropIds.
     uint64_t m_waitSeq = 0;
