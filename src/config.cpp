@@ -152,6 +152,8 @@ Config loadConfig() {
     cfg.pacingRecord = readString(file, L"record", "0", L"pacing") != "0";
     cfg.pacingWaitShiftMs =
         std::clamp((float)atof(readString(file, L"wait_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);
+    cfg.pacingDisplayShiftMs =
+        std::clamp((float)atof(readString(file, L"display_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -191,8 +193,8 @@ Config loadConfig() {
          cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
          toString(cfg.fxEdgeRate), cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);
-    logf("config: pacing on=%d live=%d record=%d wait_shift_ms=%.1f", cfg.pacingOn, cfg.pacingLive, cfg.pacingRecord,
-         cfg.pacingWaitShiftMs);
+    logf("config: pacing on=%d live=%d record=%d wait_shift_ms=%.1f display_shift_ms=%.1f", cfg.pacingOn, cfg.pacingLive,
+         cfg.pacingRecord, cfg.pacingWaitShiftMs, cfg.pacingDisplayShiftMs);
     return cfg;
 }
 

@@ -76,6 +76,7 @@ add_library(bitxr SHARED
   src/pacing.cpp
   src/pacing_record.cpp
   src/wait_shift.cpp
+  src/display_shift.cpp
   src/dump.cpp
   src/d3d11_offsets.c
   src/bitxr.def

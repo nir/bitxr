@@ -641,6 +641,8 @@ void writeIni(App& a) {
     if (c.pacingRecord != disk.pacingRecord) writeKey(L"pacing", L"record", c.pacingRecord ? "1" : "0");
     if (std::fabs(c.pacingWaitShiftMs - disk.pacingWaitShiftMs) > 1e-4f)
         writeKey(L"pacing", L"wait_shift_ms", fmt("%.1f", c.pacingWaitShiftMs));
+    if (std::fabs(c.pacingDisplayShiftMs - disk.pacingDisplayShiftMs) > 1e-4f)
+        writeKey(L"pacing", L"display_shift_ms", fmt("%.1f", c.pacingDisplayShiftMs));
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1312,7 +1314,7 @@ void pagePacing(App& a, float width) {
     ImGui::TextUnformatted("Pacing");
     ImGui::PopFont();
     softText("Experimental. When DCS gets to start each frame, and how close each frame comes to missing the "
-             "headset's refresh. Nothing about the frames changes, except with the wait shift below.");
+             "headset's refresh. Nothing about the frames changes, except with the two shifts below.");
     const bool layerOn = a.reg.found && a.reg.enabled;
     divider(inner);
     if (switchRow("##pacingon", "Measure frame pacing",
@@ -1330,6 +1332,15 @@ void pagePacing(App& a, float width) {
     softText("Test only. Lets DCS start each frame this much later (+) or earlier (-) than the headset tells it to. "
              "Earlier: DCS gets the display time it would most likely get. 0 is normal. Works without measuring; "
              "the log notes what it did every 10 seconds.");
+    ImGui::Dummy(ImVec2(0, S(8)));
+    if (sliderRow(a, "Display shift", "", "##displayshift", &c.pacingDisplayShiftMs, -10.0f, 10.0f, "%+.1f ms",
+                  inner, layerOn)) {
+        c.pacingDisplayShiftMs = std::round(c.pacingDisplayShiftMs * 2) / 2;
+        a.pending = true;
+    }
+    softText("Test only. At 0, BitXR learns the headset's refresh clock from VD's display times (give it 10 "
+             "seconds of flying). Moved off 0, DCS gets the clock's display time plus this shift instead of VD's, "
+             "and VD still gets its own back. Recording shows both.");
     divider(inner);
     if (switchRow("##pacingrec", "Record every frame",
                   "Every frame's timings to a pacing-<date>.csv file in the BitXR folder, for finding stutters "

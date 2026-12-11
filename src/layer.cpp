@@ -36,6 +36,7 @@
 #include "gpu.h"
 #include "log.h"
 #include "pacing.h"
+#include "display_shift.h"
 #include "wait_shift.h"
 #include "vrs.h"
 
@@ -370,6 +371,7 @@ void applyLiveConfig(const Config& n) {
     Vrs::get().configure(c);
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     WaitShift::get().setMs(c.pacingWaitShiftMs);
+    DisplayShift::get().setMs(c.pacingDisplayShiftMs);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -423,6 +425,9 @@ XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* i
     QueryPerformanceCounter(&t0);
     int64_t release = 0;
     XrResult res = WaitShift::get().wait(g.next.WaitFrame, session, info, state, &release);
+    if (XR_SUCCEEDED(res) && state)  // [pacing] display_shift_ms: clockwork + shift instead of VD's time
+        state->predictedDisplayTime =
+            DisplayShift::get().onWait(state->predictedDisplayTime, state->predictedDisplayPeriod);
     if (XR_SUCCEEDED(res) && state) {
         std::lock_guard lock(g.mutex);
         if (Pacing::get().on())
@@ -649,6 +654,9 @@ bool downsampleFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out, bo
 // Without downsampling, frames go to the runtime unchanged; this only reads
 // the projection views.
 XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) {
+    // The display time VD gave this frame, if BitXR handed DCS another one
+    // ([pacing] display_shift_ms, or wait_shift_ms < 0).
+    const int64_t vdDisplay = WaitShift::get().displayFor(DisplayShift::get().original(frameEndInfo->displayTime));
     FrameRewrite rewrite;
     bool rewritten = false;
     {
@@ -662,7 +670,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             LARGE_INTEGER t;
             QueryPerformanceCounter(&t);
             Pacing::get().onEnd(sit != g.sessions.end() && sit->second->ok ? sit->second->gpu.context() : nullptr,
-                                t.QuadPart, frameEndInfo->displayTime);
+                                t.QuadPart, frameEndInfo->displayTime, vdDisplay);
         }
         if (sit != g.sessions.end() && sit->second->ok) {
             Session& s = *sit->second;
@@ -724,9 +732,9 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     // [pacing] wait_shift_ms < 0: a frame let go early hands in the runtime's own display time.
     const XrFrameEndInfo* out = rewritten ? &rewrite.info : frameEndInfo;
     if (XrResult b = WaitShift::get().beforeEnd(g.next.BeginFrame); XR_FAILED(b)) return b;
-    if (int64_t d = WaitShift::get().displayFor(out->displayTime); d != out->displayTime) {
+    if (vdDisplay != out->displayTime) {
         XrFrameEndInfo fixed = *out;
-        fixed.displayTime = d;
+        fixed.displayTime = vdDisplay;
         return g.next.EndFrame(session, &fixed);
     }
     return g.next.EndFrame(session, out);
@@ -840,6 +848,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     Pacing::get().setToQpc(xrTimeToQpc);
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
     WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);
+    DisplayShift::get().setMs(g.cfg.pacingDisplayShiftMs);
     if (!ok) {
         logf("could not resolve next-layer functions; passthrough");
         g.active = false;

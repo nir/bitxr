@@ -24,6 +24,7 @@ struct PacingRow {
     uint32_t odd;       // bit k: PacingShared::oddWin[k] kinds
     uint8_t gpuStatus;  // 1 ready; 0 no query; 2 disjoint; 3 timed out; 4 reversed; 5 no context; 6 no begin
     uint32_t tidWait, tidEnd;
+    int64_t vdXr;       // XrTime: the display time VD itself gave (0 = not seen)
 };
 
 class PacingRecorder {

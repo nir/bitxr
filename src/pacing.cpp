@@ -225,7 +225,7 @@ void Pacing::onLocate(int64_t displayXr) {
     (m_tidLocate == m_tidBegin ? m_locateRender : m_locateOther) = displayXr;
 }
 
-void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr) {
+void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr, int64_t vdXr) {
     if (!m_on) return;
     // Odd frames, judged as each is handed in.
     if (m_period > 0 && submitXr) {
@@ -251,6 +251,7 @@ void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr) {
         const int64_t located = m_locateRender ? m_locateRender : m_locateOther;
         if (m_haveBegun) {
             m_begun.submitXr = submitXr;
+            m_begun.vdXr = vdXr;
             m_begun.locateRender = m_locateRender;
             m_begun.locateOther = m_locateOther;
         }
@@ -338,7 +339,8 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
         m_samples.push_back(s);
         if (PacingRecorder::get().on()) {
             PacingRow r{'F', f.id, f.call, f.release, f.begin, f.end, f.displayQpc, f.displayXr, f.submitXr,
-                        f.locateRender, f.locateOther, s.start, s.gpu, s.done, f.odd, (uint8_t)gq, f.tidWait, f.tidEnd};
+                        f.locateRender, f.locateOther, s.start, s.gpu, s.done, f.odd, (uint8_t)gq, f.tidWait, f.tidEnd,
+                        f.vdXr};
             PacingRecorder::get().push(r);
         }
         if (f.id && f.id % 72 == 0) logFrame("sample", s);

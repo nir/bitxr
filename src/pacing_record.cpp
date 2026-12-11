@@ -36,10 +36,10 @@ void writeRow(FILE* f, const PacingRow& r) {
     if (!g_t0 && r.release) g_t0 = r.release;
     if (!g_x0 && r.displayXr) g_x0 = r.displayXr;
     // nan prints as "nan" in MSVC's printf, which spreadsheets and pandas read.
-    fprintf(f, "F,%llu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u,%u,%u,%u\n",
+    fprintf(f, "F,%llu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u,%u,%u,%u,%.3f\n",
             (unsigned long long)r.id, qms(r.call), qms(r.release), qms(r.begin), qms(r.end), qms(r.displayQpc),
             xms(r.displayXr), xms(r.submitXr), xms(r.locateRender), xms(r.locateOther), r.gpuStart, r.gpu, r.gpuDone,
-            r.odd, (unsigned)r.gpuStatus, r.tidWait, r.tidEnd);
+            r.odd, (unsigned)r.gpuStatus, r.tidWait, r.tidEnd, xms(r.vdXr));
 }
 
 void writer() {
@@ -99,9 +99,10 @@ std::wstring PacingRecorder::start(int64_t qpcFreq) {
             "first predicted display time; gpu_* from release (estimates). odd bits: 1 display time repeated, "
             "2 not this frame's display time, 4 views for another time, 8 uneven hand-in. gpu_status: 1 ready, "
             "0 no query, 2 disjoint, 3 timed out, 4 reversed, 5 no context, 6 no xrBeginFrame. A D row marks a "
-            "frame (by id) found to be dropped.\n"
+            "frame (by id) found to be dropped. display_xr is what DCS got; vd_display_xr what VD gave (they differ "
+            "with [pacing] display_shift_ms or wait_shift_ms).\n"
             "kind,id,call,release,begin,end,display,display_xr,submit_xr,locate_render_xr,locate_other_xr,"
-            "gpu_start,gpu,gpu_done,odd,gpu_status,tid_wait,tid_end\n");
+            "gpu_start,gpu,gpu_done,odd,gpu_status,tid_wait,tid_end,vd_display_xr\n");
     {
         std::lock_guard lock(g_mutex);
         g_freq = qpcFreq > 0 ? qpcFreq : 1;

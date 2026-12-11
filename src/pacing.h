@@ -34,7 +34,7 @@ public:
     void setDevice(ID3D11Device* dev);
     void onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int64_t periodNs);
     void onBegin(ID3D11DeviceContext* imm, int64_t qpc);
-    void onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr);
+    void onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr, int64_t vdXr);  // vdXr: VD's own
     void onLocate(int64_t displayXr);  // xrLocateViews' display time
     void reset();
 
@@ -47,6 +47,7 @@ private:
         uint64_t id = 0;                                    // xrWaitFrame count
         bool noContext = false;                             // no D3D11 context at xrBeginFrame
         int64_t submitXr = 0, locateRender = 0, locateOther = 0;  // XrTime handed in / views located for
+        int64_t vdXr = 0;                                   // the display time VD itself gave
         uint32_t odd = 0;                                   // PacingRow::odd bits
         uint32_t tidWait = 0, tidEnd = 0;
         Microsoft::WRL::ComPtr<ID3D11Query> disjoint, qb, qe;

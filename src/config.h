@@ -102,6 +102,10 @@ struct Config {
     // Experiment (wait_shift.h): xrWaitFrame returns this many ms later (> 0)
     // or earlier (< 0) than the runtime lets the app go. -10..10, 0 = off.
     float pacingWaitShiftMs = 0;
+    // Experiment (display_shift.h): DCS gets the refresh from a clock learned
+    // from VD's display times, plus this many ms, instead of VD's own display
+    // time. -10..10, 0 = off (VD's times pass through; the clock learns).
+    float pacingDisplayShiftMs = 0;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;
