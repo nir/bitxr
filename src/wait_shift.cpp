@@ -210,16 +210,49 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     return XR_SUCCESS;
 }
 
-XrResult WaitShift::beforeBegin() {
+XrResult WaitShift::begin(BeginFn next, XrSession session, const XrFrameBeginInfo* info) {
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_beginSeq < m_waitSeq) {
+            const uint64_t k = ++m_beginSeq;
+            if (m_doneSeq < k) {
+                // The runtime hasn't let this frame go yet: hand xrBeginFrame on
+                // at xrEndFrame, after the app's work for the frame is in.
+                m_deferred = true;
+                m_deferredSeq = k;
+                m_deferredSession = session;
+                m_deferredHasInfo = info != nullptr;
+                if (info) {
+                    m_deferredInfo = *info;
+                    m_deferredInfo.next = nullptr;
+                }
+                return XR_SUCCESS;
+            }
+            if (XR_FAILED(m_beginRes[k % 8])) return m_beginRes[k % 8];
+        }
+    }
+    return next(session, info);
+}
+
+XrResult WaitShift::beforeEnd(BeginFn next) {
     std::unique_lock lock(m_mutex);
-    if (m_beginSeq >= m_waitSeq) return XR_SUCCESS;  // more begins than waits: not ours to judge
-    const uint64_t k = ++m_beginSeq;
-    if (m_doneSeq >= k) return m_beginRes[k % 8];
-    const int64_t t0 = qpcNow();
-    m_cv.wait(lock, [&] { return m_doneSeq >= k; });
-    m_beginWaitMs += double(qpcNow() - t0) * 1000.0 / double(m_freq);
-    m_begins++;
-    return m_beginRes[k % 8];
+    if (!m_deferred) return XR_SUCCESS;
+    m_deferred = false;
+    const uint64_t k = m_deferredSeq;
+    if (m_doneSeq < k) {
+        const int64_t t0 = qpcNow();
+        m_cv.wait(lock, [&] { return m_doneSeq >= k; });
+        m_endWaitMs += double(qpcNow() - t0) * 1000.0 / double(m_freq);
+        m_endWaits++;
+    }
+    m_deferredBegins++;
+    if (XR_FAILED(m_beginRes[k % 8])) return m_beginRes[k % 8];
+    XrSession session = m_deferredSession;
+    XrFrameBeginInfo info = m_deferredInfo;
+    bool hasInfo = m_deferredHasInfo;
+    lock.unlock();
+    XrResult res = next(session, hasInfo ? &info : nullptr);
+    return XR_FAILED(res) ? res : XR_SUCCESS;
 }
 
 int64_t WaitShift::displayFor(int64_t appDisplay) {
@@ -233,6 +266,7 @@ void WaitShift::drain() {
     std::unique_lock lock(m_mutex);
     m_cv.wait(lock, [&] { return !m_busy.load(); });
     m_pending = false;
+    m_deferred = false;
     m_beginSeq = m_waitSeq = m_doneSeq;
     m_haveLast = false;
 }
@@ -248,13 +282,14 @@ void WaitShift::maybeLog(int64_t now) {
         if (m_early || m_runtimeFirst)
             logf("pacing: wait shift %+.1f ms these 10 s: %d frames let go early (%.1f ms before the runtime on "
                  "average), %d let go by the runtime first, %d with a different display time from the runtime, %d "
-                 "failed; xrBeginFrame waited %d times, %.1f ms on average",
-                 shift, m_early, m_early ? m_earlyMs / m_early : 0.0, m_runtimeFirst, m_mismatch, m_failed, m_begins,
-                 m_begins ? m_beginWaitMs / m_begins : 0.0);
+                 "failed; xrBeginFrame held to xrEndFrame %d times, xrEndFrame waited for the runtime %d times, %.1f ms "
+                 "on average",
+                 shift, m_early, m_early ? m_earlyMs / m_early : 0.0, m_runtimeFirst, m_mismatch, m_failed,
+                 m_deferredBegins, m_endWaits, m_endWaits ? m_endWaitMs / m_endWaits : 0.0);
     }
     m_windowStart = now;
-    m_frames = m_early = m_runtimeFirst = m_mismatch = m_late = m_begins = m_failed = 0;
-    m_earlyMs = m_lateMs = m_beginWaitMs = 0;
+    m_frames = m_early = m_runtimeFirst = m_mismatch = m_late = m_deferredBegins = m_endWaits = m_failed = 0;
+    m_earlyMs = m_lateMs = m_endWaitMs = 0;
 }
 
 }  // namespace bitxr

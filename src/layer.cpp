@@ -389,9 +389,9 @@ void applyLiveConfig(const Config& n) {
 }
 
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {
-    // [pacing] wait_shift_ms < 0: this frame's runtime xrWaitFrame may still be running.
-    if (XrResult w = WaitShift::get().beforeBegin(); XR_FAILED(w)) return w;
-    XrResult res = g.next.BeginFrame(session, info);
+    // [pacing] wait_shift_ms < 0: held back until xrEndFrame while this frame's
+    // runtime xrWaitFrame still runs.
+    XrResult res = WaitShift::get().begin(g.next.BeginFrame, session, info);
     if (XR_SUCCEEDED(res)) {
         LARGE_INTEGER t;
         QueryPerformanceCounter(&t);
@@ -723,6 +723,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     }
     // [pacing] wait_shift_ms < 0: a frame let go early hands in the runtime's own display time.
     const XrFrameEndInfo* out = rewritten ? &rewrite.info : frameEndInfo;
+    if (XrResult b = WaitShift::get().beforeEnd(g.next.BeginFrame); XR_FAILED(b)) return b;
     if (int64_t d = WaitShift::get().displayFor(out->displayTime); d != out->displayTime) {
         XrFrameEndInfo fixed = *out;
         fixed.displayTime = d;

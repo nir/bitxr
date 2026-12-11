@@ -424,7 +424,7 @@ int main(int argc, char** argv) {
     // loop calls xrWaitFrame too, and the live block must show the frames and
     // the missed refreshes.
     const bool pacingMode = getenv("BITXR_HARNESS_PACING") != nullptr;
-    if (pacingMode) frames = std::max(frames, 200);
+    if (pacingMode) frames = std::max(frames, getenv("BITXR_HARNESS_FRAMES") ? atoi(getenv("BITXR_HARNESS_FRAMES")) : 200);
     for (int frame = 0; frame < frames; frame++) {
         if (downMode && frame == 10) writeIni(0, 1);
         if (pacingMode && frame == 0) {  // later frames are waited for before the last one ends, as DCS does
