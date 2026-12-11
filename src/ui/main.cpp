@@ -1334,8 +1334,10 @@ void pagePacing(App& a, float width) {
             softText(a.dcs ? "Waiting for numbers from DCS (they start once a flight is running)."
                            : "Start DCS to see live numbers.");
         } else {
-            const float x0 = ImGui::GetCursorPosX(), c1 = x0 + inner * 0.62f, c2 = x0 + inner * 0.82f;
-            auto row = [&](const char* label, const float v[2], bool head = false, bool p5 = false) {
+            const float x0 = ImGui::GetCursorPosX(), c1 = x0 + inner * 0.52f, c2 = x0 + inner * 0.68f,
+                        c3 = x0 + inner * 0.84f;
+            int di = 0;  // index into p.dropMs, in row order
+            auto row = [&](const char* label, const float v[2], bool head = false) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(head ? kInkSoft : kInk));
                 ImGui::TextUnformatted(label);
                 char b[32];
@@ -1344,9 +1346,16 @@ void pagePacing(App& a, float width) {
                 else if (std::isfinite(v[0])) { snprintf(b, sizeof(b), "%.2f ms", v[0]); ImGui::TextUnformatted(b); }
                 else ImGui::TextUnformatted("-");
                 ImGui::SameLine(c2);
-                if (head) ImGui::TextUnformatted("p95");
-                else if (std::isfinite(v[1])) { snprintf(b, sizeof(b), p5 ? "%.2f ms (p5)" : "%.2f ms", v[1]); ImGui::TextUnformatted(b); }
+                if (head) ImGui::TextUnformatted("worst 5%");
+                else if (std::isfinite(v[1])) { snprintf(b, sizeof(b), "%.2f ms", v[1]); ImGui::TextUnformatted(b); }
                 else ImGui::TextUnformatted("-");
+                ImGui::SameLine(c3);
+                if (head) ImGui::TextUnformatted("dropped (mean)");
+                else {
+                    const float d = p.dropMs[di++];
+                    if (std::isfinite(d)) { snprintf(b, sizeof(b), "%.2f ms", d); ImGui::TextUnformatted(b); }
+                    else ImGui::TextUnformatted("-");
+                }
                 ImGui::PopStyleColor();
             };
             const float none[2] = {0, 0};
@@ -1362,14 +1371,18 @@ void pagePacing(App& a, float width) {
                 if (std::isfinite(p.frameFps[1])) snprintf(b, sizeof(b), "%.1f", p.frameFps[1]);
                 else snprintf(b, sizeof(b), "-");
                 ImGui::TextUnformatted(b);
+                ImGui::SameLine(c3);
+                if (std::isfinite(p.dropFps)) snprintf(b, sizeof(b), "%.1f", p.dropFps);
+                else snprintf(b, sizeof(b), "-");
+                ImGui::TextUnformatted(b);
                 ImGui::PopStyleColor();
             }
-            row("Wait in xrWaitFrame", p.waitMs, false, true);
-            row("Release to display", p.leadMs, false, true);
+            row("Wait in xrWaitFrame", p.waitMs);
+            row("Release to display", p.leadMs);
             row("Release to xrEndFrame", p.cpuMs);
             row("GPU, xrBeginFrame to xrEndFrame", p.gpuMs);
             row("Release to GPU done", p.doneMs);
-            row("GPU done to display", p.slackMs, false, true);
+            row("GPU done to display", p.slackMs);
             {
                 // Dropped frames: counts, not times (last 10 s, and since measuring started).
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(p.missed ? kOrange : kInk));
@@ -1381,13 +1394,16 @@ void pagePacing(App& a, float width) {
                 ImGui::SameLine(c2);
                 snprintf(b, sizeof(b), "%llu", (unsigned long long)p.missedTotal);
                 ImGui::TextUnformatted(b);
+                ImGui::SameLine(c3);
+                snprintf(b, sizeof(b), "%u frames", p.dropFrames);
+                ImGui::TextUnformatted(b);
                 ImGui::PopStyleColor();
             }
             ImGui::Dummy(ImVec2(0, S(4)));
             if (!p.haveDisplayTime)
                 softText("The headset runtime can't share its display times, so the rows that end at display are unknown.");
             else
-                softText("(p5): where shorter is worse, the worst 5% is the p5. Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases, so its p95 is the slow frames. For dropped frames the second column is the total since measuring started.");
+                softText("Dropped (mean): the average over the last 100 frames just before a missed refresh. Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases. For dropped frames the second column is the total since measuring started.");
         }
     }
     endCard(card);

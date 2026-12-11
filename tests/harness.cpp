@@ -473,6 +473,7 @@ int main(int argc, char** argv) {
                p.doneMs[1], p.haveDisplayTime);
         CHECK(got && p.frames > 50, "pacing: no live numbers");
         CHECK(p.missedTotal >= 3, "pacing: missed refreshes not counted");
+        CHECK(p.dropFrames >= 3 && std::isfinite(p.dropMs[2]), "pacing: frames before missed refreshes not collected");
         CHECK(p.haveGpu && std::isfinite(p.doneMs[0]), "pacing: no GPU times");
     }
 

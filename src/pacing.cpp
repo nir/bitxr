@@ -70,6 +70,8 @@ void Pacing::reset() {
     for (auto& f : m_pending) recycle(f);
     m_cur = m_begun = Frame{};
     m_haveCur = m_haveBegun = false;
+    m_dropIds.clear();
+    m_drop.clear();
     m_overlap = 0;
     m_pending.clear();
     m_prevRelease = 0;
@@ -105,6 +107,11 @@ ComPtr<ID3D11Query> Pacing::query(D3D11_QUERY type) {
     return q;
 }
 
+void Pacing::addDrop(const Sample& s) {
+    m_drop.push_back(s);
+    while (m_drop.size() > 100) m_drop.pop_front();
+}
+
 void Pacing::recycle(Frame& f) {
     if (f.disjoint) m_freeDisjoint.push_back(std::move(f.disjoint));
     if (f.qb) m_freeStamps.push_back(std::move(f.qb));
@@ -122,6 +129,18 @@ void Pacing::onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int6
             if (miss) {
                 m_misses.emplace_back(nowMs(), miss);
                 m_missedTotal += miss;
+                // The frame before the gap is the one that was late.
+                bool found = false;
+                for (auto it = m_samples.rbegin(); it != m_samples.rend() && it - m_samples.rbegin() < 8; ++it)
+                    if (it->id == m_waitSeq) {
+                        addDrop(*it);
+                        found = true;
+                        break;
+                    }
+                if (!found) {
+                    m_dropIds.push_back(m_waitSeq);
+                    while (m_dropIds.size() > 16) m_dropIds.pop_front();
+                }
             }
         }
         m_lastDisplay = displayXr;
@@ -130,6 +149,7 @@ void Pacing::onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int6
     recycle(m_cur);  // waited again without beginning the last one
     m_cur = Frame{};
     m_cur.call = callQpc;
+    m_cur.id = ++m_waitSeq;
     m_cur.release = releaseQpc;
     if (m_prevRelease) m_cur.interval = releaseQpc - m_prevRelease;
     m_prevRelease = releaseQpc;
@@ -199,7 +219,7 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
         m_gq[!gpu ? (!f.begin ? 6 : f.noContext ? 5 : 0) : !ready ? 3 : dj.Disjoint || !dj.Frequency ? 2 : te < tb ? 4 : 1]++;
         gpu = gpu && ready && !dj.Disjoint && dj.Frequency && te >= tb;
 
-        Sample s{now, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN};
+        Sample s{now, f.id, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN};
         if (f.interval > 0) s.interval = (float)ms(f.interval);
         if (f.call && f.release) s.wait = (float)ms(f.release - f.call);
         if (f.release && f.displayQpc) s.lead = (float)ms(f.displayQpc - f.release);
@@ -226,6 +246,10 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
             }
         }
         m_samples.push_back(s);
+        if (auto d = std::find(m_dropIds.begin(), m_dropIds.end(), f.id); f.id && d != m_dropIds.end()) {
+            addDrop(s);
+            m_dropIds.erase(d);
+        }
         recycle(f);
         m_pending.pop_front();
     }
@@ -262,6 +286,24 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
     p.haveDisplayTime = std::isfinite(p.leadMs[0]);
     p.haveGpu = std::isfinite(p.gpuMs[0]);
     {
+        auto mean = [&](float Sample::*m) {
+            double sum = 0;
+            int n = 0;
+            for (auto& s : m_drop)
+                if (std::isfinite(s.*m)) sum += s.*m, n++;
+            return n ? float(sum / n) : kNaN;
+        };
+        p.dropFrames = (uint32_t)m_drop.size();
+        const float iv = mean(&Sample::interval);
+        p.dropFps = iv > 0 ? 1000.0f / iv : kNaN;
+        p.dropMs[0] = mean(&Sample::wait);
+        p.dropMs[1] = mean(&Sample::lead);
+        p.dropMs[2] = mean(&Sample::cpu);
+        p.dropMs[3] = mean(&Sample::gpu);
+        p.dropMs[4] = mean(&Sample::done);
+        p.dropMs[5] = mean(&Sample::slack);
+    }
+    {
         float iv[2];
         two(&Sample::interval, false, iv);
         p.frameFps[0] = iv[0] > 0 ? 1000.0f / iv[0] : kNaN;
@@ -287,6 +329,11 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
              p.refreshHz, p.fps, p.frameFps[0], p.frameFps[1], p.frames, p.missed, (unsigned long long)p.missedTotal, p.waitMs[0], p.waitMs[1],
              p.leadMs[0], p.leadMs[1], p.cpuMs[0], p.cpuMs[1], p.gpuMs[0], p.gpuMs[1], p.doneMs[0], p.doneMs[1],
              p.slackMs[0], p.slackMs[1], m_gq[1], m_gq[0], m_gq[2], m_gq[3], m_gq[4], m_gq[5], m_gq[6], m_overlap);
+        if (p.dropFrames)
+            logf("pacing: frames before a missed refresh (mean of the last %u): wait %.2f ms, release to display "
+                 "%.2f ms, release to xrEndFrame %.2f ms, GPU %.2f ms, release to GPU done %.2f ms, GPU done to "
+                 "display %.2f ms",
+                 p.dropFrames, p.dropMs[0], p.dropMs[1], p.dropMs[2], p.dropMs[3], p.dropMs[4], p.dropMs[5]);
         for (auto& n : m_gq) n = 0;
         m_overlap = 0;
     }

@@ -42,12 +42,13 @@ private:
         int64_t call = 0, release = 0, begin = 0, end = 0;  // QPC; 0 = not seen
         int64_t displayQpc = 0;                             // 0 = unknown
         int64_t interval = 0;                               // release - previous release, QPC
+        uint64_t id = 0;                                    // xrWaitFrame count
         bool noContext = false;                             // no D3D11 context at xrBeginFrame
         Microsoft::WRL::ComPtr<ID3D11Query> disjoint, qb, qe;
         int age = 0;
     };
     struct Sample {
-        uint64_t atMs;
+        uint64_t atMs, id;
         float wait, lead, cpu, gpu, done, slack, interval;  // ms; NaN = unknown
     };
     double ms(int64_t qpcDelta) const { return double(qpcDelta) * 1000.0 / double(m_freq); }
@@ -88,6 +89,12 @@ private:
     uint32_t m_gq[7] = {};  //  // no query, ready, disjoint, timed out, end before begin, no context, no xrBeginFrame
     bool m_queryFailLogged = false;
     int64_t m_prevRelease = 0;
+    // Dropped frames: the frame before a gap in display times. Its sample may
+    // not exist yet when the gap is seen, so its id waits in m_dropIds.
+    uint64_t m_waitSeq = 0;
+    std::deque<uint64_t> m_dropIds;
+    std::deque<Sample> m_drop;  // last 100
+    void addDrop(const Sample& s);
     uint64_t m_lastPublish = 0, m_lastLog = 0;
     void* m_shmHandle = nullptr;
     PacingShared* m_shm = nullptr;
