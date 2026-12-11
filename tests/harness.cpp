@@ -412,7 +412,7 @@ int main(int argc, char** argv) {
     if (pacingMode) frames = std::max(frames, 200);
     for (int frame = 0; frame < frames; frame++) {
         if (downMode && frame == 10) writeIni(0, 1);
-        if (pacingMode) {
+        if (pacingMode && frame == 0) {  // later frames are waited for before the last one ends, as DCS does
             XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
             XrFrameState fs{XR_TYPE_FRAME_STATE};
             CHECK(XR_SUCCEEDED(xrWaitFrame(session, &fwi, &fs)), "xrWaitFrame failed");
@@ -446,6 +446,11 @@ int main(int argc, char** argv) {
         fei.layerCount = 1;
         fei.layers = layers;
         g_ctx->RSSetViewports(1, &appVp);
+        if (pacingMode) {
+            XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
+            XrFrameState fs{XR_TYPE_FRAME_STATE};
+            CHECK(XR_SUCCEEDED(xrWaitFrame(session, &fwi, &fs)), "xrWaitFrame failed");
+        }
         CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "xrEndFrame failed");
         if (pacingMode) g_ctx->Flush();  // as a runtime's submit would
         if (frames > 2) Sleep(11);  // ~90 Hz pacing so stats windows hold a realistic frame count

@@ -21,8 +21,7 @@ struct PacingShared {
     uint32_t missed;               // refreshes missed in the window
     uint64_t missedTotal;          // since pacing was turned on
     uint64_t framesTotal;
-    // Over the window, ms: [0] median, [1] the worst 5% (95th percentile; for
-    // leadMs and slackMs, where small is bad, the 5th).
+    // Over the window, ms: [0] median, [1] 95th percentile.
     float waitMs[2];               // time the app was held in xrWaitFrame
     float leadMs[2];               // release -> predicted display time (head start)
     float cpuMs[2];                // release -> xrEndFrame (the app's CPU frame)
@@ -31,6 +30,7 @@ struct PacingShared {
     float slackMs[2];              // GPU done -> predicted display time (estimate; < 0: late)
     uint32_t haveDisplayTime;      // 0: runtime can't convert XrTime (lead/slack unknown)
     uint32_t haveGpu;              // 0: no GPU results yet
+    float frameFps[2];             // 1000 / release-to-release time: [0] median, [1] at the p95 (slow) frame time
 };
 
 }  // namespace bitxr

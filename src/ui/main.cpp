@@ -1320,59 +1320,74 @@ void pagePacing(App& a, float width) {
     }
     divider(inner);
     if (switchRow("##pacinglive", "Show live stats",
-                  "The numbers below, updated a few times a second while DCS runs. The layer shares them in memory; "
-                  "nothing is written to disk.",
+                  "The numbers below, over the last 10 seconds, updated a few times a second while DCS runs. The layer "
+                  "shares them in memory; nothing is written to disk.",
                   c.pacingLive, inner, layerOn && c.pacingOn)) {
         c.pacingLive = !c.pacingLive;
         writeIni(a);
         a.status = c.pacingLive ? "Live stats on." : "Live stats off.";
     }
     if (c.pacingOn && c.pacingLive) {
-        divider(inner);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - S(10));  // closer to the switch's description
         PacingShared p{};
         if (!readPacing(a, p)) {
             softText(a.dcs ? "Waiting for numbers from DCS (they start once a flight is running)."
                            : "Start DCS to see live numbers.");
         } else {
-            char line[160];
-            ImGui::PushFont(g_bodyBold);
-            snprintf(line, sizeof(line), "%.0f Hz headset, %.1f fps", p.refreshHz, p.fps);
-            ImGui::TextUnformatted(line);
-            ImGui::PopFont();
-            snprintf(line, sizeof(line), "Missed refreshes: %u in the last 10 s, %llu since measuring started", p.missed,
-                     (unsigned long long)p.missedTotal);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(p.missed ? kOrange : kInk));
-            ImGui::TextUnformatted(line);
-            ImGui::PopStyleColor();
-            ImGui::Dummy(ImVec2(0, S(6)));
             const float x0 = ImGui::GetCursorPosX(), c1 = x0 + inner * 0.62f, c2 = x0 + inner * 0.82f;
             auto row = [&](const char* label, const float v[2], bool head = false) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(head ? kInkSoft : kInk));
                 ImGui::TextUnformatted(label);
                 char b[32];
                 ImGui::SameLine(c1);
-                if (head) ImGui::TextUnformatted("typical");
+                if (head) ImGui::TextUnformatted("median");
                 else if (std::isfinite(v[0])) { snprintf(b, sizeof(b), "%.2f ms", v[0]); ImGui::TextUnformatted(b); }
                 else ImGui::TextUnformatted("-");
                 ImGui::SameLine(c2);
-                if (head) ImGui::TextUnformatted("worst 5%");
+                if (head) ImGui::TextUnformatted("p95");
                 else if (std::isfinite(v[1])) { snprintf(b, sizeof(b), "%.2f ms", v[1]); ImGui::TextUnformatted(b); }
                 else ImGui::TextUnformatted("-");
                 ImGui::PopStyleColor();
             };
             const float none[2] = {0, 0};
             row("", none, true);
-            row("Held back by the headset runtime", p.waitMs);
-            row("Head start: released before the image is shown", p.leadMs);
-            row("DCS's CPU work (release to submit)", p.cpuMs);
-            row("GPU work per frame", p.gpuMs);
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInk));
+                ImGui::TextUnformatted("Frames per second");
+                char b[32];
+                ImGui::SameLine(c1);
+                snprintf(b, sizeof(b), "%.1f", std::isfinite(p.frameFps[0]) ? p.frameFps[0] : p.fps);
+                ImGui::TextUnformatted(b);
+                ImGui::SameLine(c2);
+                if (std::isfinite(p.frameFps[1])) snprintf(b, sizeof(b), "%.1f", p.frameFps[1]);
+                else snprintf(b, sizeof(b), "-");
+                ImGui::TextUnformatted(b);
+                ImGui::PopStyleColor();
+            }
+            row("Wait in xrWaitFrame", p.waitMs);
+            row("Release to display", p.leadMs);
+            row("Release to xrEndFrame", p.cpuMs);
+            row("GPU, xrBeginFrame to xrEndFrame", p.gpuMs);
             row("Release to GPU done", p.doneMs);
-            row("Spare time: GPU done before the image is shown", p.slackMs);
+            row("GPU done to display", p.slackMs);
+            {
+                // Dropped frames: counts, not times (last 10 s, and since measuring started).
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(p.missed ? kOrange : kInk));
+                ImGui::TextUnformatted("Dropped frames (these 10 s, total)");
+                char b[32];
+                ImGui::SameLine(c1);
+                snprintf(b, sizeof(b), "%u", p.missed);
+                ImGui::TextUnformatted(b);
+                ImGui::SameLine(c2);
+                snprintf(b, sizeof(b), "%llu", (unsigned long long)p.missedTotal);
+                ImGui::TextUnformatted(b);
+                ImGui::PopStyleColor();
+            }
             ImGui::Dummy(ImVec2(0, S(4)));
             if (!p.haveDisplayTime)
-                softText("The headset runtime can't share its display times, so head start and spare time are unknown.");
+                softText("The headset runtime can't share its display times, so the rows that end at display are unknown.");
             else
-                softText("Spare time below zero means the frame was late. GPU done is estimated from GPU timestamps.");
+                softText("Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases, so its p95 is the slow frames. For dropped frames the second column is the total since measuring started.");
         }
     }
     endCard(card);

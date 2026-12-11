@@ -65,9 +65,14 @@ void Pacing::setDevice(ID3D11Device* dev) {
 }
 
 void Pacing::reset() {
-    m_cur = Frame{};
-    m_haveCur = false;
+    recycle(m_cur);
+    recycle(m_begun);
+    for (auto& f : m_pending) recycle(f);
+    m_cur = m_begun = Frame{};
+    m_haveCur = m_haveBegun = false;
+    m_overlap = 0;
     m_pending.clear();
+    m_prevRelease = 0;
     m_samples.clear();
     m_misses.clear();
     m_missedTotal = m_framesTotal = 0;
@@ -85,9 +90,25 @@ ComPtr<ID3D11Query> Pacing::query(D3D11_QUERY type) {
         pool.pop_back();
     } else if (m_device && m_queries < kMaxQueries) {
         D3D11_QUERY_DESC d = {type, 0};
-        if (SUCCEEDED(m_device->CreateQuery(&d, &q))) m_queries++;
+        const HRESULT hr = m_device->CreateQuery(&d, &q);
+        if (SUCCEEDED(hr)) m_queries++;
+        else if (!m_queryFailLogged) {
+            logf("pacing: can't create a GPU query (0x%08X); GPU times unknown", (unsigned)hr);
+            m_queryFailLogged = true;
+        }
+    } else if (!m_queryFailLogged) {
+        logf(m_device ? "pacing: all %zu GPU queries in use; GPU times unknown"
+                      : "pacing: no D3D11 device for GPU queries (%zu made); GPU times unknown",
+             m_queries);
+        m_queryFailLogged = true;
     }
     return q;
+}
+
+void Pacing::recycle(Frame& f) {
+    if (f.disjoint) m_freeDisjoint.push_back(std::move(f.disjoint));
+    if (f.qb) m_freeStamps.push_back(std::move(f.qb));
+    if (f.qe) m_freeStamps.push_back(std::move(f.qe));
 }
 
 void Pacing::onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int64_t periodNs) {
@@ -105,9 +126,13 @@ void Pacing::onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int6
         }
         m_lastDisplay = displayXr;
     }
+    if (m_haveBegun) m_overlap++;
+    recycle(m_cur);  // waited again without beginning the last one
     m_cur = Frame{};
     m_cur.call = callQpc;
     m_cur.release = releaseQpc;
+    if (m_prevRelease) m_cur.interval = releaseQpc - m_prevRelease;
+    m_prevRelease = releaseQpc;
     int64_t q = 0;
     if (m_toQpc && m_toQpc(displayXr, &q)) m_cur.displayQpc = q;
     m_haveCur = true;
@@ -115,36 +140,39 @@ void Pacing::onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int6
 
 void Pacing::onBegin(ID3D11DeviceContext* imm, int64_t qpc) {
     if (!m_on) return;
-    if (!m_haveCur) {  // no xrWaitFrame seen (shouldn't happen): CPU-side numbers unknown
-        m_cur = Frame{};
-        m_haveCur = true;
-    }
-    m_cur.begin = qpc;
+    recycle(m_begun);  // begun again without ending the last one
+    m_begun = m_haveCur ? std::move(m_cur) : Frame{};  // no xrWaitFrame seen: CPU-side numbers unknown
+    m_cur = Frame{};
+    m_haveCur = false;
+    m_haveBegun = true;
+    Frame& f = m_begun;
+    f.begin = qpc;
+    f.noContext = !imm;
     if (!imm) return;
-    m_cur.disjoint = query(D3D11_QUERY_TIMESTAMP_DISJOINT);
-    m_cur.qb = query(D3D11_QUERY_TIMESTAMP);
-    if (m_cur.disjoint && m_cur.qb) {
-        imm->Begin(m_cur.disjoint.Get());
-        imm->End(m_cur.qb.Get());
+    f.disjoint = query(D3D11_QUERY_TIMESTAMP_DISJOINT);
+    f.qb = query(D3D11_QUERY_TIMESTAMP);
+    if (f.disjoint && f.qb) {
+        imm->Begin(f.disjoint.Get());
+        imm->End(f.qb.Get());
     } else {
-        m_cur.disjoint.Reset();
-        m_cur.qb.Reset();
+        recycle(f);
     }
 }
 
 void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc) {
     if (!m_on) return;
-    if (m_haveCur) {
-        m_cur.end = qpc;
-        if (imm && m_cur.disjoint) {
-            m_cur.qe = query(D3D11_QUERY_TIMESTAMP);
-            if (m_cur.qe) imm->End(m_cur.qe.Get());
-            imm->End(m_cur.disjoint.Get());
+    if (m_haveBegun) {
+        Frame& f = m_begun;
+        f.end = qpc;
+        if (imm && f.disjoint) {
+            f.qe = query(D3D11_QUERY_TIMESTAMP);
+            if (f.qe) imm->End(f.qe.Get());
+            imm->End(f.disjoint.Get());
         }
         m_framesTotal++;
-        m_pending.push_back(std::move(m_cur));
-        m_cur = Frame{};
-        m_haveCur = false;
+        m_pending.push_back(std::move(f));
+        m_begun = Frame{};
+        m_haveBegun = false;
     }
     if (imm) collect(imm);
     const uint64_t now = nowMs();
@@ -168,9 +196,11 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
                       imm->GetData(f.qb.Get(), &tb, sizeof(tb), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
                       imm->GetData(f.qe.Get(), &te, sizeof(te), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK);
         if (!ready && f.age < kMaxAge) break;  // not back yet; try next frame
+        m_gq[!gpu ? (!f.begin ? 6 : f.noContext ? 5 : 0) : !ready ? 3 : dj.Disjoint || !dj.Frequency ? 2 : te < tb ? 4 : 1]++;
         gpu = gpu && ready && !dj.Disjoint && dj.Frequency && te >= tb;
 
-        Sample s{now, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN};
+        Sample s{now, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN};
+        if (f.interval > 0) s.interval = (float)ms(f.interval);
         if (f.call && f.release) s.wait = (float)ms(f.release - f.call);
         if (f.release && f.displayQpc) s.lead = (float)ms(f.displayQpc - f.release);
         if (f.release && f.end) s.cpu = (float)ms(f.end - f.release);
@@ -196,9 +226,7 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
             }
         }
         m_samples.push_back(s);
-        if (f.disjoint) m_freeDisjoint.push_back(std::move(f.disjoint));
-        if (f.qb) m_freeStamps.push_back(std::move(f.qb));
-        if (f.qe) m_freeStamps.push_back(std::move(f.qe));
+        recycle(f);
         m_pending.pop_front();
     }
     while (!m_samples.empty() && now - m_samples.front().atMs > kWindowMs) m_samples.pop_front();
@@ -208,11 +236,11 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
 void Pacing::summarize(uint64_t now, bool log, bool publish) {
     std::vector<float> v;
     v.reserve(m_samples.size());
-    auto two = [&](float Sample::*m, bool lowIsBad, float out[2]) {
+    auto two = [&](float Sample::*m, bool, float out[2]) {
         v.clear();
         for (auto& s : m_samples) v.push_back(s.*m);
         out[0] = pct(v, 0.5);
-        out[1] = pct(v, lowIsBad ? 0.05 : 0.95);
+        out[1] = pct(v, 0.95);
     };
     PacingShared p = {};
     p.version = 1;
@@ -232,6 +260,12 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
     two(&Sample::slack, true, p.slackMs);
     p.haveDisplayTime = std::isfinite(p.leadMs[0]);
     p.haveGpu = std::isfinite(p.gpuMs[0]);
+    {
+        float iv[2];
+        two(&Sample::interval, false, iv);
+        p.frameFps[0] = iv[0] > 0 ? 1000.0f / iv[0] : kNaN;
+        p.frameFps[1] = iv[1] > 0 ? 1000.0f / iv[1] : kNaN;
+    }
 
     if (publish && m_shm) {
         // Seqlock write: odd while copying.
@@ -244,13 +278,16 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
         m_shm->seq = seq + 2;
     }
     if (log) {
-        logf("pacing: %.0f Hz, %.1f fps, %u frames, %u refreshes missed (%llu in all); median / worst 5%%: "
-             "held in xrWaitFrame %.2f / %.2f ms, released %.2f / %.2f ms before display, CPU (release -> "
-             "xrEndFrame) %.2f / %.2f ms, GPU %.2f / %.2f ms, release -> GPU done %.2f / %.2f ms, GPU done %.2f / "
-             "%.2f ms before display",
-             p.refreshHz, p.fps, p.frames, p.missed, (unsigned long long)p.missedTotal, p.waitMs[0], p.waitMs[1],
+        logf("pacing: %.0f Hz, %.1f fps (median %.1f, p95 %.1f), %u frames, %u dropped (%llu in all); median / p95: "
+             "wait in xrWaitFrame %.2f / %.2f ms, release to display %.2f / %.2f ms, release to xrEndFrame "
+             "%.2f / %.2f ms, GPU xrBeginFrame to xrEndFrame %.2f / %.2f ms, release to GPU done %.2f / %.2f ms, "
+             "GPU done to display %.2f / %.2f ms; GPU queries: %u ready, %u none, %u disjoint, %u timed out, "
+             "%u reversed, %u without a D3D11 context, %u without xrBeginFrame; next frame waited for before xrEndFrame: %u",
+             p.refreshHz, p.fps, p.frameFps[0], p.frameFps[1], p.frames, p.missed, (unsigned long long)p.missedTotal, p.waitMs[0], p.waitMs[1],
              p.leadMs[0], p.leadMs[1], p.cpuMs[0], p.cpuMs[1], p.gpuMs[0], p.gpuMs[1], p.doneMs[0], p.doneMs[1],
-             p.slackMs[0], p.slackMs[1]);
+             p.slackMs[0], p.slackMs[1], m_gq[1], m_gq[0], m_gq[2], m_gq[3], m_gq[4], m_gq[5], m_gq[6], m_overlap);
+        for (auto& n : m_gq) n = 0;
+        m_overlap = 0;
     }
 }
 

@@ -41,15 +41,18 @@ private:
     struct Frame {
         int64_t call = 0, release = 0, begin = 0, end = 0;  // QPC; 0 = not seen
         int64_t displayQpc = 0;                             // 0 = unknown
+        int64_t interval = 0;                               // release - previous release, QPC
+        bool noContext = false;                             // no D3D11 context at xrBeginFrame
         Microsoft::WRL::ComPtr<ID3D11Query> disjoint, qb, qe;
         int age = 0;
     };
     struct Sample {
         uint64_t atMs;
-        float wait, lead, cpu, gpu, done, slack;  // ms; NaN = unknown
+        float wait, lead, cpu, gpu, done, slack, interval;  // ms; NaN = unknown
     };
     double ms(int64_t qpcDelta) const { return double(qpcDelta) * 1000.0 / double(m_freq); }
     Microsoft::WRL::ComPtr<ID3D11Query> query(D3D11_QUERY type);
+    void recycle(Frame& f);
     void collect(ID3D11DeviceContext* imm);
     void summarize(uint64_t nowMs, bool log, bool publish);
     void openShm();
@@ -59,8 +62,14 @@ private:
     ToQpc m_toQpc = nullptr;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     int64_t m_freq = 1;
-    Frame m_cur;        // waited, maybe begun
+    // A frame moves from waited (xrWaitFrame returned) to begun (xrBeginFrame)
+    // to pending (xrEndFrame). The app may wait for the next frame before it
+    // ends this one (OpenXR allows it; DCS does), so each stage has its own slot.
+    Frame m_cur;        // waited, not begun
     bool m_haveCur = false;
+    Frame m_begun;      // begun, not ended
+    bool m_haveBegun = false;
+    uint32_t m_overlap = 0;  // since the last log line: next frame waited for before this one ended
     std::deque<Frame> m_pending;  // ended, GPU results not back yet
     std::vector<Microsoft::WRL::ComPtr<ID3D11Query>> m_freeStamps, m_freeDisjoint;
     size_t m_queries = 0;
@@ -75,6 +84,10 @@ private:
     std::deque<Sample> m_samples;                       // last 10 s
     std::deque<std::pair<uint64_t, uint32_t>> m_misses;  // (ms, refreshes missed)
     uint64_t m_missedTotal = 0, m_framesTotal = 0;
+    // GPU query outcomes since the last log line (diagnostics).
+    uint32_t m_gq[7] = {};  //  // no query, ready, disjoint, timed out, end before begin, no context, no xrBeginFrame
+    bool m_queryFailLogged = false;
+    int64_t m_prevRelease = 0;
     uint64_t m_lastPublish = 0, m_lastLog = 0;
     void* m_shmHandle = nullptr;
     PacingShared* m_shm = nullptr;
