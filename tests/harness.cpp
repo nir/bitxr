@@ -20,6 +20,7 @@
 #include <openxr/openxr_loader_negotiation.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <thread>
@@ -126,7 +127,12 @@ XrResult XRAPI_CALL rt_AcquireSwapchainImage(XrSwapchain h, const XrSwapchainIma
 }
 XrResult XRAPI_CALL rt_WaitSwapchainImage(XrSwapchain, const XrSwapchainImageWaitInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_ReleaseSwapchainImage(XrSwapchain, const XrSwapchainImageReleaseInfo*) { return XR_SUCCESS; }
-XrResult XRAPI_CALL rt_BeginFrame(XrSession, const XrFrameBeginInfo*) { return XR_SUCCESS; }
+std::atomic<int> g_rtBegins{0}, g_rtWaits{0};
+bool g_rtStuck = false;  // a fake xrWaitFrame waited 3 s for the last xrBeginFrame
+XrResult XRAPI_CALL rt_BeginFrame(XrSession, const XrFrameBeginInfo*) {
+    g_rtBegins++;
+    return XR_SUCCESS;
+}
 XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* st) {
     // Display times one period apart, skipping one refresh every 50 frames
     // (a missed frame, for [pacing]).
@@ -138,6 +144,12 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
     static const bool realtime = getenv("BITXR_HARNESS_REALTIME") != nullptr;
     if (realtime) {
         using namespace std::chrono;
+        // As OpenXR requires: no new frame before the last one's xrBeginFrame.
+        const auto give = steady_clock::now() + seconds(3);
+        while (g_rtWaits > 0 && g_rtBegins < g_rtWaits && steady_clock::now() < give)
+            std::this_thread::sleep_for(microseconds(200));
+        if (g_rtWaits > 0 && g_rtBegins < g_rtWaits) g_rtStuck = true;
+        g_rtWaits++;
         static const auto t0 = steady_clock::now();
         const auto period = nanoseconds(g_periodNs);
         auto next = t0 + period * ((steady_clock::now() - t0) / period + 1);
@@ -425,7 +437,10 @@ int main(int argc, char** argv) {
     // the missed refreshes.
     const bool pacingMode = getenv("BITXR_HARNESS_PACING") != nullptr;
     if (pacingMode) frames = std::max(frames, getenv("BITXR_HARNESS_FRAMES") ? atoi(getenv("BITXR_HARNESS_FRAMES")) : 200);
+    // BITXR_HARNESS_STALL: a 60 ms stall every 100 frames (a hitch in the app).
+    const bool stall = getenv("BITXR_HARNESS_STALL") != nullptr;
     for (int frame = 0; frame < frames; frame++) {
+        if (stall && frame % 100 == 50) Sleep(60);
         if (downMode && frame == 10) writeIni(0, 1);
         if (pacingMode && frame == 0) {  // later frames are waited for before the last one ends, as DCS does
             XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
@@ -1437,6 +1452,10 @@ int main(int argc, char** argv) {
     xrDestroyInstance(instance);
     CHECK(g_fakeSwapchains.empty(), "%zu runtime swapchains leaked", g_fakeSwapchains.size());
 
+    if (g_rtStuck) {
+        printf("FAIL: the fake runtime's xrWaitFrame waited 3 s for an xrBeginFrame (deadlock)\n");
+        g_failures++;
+    }
     printf(g_failures ? "%d FAILURE(S)\n" : "ALL CHECKS PASSED\n", g_failures);
     return g_failures ? 1 : 0;
 }

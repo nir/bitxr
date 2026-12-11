@@ -57,6 +57,7 @@ private:
     void worker();
     void napUntil(int64_t deadline, bool untilDone);  // untilDone: stop once the worker is done
     void maybeLog(int64_t now);  // m_mutex held
+    XrResult sendDeferred(BeginFn next);  // next null: the one begin() got
 
     std::atomic<float> m_ms{0};
     int64_t m_freq = 0;
@@ -95,6 +96,9 @@ private:
     XrSession m_deferredSession = XR_NULL_HANDLE;
     XrFrameBeginInfo m_deferredInfo{XR_TYPE_FRAME_BEGIN_INFO};
     bool m_deferredHasInfo = false;
+    BeginFn m_beginNext = nullptr;
+    XrResult m_sentRes = XR_SUCCESS;  // the held-back xrBeginFrame's result, once sent
+    std::mutex m_sendMutex;
 
     struct Pair {
         int64_t app = 0, runtime = 0;

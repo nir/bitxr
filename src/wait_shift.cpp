@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 #include "log.h"
@@ -114,6 +115,9 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     }
 
     if (shift >= 0 || !state) {
+        // Just moved off a minus shift: a held-back xrBeginFrame must reach the
+        // runtime before its xrWaitFrame can return.
+        sendDeferred(nullptr);
         XrResult res = next(session, info, state);
         int64_t t = qpcNow();
         int64_t release = t;
@@ -144,6 +148,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
 
     // Earlier: the runtime's xrWaitFrame on the worker.
     int64_t deadline;
+    int64_t steps = 1;  // refreshes after the last runtime display time, for the guess
     {
         std::lock_guard lock(m_mutex);
         if (!m_started) {  // detached: a static's joinable thread would end the process at exit
@@ -162,14 +167,23 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         m_job = true;
         const int64_t now = qpcNow();
         const int64_t period = m_haveLast ? int64_t(double(m_last.predictedDisplayPeriod) * double(m_freq) / 1e9) : 0;
-        // Only from a recent release (the last frame, or one missed refresh).
-        if (m_haveLast && period > 0 && now - m_lastRelease < 3 * period)
+        // From the last release; after a long gap (a stall), let go at once
+        // with the refresh that is due now. Never wait for the runtime here
+        // once a frame was let go early: its xrBeginFrame may be held until
+        // the app's xrEndFrame, which may come only after this returns, and
+        // the runtime's xrWaitFrame can't finish before that xrBeginFrame.
+        if (m_haveLast && period > 0 && now - m_lastRelease < 3 * period) {
             deadline = m_lastRelease + period + int64_t(double(shift) * double(m_freq) / 1000.0);
-        else
-            deadline = INT64_MAX;
+        } else if (m_haveLast && period > 0) {
+            deadline = now;
+            steps = std::max<int64_t>(1, (now - m_lastRelease + period / 2) / period);
+        } else {
+            deadline = INT64_MAX;  // nothing let go early yet
+        }
     }
     m_cv.notify_all();
     if (deadline == INT64_MAX) {
+        sendDeferred(nullptr);
         std::unique_lock lock(m_mutex);
         m_cv.wait(lock, [&] { return !m_busy.load(); });
     } else {
@@ -199,7 +213,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     }
     // Let go early, with the display time the runtime is expected to give.
     ++m_waitSeq;
-    state->predictedDisplayTime = m_last.predictedDisplayTime + m_last.predictedDisplayPeriod;
+    state->predictedDisplayTime = m_last.predictedDisplayTime + steps * m_last.predictedDisplayPeriod;
     state->predictedDisplayPeriod = m_last.predictedDisplayPeriod;
     state->shouldRender = m_last.shouldRender;
     m_pending = true;
@@ -219,6 +233,8 @@ XrResult WaitShift::begin(BeginFn next, XrSession session, const XrFrameBeginInf
                 // The runtime hasn't let this frame go yet: hand xrBeginFrame on
                 // at xrEndFrame, after the app's work for the frame is in.
                 m_deferred = true;
+                m_beginNext = next;
+                m_sentRes = XR_SUCCESS;
                 m_deferredSeq = k;
                 m_deferredSession = session;
                 m_deferredHasInfo = info != nullptr;
@@ -235,8 +251,19 @@ XrResult WaitShift::begin(BeginFn next, XrSession session, const XrFrameBeginInf
 }
 
 XrResult WaitShift::beforeEnd(BeginFn next) {
+    XrResult res = sendDeferred(next);
+    std::lock_guard lock(m_mutex);
+    m_sentRes = XR_SUCCESS;  // reported once, with this frame
+    return res;
+}
+
+// A held-back xrBeginFrame goes to the runtime: at the app's xrEndFrame, or
+// earlier from xrWaitFrame when that is about to wait for the runtime (whose
+// xrWaitFrame can't finish before it). m_sendMutex keeps the two in order.
+XrResult WaitShift::sendDeferred(BeginFn next) {
+    std::lock_guard send(m_sendMutex);
     std::unique_lock lock(m_mutex);
-    if (!m_deferred) return XR_SUCCESS;
+    if (!m_deferred) return m_sentRes;  // nothing held, or sent already (its result)
     m_deferred = false;
     const uint64_t k = m_deferredSeq;
     if (m_doneSeq < k) {
@@ -246,13 +273,16 @@ XrResult WaitShift::beforeEnd(BeginFn next) {
         m_endWaits++;
     }
     m_deferredBegins++;
-    if (XR_FAILED(m_beginRes[k % 8])) return m_beginRes[k % 8];
+    if (XR_FAILED(m_beginRes[k % 8])) return m_sentRes = m_beginRes[k % 8];
     XrSession session = m_deferredSession;
     XrFrameBeginInfo info = m_deferredInfo;
     bool hasInfo = m_deferredHasInfo;
+    BeginFn fn = next ? next : m_beginNext;
     lock.unlock();
-    XrResult res = next(session, hasInfo ? &info : nullptr);
-    return XR_FAILED(res) ? res : XR_SUCCESS;
+    XrResult res = fn ? fn(session, hasInfo ? &info : nullptr) : XR_SUCCESS;
+    lock.lock();
+    m_sentRes = XR_FAILED(res) ? res : XR_SUCCESS;
+    return m_sentRes;
 }
 
 int64_t WaitShift::displayFor(int64_t appDisplay) {
@@ -263,10 +293,12 @@ int64_t WaitShift::displayFor(int64_t appDisplay) {
 }
 
 void WaitShift::drain() {
+    sendDeferred(nullptr);
     std::unique_lock lock(m_mutex);
-    m_cv.wait(lock, [&] { return !m_busy.load(); });
+    m_cv.wait_for(lock, std::chrono::seconds(2), [&] { return !m_busy.load(); });
     m_pending = false;
     m_deferred = false;
+    m_sentRes = XR_SUCCESS;
     m_beginSeq = m_waitSeq = m_doneSeq;
     m_haveLast = false;
 }
