@@ -26,7 +26,7 @@ namespace bitxr {
 class Pacing {
 public:
     static Pacing& get();
-    void configure(bool on, bool live);
+    void configure(bool on, bool live, bool record);
     bool on() const { return m_on; }
     // XrTime (ns) -> QPC ticks, or false when the runtime can't convert.
     using ToQpc = bool (*)(int64_t xrTime, int64_t* qpc);
@@ -46,6 +46,9 @@ private:
         int64_t interval = 0;                               // release - previous release, QPC
         uint64_t id = 0;                                    // xrWaitFrame count
         bool noContext = false;                             // no D3D11 context at xrBeginFrame
+        int64_t submitXr = 0, locateRender = 0, locateOther = 0;  // XrTime handed in / views located for
+        uint32_t odd = 0;                                   // PacingRow::odd bits
+        uint32_t tidWait = 0, tidEnd = 0;
         Microsoft::WRL::ComPtr<ID3D11Query> disjoint, qb, qe;
         int age = 0;
     };
@@ -61,7 +64,9 @@ private:
     void openShm();
     void closeShm();
 
-    bool m_on = false, m_live = false;
+    bool m_on = false, m_live = false, m_record = false;
+    uint64_t m_recordTried = 0;
+    void recordStart();
     ToQpc m_toQpc = nullptr;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     int64_t m_freq = 1;

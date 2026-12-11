@@ -638,6 +638,7 @@ void writeIni(App& a) {
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
     if (c.pacingOn != disk.pacingOn) writeKey(L"pacing", L"on", c.pacingOn ? "1" : "0");
     if (c.pacingLive != disk.pacingLive) writeKey(L"pacing", L"live", c.pacingLive ? "1" : "0");
+    if (c.pacingRecord != disk.pacingRecord) writeKey(L"pacing", L"record", c.pacingRecord ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1317,6 +1318,16 @@ void pagePacing(App& a, float width) {
         c.pacingOn = !c.pacingOn;
         writeIni(a);
         a.status = c.pacingOn ? "Measuring frame pacing." : "Frame pacing is no longer measured.";
+    }
+    divider(inner);
+    if (switchRow("##pacingrec", "Record every frame",
+                  "Every frame's timings to a pacing-<date>.csv file in the BitXR folder, for finding stutters "
+                  "afterwards. About 40 MB an hour. A background thread writes the file, so DCS never waits for the "
+                  "disk.",
+                  c.pacingRecord, inner, layerOn && c.pacingOn)) {
+        c.pacingRecord = !c.pacingRecord;
+        writeIni(a);
+        a.status = c.pacingRecord ? "Recording every frame." : "Recording stopped.";
     }
     divider(inner);
     if (switchRow("##pacinglive", "Show live stats",

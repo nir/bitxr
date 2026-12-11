@@ -98,6 +98,7 @@ struct Config {
     // for the settings app's Pacing page.
     bool pacingOn = false;
     bool pacingLive = false;
+    bool pacingRecord = false;  // every frame to pacing-*.csv next to the log
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;

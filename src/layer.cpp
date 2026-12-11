@@ -366,7 +366,7 @@ void applyLiveConfig(const Config& n) {
     c = n;
     c.apps = apps;
     Vrs::get().configure(c);
-    Pacing::get().configure(c.pacingOn, c.pacingLive);
+    Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -824,7 +824,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
                  reinterpret_cast<PFN_xrVoidFunction*>(&g.next.ConvertTimeToQpc));
     logf("pacing: runtime %s convert display times to QPC", g.next.ConvertTimeToQpc ? "can" : "can't");
     Pacing::get().setToQpc(xrTimeToQpc);
-    Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive);
+    Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
     if (!ok) {
         logf("could not resolve next-layer functions; passthrough");
         g.active = false;

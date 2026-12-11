@@ -1,4 +1,5 @@
 #include "pacing.h"
+#include "pacing_record.h"
 
 #include <windows.h>
 
@@ -37,7 +38,13 @@ Pacing& Pacing::get() {
     return p;
 }
 
-void Pacing::configure(bool on, bool live) {
+void Pacing::recordStart() {
+    m_recordTried = nowMs();
+    const std::wstring path = PacingRecorder::get().start(m_freq);
+    if (!path.empty()) logf("pacing: recording every frame to %ls", path.c_str());
+}
+
+void Pacing::configure(bool on, bool live, bool record) {
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     m_freq = f.QuadPart;
@@ -46,6 +53,15 @@ void Pacing::configure(bool on, bool live) {
                 : "pacing: off");
         reset();
         m_on = on;
+    }
+    record = record && on;
+    if (record != m_record) {
+        m_record = record;
+        if (record) recordStart();
+        else if (PacingRecorder::get().on()) {
+            PacingRecorder::get().stop();
+            logf("pacing: recording stopped");
+        }
     }
     live = live && on;
     if (live != m_live) {
@@ -122,6 +138,12 @@ void Pacing::logFrame(const char* kind, const Sample& s) {
 
 void Pacing::addDrop(const Sample& s) {
     logFrame("dropped", s);
+    if (PacingRecorder::get().on()) {
+        PacingRow r{};
+        r.kind = 'D';
+        r.id = s.id;
+        PacingRecorder::get().push(r);
+    }
     m_drop.push_back(s);
     while (m_drop.size() > 100) m_drop.pop_front();
 }
@@ -167,6 +189,7 @@ void Pacing::onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int6
     m_cur.id = ++m_waitSeq;
     m_cur.release = releaseQpc;
     m_cur.displayXr = displayXr;
+    m_cur.tidWait = m_tidWait;
     if (m_prevRelease) m_cur.interval = releaseQpc - m_prevRelease;
     m_prevRelease = releaseQpc;
     int64_t q = 0;
@@ -209,6 +232,7 @@ void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr) {
         const double per = double(m_period);
         const uint64_t at = nowMs();
         auto odd = [&](int kind, const char* what, double v) {
+            if (m_haveBegun) m_begun.odd |= 1u << kind;
             m_odd.emplace_back(at, kind);
             m_oddTotal[kind]++;
             if (m_oddLogged < 20) {
@@ -225,6 +249,11 @@ void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr) {
         if (m_haveBegun && m_begun.displayXr && submitXr != m_begun.displayXr)
             odd(1, "display time not the one given for this frame, refreshes", double(submitXr - m_begun.displayXr) / per);
         const int64_t located = m_locateRender ? m_locateRender : m_locateOther;
+        if (m_haveBegun) {
+            m_begun.submitXr = submitXr;
+            m_begun.locateRender = m_locateRender;
+            m_begun.locateOther = m_locateOther;
+        }
         if (located && std::fabs(double(submitXr - located)) > per * 0.5)
             odd(2, "view drawn for another time than handed in, ms", double(located - submitXr) / 1e6);
         m_locateRender = m_locateOther = 0;
@@ -236,8 +265,10 @@ void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr) {
         m_prevEndQpc = qpc;
     }
     m_tidEnd = GetCurrentThreadId();
+    if (m_record && !PacingRecorder::get().on() && nowMs() - m_recordTried >= 1000) recordStart();
     if (m_haveBegun) {
         Frame& f = m_begun;
+        f.tidEnd = m_tidEnd;
         f.end = qpc;
         if (imm && f.disjoint) {
             f.qe = query(D3D11_QUERY_TIMESTAMP);
@@ -271,7 +302,8 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
                       imm->GetData(f.qb.Get(), &tb, sizeof(tb), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
                       imm->GetData(f.qe.Get(), &te, sizeof(te), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK);
         if (!ready && f.age < kMaxAge) break;  // not back yet; try next frame
-        m_gq[!gpu ? (!f.begin ? 6 : f.noContext ? 5 : 0) : !ready ? 3 : dj.Disjoint || !dj.Frequency ? 2 : te < tb ? 4 : 1]++;
+        const int gq = !gpu ? (!f.begin ? 6 : f.noContext ? 5 : 0) : !ready ? 3 : dj.Disjoint || !dj.Frequency ? 2 : te < tb ? 4 : 1;
+        m_gq[gq]++;
         gpu = gpu && ready && !dj.Disjoint && dj.Frequency && te >= tb;
 
         Sample s{now, f.id, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN};
@@ -304,6 +336,11 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
             }
         }
         m_samples.push_back(s);
+        if (PacingRecorder::get().on()) {
+            PacingRow r{'F', f.id, f.call, f.release, f.begin, f.end, f.displayQpc, f.displayXr, f.submitXr,
+                        f.locateRender, f.locateOther, s.start, s.gpu, s.done, f.odd, (uint8_t)gq, f.tidWait, f.tidEnd};
+            PacingRecorder::get().push(r);
+        }
         if (f.id && f.id % 72 == 0) logFrame("sample", s);
         if (auto d = std::find(m_dropIds.begin(), m_dropIds.end(), f.id); f.id && d != m_dropIds.end()) {
             addDrop(s);
