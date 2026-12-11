@@ -54,7 +54,8 @@ struct FakeSwapchain {
 };
 std::vector<FakeSwapchain*> g_fakeSwapchains;
 XrFrameEndInfo g_lastEnd{};
-int64_t g_periodNs = 13888889;  // what the fake runtime's xrWaitFrame reports
+int64_t g_periodNs = 13888889;
+int64_t g_lastDisplay = 0;  // the last predicted display time, handed back at xrEndFrame  // what the fake runtime's xrWaitFrame reports
 std::vector<XrCompositionLayerProjection> g_lastProj;
 std::vector<XrCompositionLayerProjectionView> g_lastViews;
 
@@ -131,6 +132,7 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
     static int n = 0;
     display += g_periodNs * (++n % 50 == 0 ? 2 : 1);
     st->predictedDisplayTime = display;
+    g_lastDisplay = display;
     st->predictedDisplayPeriod = g_periodNs;
     st->shouldRender = XR_TRUE;
     return XR_SUCCESS;
@@ -417,8 +419,18 @@ int main(int argc, char** argv) {
             XrFrameState fs{XR_TYPE_FRAME_STATE};
             CHECK(XR_SUCCEEDED(xrWaitFrame(session, &fwi, &fs)), "xrWaitFrame failed");
         }
+        const int64_t frameDisplay = g_lastDisplay;  // this frame's, before the next frame's wait
         XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
         xrBeginFrame(session, &fbi);
+        if (pacingMode) {
+            XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
+            li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+            li.displayTime = frameDisplay;
+            XrViewState vs{XR_TYPE_VIEW_STATE};
+            XrView xv[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+            uint32_t nv = 0;
+            xrLocateViews(session, &li, &vs, 2, &nv, xv);
+        }
         for (int eye = 0; eye < 2; eye++) {
             int s = doubleWide ? 0 : eye;
             if (eye == 0 || !doubleWide) {
@@ -443,6 +455,7 @@ int main(int argc, char** argv) {
         proj.views = pv;
         const XrCompositionLayerBaseHeader* layers[] = {(const XrCompositionLayerBaseHeader*)&proj};
         XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+        fei.displayTime = frameDisplay;
         fei.layerCount = 1;
         fei.layers = layers;
         g_ctx->RSSetViewports(1, &appVp);
@@ -473,6 +486,10 @@ int main(int argc, char** argv) {
                p.doneMs[1], p.haveDisplayTime);
         CHECK(got && p.frames > 50, "pacing: no live numbers");
         CHECK(p.missedTotal >= 3, "pacing: missed refreshes not counted");
+        printf("pacing odd: %llu repeated, %llu other frame's time, %llu view time off, %llu uneven\n",
+               (unsigned long long)p.oddTotal[0], (unsigned long long)p.oddTotal[1], (unsigned long long)p.oddTotal[2],
+               (unsigned long long)p.oddTotal[3]);
+        CHECK(!p.oddTotal[0] && !p.oddTotal[1] && !p.oddTotal[2], "pacing: odd frames counted in a clean run");
         CHECK(p.dropFrames >= 3 && std::isfinite(p.dropMs[2]), "pacing: frames before missed refreshes not collected");
         CHECK(p.haveGpu && std::isfinite(p.doneMs[0]), "pacing: no GPU times");
     }

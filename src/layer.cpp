@@ -436,6 +436,10 @@ void fovCenter(const XrFovf& f, float& cx, float& cy) {
 XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo* info, XrViewState* state,
                                        uint32_t capacity, uint32_t* count, XrView* views) {
     XrResult res = g.next.LocateViews(session, info, state, capacity, count, views);
+    if (XR_SUCCEEDED(res) && views && capacity >= 2 && Pacing::get().on()) {
+        std::lock_guard lock(g.mutex);
+        Pacing::get().onLocate(info->displayTime);
+    }
     if (XR_SUCCEEDED(res) && views && capacity >= 2 && *count >= 2 &&
         info->viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
         float cxL, cyL, cxR, cyR;
@@ -652,7 +656,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             LARGE_INTEGER t;
             QueryPerformanceCounter(&t);
             Pacing::get().onEnd(sit != g.sessions.end() && sit->second->ok ? sit->second->gpu.context() : nullptr,
-                                t.QuadPart);
+                                t.QuadPart, frameEndInfo->displayTime);
         }
         if (sit != g.sessions.end() && sit->second->ok) {
             Session& s = *sit->second;

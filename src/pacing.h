@@ -34,13 +34,15 @@ public:
     void setDevice(ID3D11Device* dev);
     void onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int64_t periodNs);
     void onBegin(ID3D11DeviceContext* imm, int64_t qpc);
-    void onEnd(ID3D11DeviceContext* imm, int64_t qpc);
+    void onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr);
+    void onLocate(int64_t displayXr);  // xrLocateViews' display time
     void reset();
 
 private:
     struct Frame {
         int64_t call = 0, release = 0, begin = 0, end = 0;  // QPC; 0 = not seen
         int64_t displayQpc = 0;                             // 0 = unknown
+        int64_t displayXr = 0;                              // the runtime's predicted display time
         int64_t interval = 0;                               // release - previous release, QPC
         uint64_t id = 0;                                    // xrWaitFrame count
         bool noContext = false;                             // no D3D11 context at xrBeginFrame
@@ -49,7 +51,7 @@ private:
     };
     struct Sample {
         uint64_t atMs, id;
-        float wait, lead, cpu, gpu, done, slack, interval;  // ms; NaN = unknown
+        float wait, lead, cpu, gpu, done, slack, interval, start;  // ms; NaN = unknown
     };
     double ms(int64_t qpcDelta) const { return double(qpcDelta) * 1000.0 / double(m_freq); }
     Microsoft::WRL::ComPtr<ID3D11Query> query(D3D11_QUERY type);
@@ -89,6 +91,16 @@ private:
     uint32_t m_gq[7] = {};  //  // no query, ready, disjoint, timed out, end before begin, no context, no xrBeginFrame
     bool m_queryFailLogged = false;
     int64_t m_prevRelease = 0;
+    // Odd frames (see PacingShared::oddWin): last frame handed in, the
+    // latest xrLocateViews time, and per-window events (ms, kind).
+    int64_t m_prevSubmitXr = 0, m_prevEndQpc = 0;
+    // xrLocateViews since the last xrEndFrame: on the render thread (the one
+    // calling xrBeginFrame), else on any thread.
+    int64_t m_locateRender = 0, m_locateOther = 0;
+    uint32_t m_tidLocate = 0;
+    std::deque<std::pair<uint64_t, int>> m_odd;
+    uint64_t m_oddTotal[4] = {};
+    uint32_t m_oddLogged = 0;  // lines written this 10 s (capped)
     uint32_t m_tidWait = 0, m_tidBegin = 0, m_tidEnd = 0;  // calling threads, for the log
     // Dropped frames: the frame before a gap in display times. Its sample may
     // not exist yet when the gap is seen, so its id waits in m_dropIds.

@@ -1336,8 +1336,7 @@ void pagePacing(App& a, float width) {
         } else {
             const float x0 = ImGui::GetCursorPosX(), c1 = x0 + inner * 0.52f, c2 = x0 + inner * 0.68f,
                         c3 = x0 + inner * 0.84f;
-            int di = 0;  // index into p.dropMs, in row order
-            auto row = [&](const char* label, const float v[2], bool head = false) {
+            auto row = [&](const char* label, const float v[2], float d = 0, bool head = false) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(head ? kInkSoft : kInk));
                 ImGui::TextUnformatted(label);
                 char b[32];
@@ -1352,14 +1351,13 @@ void pagePacing(App& a, float width) {
                 ImGui::SameLine(c3);
                 if (head) ImGui::TextUnformatted("dropped (median)");
                 else {
-                    const float d = p.dropMs[di++];
                     if (std::isfinite(d)) { snprintf(b, sizeof(b), "%.2f ms", d); ImGui::TextUnformatted(b); }
                     else ImGui::TextUnformatted("-");
                 }
                 ImGui::PopStyleColor();
             };
             const float none[2] = {0, 0};
-            row("", none, true);
+            row("", none, 0, true);
             {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInk));
                 ImGui::TextUnformatted("Frames per second");
@@ -1377,12 +1375,13 @@ void pagePacing(App& a, float width) {
                 ImGui::TextUnformatted(b);
                 ImGui::PopStyleColor();
             }
-            row("Wait in xrWaitFrame", p.waitMs);
-            row("Release to display", p.leadMs);
-            row("Release to xrEndFrame", p.cpuMs);
-            row("GPU, xrBeginFrame to xrEndFrame", p.gpuMs);
-            row("Release to GPU done", p.doneMs);
-            row("GPU done to display", p.slackMs);
+            row("Wait in xrWaitFrame", p.waitMs, p.dropMs[0]);
+            row("Release to display", p.leadMs, p.dropMs[1]);
+            row("Release to xrEndFrame", p.cpuMs, p.dropMs[2]);
+            row("Release to GPU start", p.startMs, p.dropStartMs);
+            row("GPU, xrBeginFrame to xrEndFrame", p.gpuMs, p.dropMs[3]);
+            row("Release to GPU done", p.doneMs, p.dropMs[4]);
+            row("GPU done to display", p.slackMs, p.dropMs[5]);
             {
                 // Dropped frames: counts, not times (last 10 s, and since measuring started).
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(p.missed ? kOrange : kInk));
@@ -1399,11 +1398,26 @@ void pagePacing(App& a, float width) {
                 ImGui::TextUnformatted(b);
                 ImGui::PopStyleColor();
             }
+            // Odd frames: can stutter without a missed refresh.
+            static const char* const kOdd[4] = {"Display time handed in again", "Display time from another frame",
+                                                "View drawn for another time", "Uneven hand-in"};
+            for (int k = 0; k < 4; k++) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(p.oddWin[k] ? kOrange : kInk));
+                ImGui::TextUnformatted(kOdd[k]);
+                char b[32];
+                ImGui::SameLine(c1);
+                snprintf(b, sizeof(b), "%u", p.oddWin[k]);
+                ImGui::TextUnformatted(b);
+                ImGui::SameLine(c2);
+                snprintf(b, sizeof(b), "%llu", (unsigned long long)p.oddTotal[k]);
+                ImGui::TextUnformatted(b);
+                ImGui::PopStyleColor();
+            }
             ImGui::Dummy(ImVec2(0, S(4)));
             if (!p.haveDisplayTime)
                 softText("The headset runtime can't share its display times, so the rows that end at display are unknown.");
             else
-                softText("Dropped (median): the median of the last 100 frames just before a missed refresh. Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases. For dropped frames the second column is the total since measuring started.");
+                softText("Dropped (median): the median of the last 100 frames just before a missed refresh. Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases. For dropped frames and the four counts below it, the first column is these 10 s and the second the total since measuring started. Those four can stutter without a missed refresh: the same display time handed in again, another frame's display time handed in, the view drawn for a different time than the frame is for, or frames handed in unevenly.");
         }
     }
     endCard(card);

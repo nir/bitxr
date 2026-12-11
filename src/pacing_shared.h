@@ -36,6 +36,12 @@ struct PacingShared {
     uint32_t dropFrames;           // how many frames these means cover
     float dropFps;                 // 1000 / median release-to-release time
     float dropMs[6];               // wait, lead, cpu, gpu, done, slack, as above
+    float startMs[2];              // release -> GPU reaches the frame (estimate)
+    float dropStartMs;
+    // Odd frames that need no missed refresh to show as a stutter: counts in
+    // the window and since measuring started.
+    uint32_t oddWin[4];            // repeated display time, display time not this frame's, view time off, uneven hand-in
+    uint64_t oddTotal[4];
 };
 
 }  // namespace bitxr

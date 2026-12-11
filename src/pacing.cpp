@@ -72,6 +72,9 @@ void Pacing::reset() {
     m_haveCur = m_haveBegun = false;
     m_dropIds.clear();
     m_drop.clear();
+    m_prevSubmitXr = m_prevEndQpc = m_locateRender = m_locateOther = 0;
+    m_odd.clear();
+    for (auto& n : m_oddTotal) n = 0;
     m_overlap = 0;
     m_pending.clear();
     m_prevRelease = 0;
@@ -112,8 +115,9 @@ ComPtr<ID3D11Query> Pacing::query(D3D11_QUERY type) {
 // frame found to be dropped later also gets a dropped line, with its id.
 void Pacing::logFrame(const char* kind, const Sample& s) {
     logf("pacing: %s frame %llu: since last release %.2f ms, wait %.2f ms, release to display %.2f ms, "
-         "release to xrEndFrame %.2f ms, GPU %.2f ms, release to GPU done %.2f ms, GPU done to display %.2f ms",
-         kind, (unsigned long long)s.id, s.interval, s.wait, s.lead, s.cpu, s.gpu, s.done, s.slack);
+         "release to xrEndFrame %.2f ms, release to GPU start %.2f ms, GPU %.2f ms, release to GPU done %.2f ms, "
+         "GPU done to display %.2f ms",
+         kind, (unsigned long long)s.id, s.interval, s.wait, s.lead, s.cpu, s.start, s.gpu, s.done, s.slack);
 }
 
 void Pacing::addDrop(const Sample& s) {
@@ -162,6 +166,7 @@ void Pacing::onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int6
     m_cur.call = callQpc;
     m_cur.id = ++m_waitSeq;
     m_cur.release = releaseQpc;
+    m_cur.displayXr = displayXr;
     if (m_prevRelease) m_cur.interval = releaseQpc - m_prevRelease;
     m_prevRelease = releaseQpc;
     int64_t q = 0;
@@ -191,8 +196,45 @@ void Pacing::onBegin(ID3D11DeviceContext* imm, int64_t qpc) {
     }
 }
 
-void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc) {
+void Pacing::onLocate(int64_t displayXr) {
     if (!m_on) return;
+    m_tidLocate = GetCurrentThreadId();
+    (m_tidLocate == m_tidBegin ? m_locateRender : m_locateOther) = displayXr;
+}
+
+void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr) {
+    if (!m_on) return;
+    // Odd frames, judged as each is handed in.
+    if (m_period > 0 && submitXr) {
+        const double per = double(m_period);
+        const uint64_t at = nowMs();
+        auto odd = [&](int kind, const char* what, double v) {
+            m_odd.emplace_back(at, kind);
+            m_oddTotal[kind]++;
+            if (m_oddLogged < 20) {
+                m_oddLogged++;
+                logf("pacing: odd frame %llu: %s (%.2f)", (unsigned long long)(m_haveBegun ? m_begun.id : 0), what, v);
+            }
+        };
+        if (m_prevSubmitXr) {
+            const double steps = double(submitXr - m_prevSubmitXr) / per;
+            if (steps < 0.5) odd(0, "display time handed in again or earlier, refreshes", steps);
+        }
+        // A skipped refresh moves VD's own times too (counted as dropped);
+        // here only a time other than the one VD gave this frame counts.
+        if (m_haveBegun && m_begun.displayXr && submitXr != m_begun.displayXr)
+            odd(1, "display time not the one given for this frame, refreshes", double(submitXr - m_begun.displayXr) / per);
+        const int64_t located = m_locateRender ? m_locateRender : m_locateOther;
+        if (located && std::fabs(double(submitXr - located)) > per * 0.5)
+            odd(2, "view drawn for another time than handed in, ms", double(located - submitXr) / 1e6);
+        m_locateRender = m_locateOther = 0;
+        if (m_prevEndQpc) {
+            const double gap = ms(qpc - m_prevEndQpc), perMs = per / 1e6;
+            if (gap < perMs * 0.5 || gap > perMs * 1.5) odd(3, "uneven hand-in, ms since the last xrEndFrame", gap);
+        }
+        m_prevSubmitXr = submitXr;
+        m_prevEndQpc = qpc;
+    }
     m_tidEnd = GetCurrentThreadId();
     if (m_haveBegun) {
         Frame& f = m_begun;
@@ -232,7 +274,7 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
         m_gq[!gpu ? (!f.begin ? 6 : f.noContext ? 5 : 0) : !ready ? 3 : dj.Disjoint || !dj.Frequency ? 2 : te < tb ? 4 : 1]++;
         gpu = gpu && ready && !dj.Disjoint && dj.Frequency && te >= tb;
 
-        Sample s{now, f.id, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN};
+        Sample s{now, f.id, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN, kNaN};
         if (f.interval > 0) s.interval = (float)ms(f.interval);
         if (f.call && f.release) s.wait = (float)ms(f.release - f.call);
         if (f.release && f.displayQpc) s.lead = (float)ms(f.displayQpc - f.release);
@@ -254,7 +296,10 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
             const double offset = std::max(m_offCur, m_offPrev);
             if (offset > -1e299) {
                 const double doneCpu = ge + offset;  // CPU ms
-                if (f.release) s.done = (float)(doneCpu - ms(f.release));
+                if (f.release) {
+                    s.done = (float)(doneCpu - ms(f.release));
+                    s.start = (float)(gb + offset - ms(f.release));  // the GPU reached xrBeginFrame's timestamp
+                }
                 if (f.displayQpc) s.slack = (float)(ms(f.displayQpc) - doneCpu);
             }
         }
@@ -269,6 +314,7 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
     }
     while (!m_samples.empty() && now - m_samples.front().atMs > kWindowMs) m_samples.pop_front();
     while (!m_misses.empty() && now - m_misses.front().first > kWindowMs) m_misses.pop_front();
+    while (!m_odd.empty() && now - m_odd.front().first > kWindowMs) m_odd.pop_front();
 }
 
 void Pacing::summarize(uint64_t now, bool log, bool publish) {
@@ -289,6 +335,8 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
     const double span = m_samples.size() > 1 ? double(m_samples.back().atMs - m_samples.front().atMs) / 1000.0 : 0.0;
     p.fps = span > 0.5 ? float(double(m_samples.size() - 1) / span) : 0.0f;
     for (auto& [t, n] : m_misses) p.missed += n;
+    for (auto& [t, k] : m_odd) p.oddWin[k]++;
+    for (int k = 0; k < 4; k++) p.oddTotal[k] = m_oddTotal[k];
     p.missedTotal = m_missedTotal;
     p.framesTotal = m_framesTotal;
     two(&Sample::wait, true, p.waitMs);
@@ -297,6 +345,7 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
     two(&Sample::gpu, false, p.gpuMs);
     two(&Sample::done, false, p.doneMs);
     two(&Sample::slack, true, p.slackMs);
+    two(&Sample::start, false, p.startMs);
     p.haveDisplayTime = std::isfinite(p.leadMs[0]);
     p.haveGpu = std::isfinite(p.gpuMs[0]);
     {
@@ -314,6 +363,7 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
         p.dropMs[3] = mean(&Sample::gpu);
         p.dropMs[4] = mean(&Sample::done);
         p.dropMs[5] = mean(&Sample::slack);
+        p.dropStartMs = mean(&Sample::start);
     }
     {
         float iv[2];
@@ -341,12 +391,16 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
              p.refreshHz, p.fps, p.frameFps[0], p.frameFps[1], p.frames, p.missed, (unsigned long long)p.missedTotal, p.waitMs[0], p.waitMs[1],
              p.leadMs[0], p.leadMs[1], p.cpuMs[0], p.cpuMs[1], p.gpuMs[0], p.gpuMs[1], p.doneMs[0], p.doneMs[1],
              p.slackMs[0], p.slackMs[1], m_gq[1], m_gq[0], m_gq[2], m_gq[3], m_gq[4], m_gq[5], m_gq[6], m_overlap);
-        logf("pacing: threads calling xrWaitFrame %u, xrBeginFrame %u, xrEndFrame %u", m_tidWait, m_tidBegin, m_tidEnd);
+        logf("pacing: threads calling xrWaitFrame %u, xrBeginFrame %u, xrEndFrame %u, xrLocateViews (last) %u", m_tidWait,
+             m_tidBegin, m_tidEnd, m_tidLocate);
         if (p.dropFrames)
             logf("pacing: frames before a missed refresh (median of the last %u): wait %.2f ms, release to display "
                  "%.2f ms, release to xrEndFrame %.2f ms, GPU %.2f ms, release to GPU done %.2f ms, GPU done to "
                  "display %.2f ms",
                  p.dropFrames, p.dropMs[0], p.dropMs[1], p.dropMs[2], p.dropMs[3], p.dropMs[4], p.dropMs[5]);
+        logf("pacing: odd frames these 10 s: %u display time repeated, %u display time not this frame's, %u view time off, %u uneven "
+             "hand-in", p.oddWin[0], p.oddWin[1], p.oddWin[2], p.oddWin[3]);
+        m_oddLogged = 0;
         for (auto& n : m_gq) n = 0;
         m_overlap = 0;
     }
