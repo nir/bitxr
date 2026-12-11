@@ -22,6 +22,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <thread>
+#include <chrono>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -130,6 +132,17 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
     // (a missed frame, for [pacing]).
     static int64_t display = 1000000000;
     static int n = 0;
+    // BITXR_HARNESS_REALTIME: block like a runtime, until the next period
+    // boundary (for [pacing] wait_shift_ms, whose early release needs a wait
+    // that takes time).
+    static const bool realtime = getenv("BITXR_HARNESS_REALTIME") != nullptr;
+    if (realtime) {
+        using namespace std::chrono;
+        static const auto t0 = steady_clock::now();
+        const auto period = nanoseconds(g_periodNs);
+        auto next = t0 + period * ((steady_clock::now() - t0) / period + 1);
+        std::this_thread::sleep_until(next);
+    }
     display += g_periodNs * (++n % 50 == 0 ? 2 : 1);
     st->predictedDisplayTime = display;
     g_lastDisplay = display;

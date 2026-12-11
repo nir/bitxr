@@ -99,6 +99,9 @@ struct Config {
     bool pacingOn = false;
     bool pacingLive = false;
     bool pacingRecord = false;  // every frame to pacing-*.csv next to the log
+    // Experiment (wait_shift.h): xrWaitFrame returns this many ms later (> 0)
+    // or earlier (< 0) than the runtime lets the app go. -10..10, 0 = off.
+    float pacingWaitShiftMs = 0;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;

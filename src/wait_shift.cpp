@@ -1,0 +1,260 @@
+#include "wait_shift.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+
+#include "log.h"
+
+namespace bitxr {
+
+namespace {
+
+int64_t qpcNow() {
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+
+}  // namespace
+
+WaitShift& WaitShift::get() {
+    static WaitShift s;
+    return s;
+}
+
+void WaitShift::setMs(float ms) {
+    if (!std::isfinite(ms)) ms = 0;
+    ms = std::clamp(ms, -10.0f, 10.0f);
+    float old = m_ms.exchange(ms);
+    if (old != ms) logf("pacing: wait shift %+.1f ms%s", ms, ms == 0 ? " (off)" : "");
+}
+
+// Sleeps until `deadline` (QPC) or until the worker is done, whichever comes
+// first: short high-resolution naps, then a spin for the last half millisecond.
+void WaitShift::napUntil(int64_t deadline, bool untilDone) {
+    thread_local HANDLE timer =
+        CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    const int64_t half = m_freq / 2000;  // 0.5 ms
+    for (;;) {
+        int64_t now = qpcNow();
+        if (now >= deadline || (untilDone && !m_busy.load(std::memory_order_acquire))) return;
+        int64_t left = deadline - now;
+        if (left > 2 * half) {
+            int64_t nap = std::min(left - half, half);
+            if (timer) {
+                LARGE_INTEGER due;
+                due.QuadPart = -(nap * 10000000 / m_freq);  // 100 ns units, relative
+                if (SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
+                    WaitForSingleObject(timer, 5);
+                    continue;
+                }
+            }
+            Sleep(0);
+        } else {
+            YieldProcessor();
+        }
+    }
+}
+
+void WaitShift::worker() {
+    std::unique_lock lock(m_mutex);
+    for (;;) {
+        m_cv.wait(lock, [&] { return m_job; });
+        m_job = false;
+        WaitFn next = m_next;
+        XrSession session = m_session;
+        XrFrameWaitInfo info = m_info;
+        bool hasInfo = m_hasInfo;
+        uint64_t seq = m_jobSeq;
+        lock.unlock();
+        XrFrameState st{XR_TYPE_FRAME_STATE};
+        XrResult res = next(session, hasInfo ? &info : nullptr, &st);
+        int64_t t = qpcNow();
+        lock.lock();
+        m_state = st;
+        m_res = res;
+        if (XR_SUCCEEDED(res)) {
+            m_last = st;
+            m_lastRelease = t;
+            m_haveLast = true;
+        }
+        if (m_pending) {  // the app was let go before this finished
+            m_pending = false;
+            m_beginRes[seq % 8] = res;
+            if (XR_SUCCEEDED(res)) {
+                m_pairs[m_pairNext] = {m_pendingDisplay, st.predictedDisplayTime};
+                m_pairNext = (m_pairNext + 1) % 8;
+                if (std::llabs(st.predictedDisplayTime - m_pendingDisplay) > 1000000) m_mismatch++;
+                m_earlyMs += double(t - m_pendingRelease) * 1000.0 / double(m_freq);
+            } else {
+                m_failed++;
+            }
+        }
+        m_doneSeq = seq;
+        m_busy.store(false, std::memory_order_release);
+        m_cv.notify_all();
+    }
+}
+
+XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* info, XrFrameState* state,
+                         int64_t* releaseQpc) {
+    if (!m_freq) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        m_freq = f.QuadPart;
+    }
+    const float shift = ms();
+    {
+        // A frame still on the worker (the app came back before the runtime let
+        // its last frame go): finish it first, the runtime takes one at a time.
+        std::unique_lock lock(m_mutex);
+        m_cv.wait(lock, [&] { return !m_busy.load(); });
+    }
+
+    if (shift >= 0 || !state) {
+        XrResult res = next(session, info, state);
+        int64_t t = qpcNow();
+        int64_t release = t;
+        if (XR_SUCCEEDED(res) && shift > 0) {
+            int64_t until = t + int64_t(double(shift) * double(m_freq) / 1000.0);
+            napUntil(until, false);
+            release = qpcNow();
+        }
+        std::lock_guard lock(m_mutex);
+        if (XR_SUCCEEDED(res)) {
+            if (state) {
+                m_last = *state;
+                m_lastRelease = t;
+                m_haveLast = true;
+            }
+            m_doneSeq = ++m_waitSeq;
+            m_beginRes[m_waitSeq % 8] = XR_SUCCESS;
+            if (shift > 0) {
+                m_frames++;
+                m_late++;
+                m_lateMs += double(release - t) * 1000.0 / double(m_freq);
+            }
+        }
+        *releaseQpc = release;
+        if (shift > 0) maybeLog(release);
+        return res;
+    }
+
+    // Earlier: the runtime's xrWaitFrame on the worker.
+    int64_t deadline;
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_started) {  // detached: a static's joinable thread would end the process at exit
+            std::thread([this] { worker(); }).detach();
+            m_started = true;
+        }
+        m_next = next;
+        m_session = session;
+        m_hasInfo = info != nullptr;
+        if (info) {
+            m_info = *info;
+            m_info.next = nullptr;
+        }
+        m_jobSeq = m_waitSeq + 1;
+        m_busy.store(true);
+        m_job = true;
+        const int64_t now = qpcNow();
+        const int64_t period = m_haveLast ? int64_t(double(m_last.predictedDisplayPeriod) * double(m_freq) / 1e9) : 0;
+        // Only from a recent release (the last frame, or one missed refresh).
+        if (m_haveLast && period > 0 && now - m_lastRelease < 3 * period)
+            deadline = m_lastRelease + period + int64_t(double(shift) * double(m_freq) / 1000.0);
+        else
+            deadline = INT64_MAX;
+    }
+    m_cv.notify_all();
+    if (deadline == INT64_MAX) {
+        std::unique_lock lock(m_mutex);
+        m_cv.wait(lock, [&] { return !m_busy.load(); });
+    } else {
+        napUntil(deadline, true);
+    }
+
+    std::lock_guard lock(m_mutex);
+    const int64_t t = qpcNow();
+    *releaseQpc = t;
+    m_frames++;
+    if (!m_busy.load()) {  // the runtime let it go first
+        XrResult res = m_res;
+        XrStructureType type = state->type;
+        void* chain = state->next;
+        *state = m_state;
+        state->type = type;
+        state->next = chain;
+        if (XR_SUCCEEDED(res)) {
+            m_doneSeq = ++m_waitSeq;
+            m_beginRes[m_waitSeq % 8] = XR_SUCCESS;
+        } else {
+            m_doneSeq = m_waitSeq;  // no frame for the app: no xrBeginFrame to come
+        }
+        m_runtimeFirst++;
+        maybeLog(t);
+        return res;
+    }
+    // Let go early, with the display time the runtime is expected to give.
+    ++m_waitSeq;
+    state->predictedDisplayTime = m_last.predictedDisplayTime + m_last.predictedDisplayPeriod;
+    state->predictedDisplayPeriod = m_last.predictedDisplayPeriod;
+    state->shouldRender = m_last.shouldRender;
+    m_pending = true;
+    m_pendingDisplay = state->predictedDisplayTime;
+    m_pendingRelease = t;
+    m_early++;
+    maybeLog(t);
+    return XR_SUCCESS;
+}
+
+XrResult WaitShift::beforeBegin() {
+    std::unique_lock lock(m_mutex);
+    if (m_beginSeq >= m_waitSeq) return XR_SUCCESS;  // more begins than waits: not ours to judge
+    const uint64_t k = ++m_beginSeq;
+    if (m_doneSeq >= k) return m_beginRes[k % 8];
+    const int64_t t0 = qpcNow();
+    m_cv.wait(lock, [&] { return m_doneSeq >= k; });
+    m_beginWaitMs += double(qpcNow() - t0) * 1000.0 / double(m_freq);
+    m_begins++;
+    return m_beginRes[k % 8];
+}
+
+int64_t WaitShift::displayFor(int64_t appDisplay) {
+    std::lock_guard lock(m_mutex);
+    for (const Pair& p : m_pairs)
+        if (p.app == appDisplay && p.runtime) return p.runtime;
+    return appDisplay;
+}
+
+void WaitShift::drain() {
+    std::unique_lock lock(m_mutex);
+    m_cv.wait(lock, [&] { return !m_busy.load(); });
+    m_pending = false;
+    m_beginSeq = m_waitSeq = m_doneSeq;
+    m_haveLast = false;
+}
+
+void WaitShift::maybeLog(int64_t now) {
+    if (!m_windowStart) m_windowStart = now;
+    if (now - m_windowStart < 10 * m_freq) return;
+    if (m_frames) {
+        const float shift = ms();
+        if (m_late)
+            logf("pacing: wait shift %+.1f ms these 10 s: %d frames held back, %.1f ms on average", shift, m_late,
+                 m_lateMs / m_late);
+        if (m_early || m_runtimeFirst)
+            logf("pacing: wait shift %+.1f ms these 10 s: %d frames let go early (%.1f ms before the runtime on "
+                 "average), %d let go by the runtime first, %d with a different display time from the runtime, %d "
+                 "failed; xrBeginFrame waited %d times, %.1f ms on average",
+                 shift, m_early, m_early ? m_earlyMs / m_early : 0.0, m_runtimeFirst, m_mismatch, m_failed, m_begins,
+                 m_begins ? m_beginWaitMs / m_begins : 0.0);
+    }
+    m_windowStart = now;
+    m_frames = m_early = m_runtimeFirst = m_mismatch = m_late = m_begins = m_failed = 0;
+    m_earlyMs = m_lateMs = m_beginWaitMs = 0;
+}
+
+}  // namespace bitxr

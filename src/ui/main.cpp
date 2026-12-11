@@ -639,6 +639,8 @@ void writeIni(App& a) {
     if (c.pacingOn != disk.pacingOn) writeKey(L"pacing", L"on", c.pacingOn ? "1" : "0");
     if (c.pacingLive != disk.pacingLive) writeKey(L"pacing", L"live", c.pacingLive ? "1" : "0");
     if (c.pacingRecord != disk.pacingRecord) writeKey(L"pacing", L"record", c.pacingRecord ? "1" : "0");
+    if (std::fabs(c.pacingWaitShiftMs - disk.pacingWaitShiftMs) > 1e-4f)
+        writeKey(L"pacing", L"wait_shift_ms", fmt("%.1f", c.pacingWaitShiftMs));
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1310,7 +1312,7 @@ void pagePacing(App& a, float width) {
     ImGui::TextUnformatted("Pacing");
     ImGui::PopFont();
     softText("Experimental. When DCS gets to start each frame, and how close each frame comes to missing the "
-             "headset's refresh. For now BitXR only measures; nothing about the frames changes.");
+             "headset's refresh. Nothing about the frames changes, except with the wait shift below.");
     const bool layerOn = a.reg.found && a.reg.enabled;
     divider(inner);
     if (switchRow("##pacingon", "Measure frame pacing",
@@ -1319,6 +1321,15 @@ void pagePacing(App& a, float width) {
         writeIni(a);
         a.status = c.pacingOn ? "Measuring frame pacing." : "Frame pacing is no longer measured.";
     }
+    divider(inner);
+    if (sliderRow(a, "Wait shift", "", "##waitshift", &c.pacingWaitShiftMs, -10.0f, 10.0f, "%+.1f ms", inner,
+                  layerOn)) {
+        c.pacingWaitShiftMs = std::round(c.pacingWaitShiftMs * 2) / 2;  // half milliseconds
+        a.pending = true;
+    }
+    softText("Test only. Lets DCS start each frame this much later (+) or earlier (-) than the headset tells it to. "
+             "Earlier: DCS gets the display time it would most likely get. 0 is normal. Works without measuring; "
+             "the log notes what it did every 10 seconds.");
     divider(inner);
     if (switchRow("##pacingrec", "Record every frame",
                   "Every frame's timings to a pacing-<date>.csv file in the BitXR folder, for finding stutters "

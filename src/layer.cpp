@@ -36,6 +36,7 @@
 #include "gpu.h"
 #include "log.h"
 #include "pacing.h"
+#include "wait_shift.h"
 #include "vrs.h"
 
 namespace bitxr {
@@ -223,6 +224,7 @@ XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
         Vrs::get().shutdown();
         Pacing::get().setDevice(nullptr);
     }
+    WaitShift::get().drain();
     logf("session %p destroyed", (void*)session);
     return g.next.DestroySession(session);
 }
@@ -367,6 +369,7 @@ void applyLiveConfig(const Config& n) {
     c.apps = apps;
     Vrs::get().configure(c);
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
+    WaitShift::get().setMs(c.pacingWaitShiftMs);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -386,6 +389,8 @@ void applyLiveConfig(const Config& n) {
 }
 
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {
+    // [pacing] wait_shift_ms < 0: this frame's runtime xrWaitFrame may still be running.
+    if (XrResult w = WaitShift::get().beforeBegin(); XR_FAILED(w)) return w;
     XrResult res = g.next.BeginFrame(session, info);
     if (XR_SUCCEEDED(res)) {
         LARGE_INTEGER t;
@@ -410,17 +415,18 @@ bool xrTimeToQpc(int64_t xrTime, int64_t* qpc) {
     return true;
 }
 
-// Unchanged for the app; with [pacing] on, the time it was held and the
-// runtime's predicted display time are recorded.
+// Unchanged for the app unless [pacing] wait_shift_ms moves when it returns
+// (wait_shift.h); with [pacing] on, the time it was held and the predicted
+// display time it got are recorded.
 XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* info, XrFrameState* state) {
-    LARGE_INTEGER t0, t1;
+    LARGE_INTEGER t0;
     QueryPerformanceCounter(&t0);
-    XrResult res = g.next.WaitFrame(session, info, state);
-    QueryPerformanceCounter(&t1);
+    int64_t release = 0;
+    XrResult res = WaitShift::get().wait(g.next.WaitFrame, session, info, state, &release);
     if (XR_SUCCEEDED(res) && state) {
         std::lock_guard lock(g.mutex);
         if (Pacing::get().on())
-            Pacing::get().onWait(t0.QuadPart, t1.QuadPart, state->predictedDisplayTime, state->predictedDisplayPeriod);
+            Pacing::get().onWait(t0.QuadPart, release, state->predictedDisplayTime, state->predictedDisplayPeriod);
     }
     return res;
 }
@@ -715,7 +721,14 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             }
         }
     }
-    return g.next.EndFrame(session, rewritten ? &rewrite.info : frameEndInfo);
+    // [pacing] wait_shift_ms < 0: a frame let go early hands in the runtime's own display time.
+    const XrFrameEndInfo* out = rewritten ? &rewrite.info : frameEndInfo;
+    if (int64_t d = WaitShift::get().displayFor(out->displayTime); d != out->displayTime) {
+        XrFrameEndInfo fixed = *out;
+        fixed.displayTime = d;
+        return g.next.EndFrame(session, &fixed);
+    }
+    return g.next.EndFrame(session, out);
 }
 
 XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
@@ -825,6 +838,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     logf("pacing: runtime %s convert display times to QPC", g.next.ConvertTimeToQpc ? "can" : "can't");
     Pacing::get().setToQpc(xrTimeToQpc);
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
+    WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);
     if (!ok) {
         logf("could not resolve next-layer functions; passthrough");
         g.active = false;
