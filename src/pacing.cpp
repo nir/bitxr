@@ -236,11 +236,12 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
 void Pacing::summarize(uint64_t now, bool log, bool publish) {
     std::vector<float> v;
     v.reserve(m_samples.size());
-    auto two = [&](float Sample::*m, bool, float out[2]) {
+    // [1] is the bad end: p95, or p5 where short is bad (less slack).
+    auto two = [&](float Sample::*m, bool lowIsBad, float out[2]) {
         v.clear();
         for (auto& s : m_samples) v.push_back(s.*m);
         out[0] = pct(v, 0.5);
-        out[1] = pct(v, 0.95);
+        out[1] = pct(v, lowIsBad ? 0.05 : 0.95);
     };
     PacingShared p = {};
     p.version = 1;
@@ -252,7 +253,7 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
     for (auto& [t, n] : m_misses) p.missed += n;
     p.missedTotal = m_missedTotal;
     p.framesTotal = m_framesTotal;
-    two(&Sample::wait, false, p.waitMs);
+    two(&Sample::wait, true, p.waitMs);
     two(&Sample::lead, true, p.leadMs);
     two(&Sample::cpu, false, p.cpuMs);
     two(&Sample::gpu, false, p.gpuMs);
@@ -278,7 +279,7 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
         m_shm->seq = seq + 2;
     }
     if (log) {
-        logf("pacing: %.0f Hz, %.1f fps (median %.1f, p95 %.1f), %u frames, %u dropped (%llu in all); median / p95: "
+        logf("pacing: %.0f Hz, %.1f fps (median %.1f, p95 %.1f), %u frames, %u dropped (%llu in all); median / p95 (p5 for the wait and the times to display): "
              "wait in xrWaitFrame %.2f / %.2f ms, release to display %.2f / %.2f ms, release to xrEndFrame "
              "%.2f / %.2f ms, GPU xrBeginFrame to xrEndFrame %.2f / %.2f ms, release to GPU done %.2f / %.2f ms, "
              "GPU done to display %.2f / %.2f ms; GPU queries: %u ready, %u none, %u disjoint, %u timed out, "

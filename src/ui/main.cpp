@@ -1335,7 +1335,7 @@ void pagePacing(App& a, float width) {
                            : "Start DCS to see live numbers.");
         } else {
             const float x0 = ImGui::GetCursorPosX(), c1 = x0 + inner * 0.62f, c2 = x0 + inner * 0.82f;
-            auto row = [&](const char* label, const float v[2], bool head = false) {
+            auto row = [&](const char* label, const float v[2], bool head = false, bool p5 = false) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(head ? kInkSoft : kInk));
                 ImGui::TextUnformatted(label);
                 char b[32];
@@ -1345,7 +1345,7 @@ void pagePacing(App& a, float width) {
                 else ImGui::TextUnformatted("-");
                 ImGui::SameLine(c2);
                 if (head) ImGui::TextUnformatted("p95");
-                else if (std::isfinite(v[1])) { snprintf(b, sizeof(b), "%.2f ms", v[1]); ImGui::TextUnformatted(b); }
+                else if (std::isfinite(v[1])) { snprintf(b, sizeof(b), p5 ? "%.2f ms (p5)" : "%.2f ms", v[1]); ImGui::TextUnformatted(b); }
                 else ImGui::TextUnformatted("-");
                 ImGui::PopStyleColor();
             };
@@ -1364,12 +1364,12 @@ void pagePacing(App& a, float width) {
                 ImGui::TextUnformatted(b);
                 ImGui::PopStyleColor();
             }
-            row("Wait in xrWaitFrame", p.waitMs);
-            row("Release to display", p.leadMs);
+            row("Wait in xrWaitFrame", p.waitMs, false, true);
+            row("Release to display", p.leadMs, false, true);
             row("Release to xrEndFrame", p.cpuMs);
             row("GPU, xrBeginFrame to xrEndFrame", p.gpuMs);
             row("Release to GPU done", p.doneMs);
-            row("GPU done to display", p.slackMs);
+            row("GPU done to display", p.slackMs, false, true);
             {
                 // Dropped frames: counts, not times (last 10 s, and since measuring started).
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(p.missed ? kOrange : kInk));
@@ -1387,7 +1387,7 @@ void pagePacing(App& a, float width) {
             if (!p.haveDisplayTime)
                 softText("The headset runtime can't share its display times, so the rows that end at display are unknown.");
             else
-                softText("Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases, so its p95 is the slow frames. For dropped frames the second column is the total since measuring started.");
+                softText("(p5): where shorter is worse, the worst 5% is the p5. Release is when xrWaitFrame returns; display is when the headset runtime plans to show the frame. Frames per second comes from the time between releases, so its p95 is the slow frames. For dropped frames the second column is the total since measuring started.");
         }
     }
     endCard(card);

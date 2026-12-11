@@ -21,7 +21,8 @@ struct PacingShared {
     uint32_t missed;               // refreshes missed in the window
     uint64_t missedTotal;          // since pacing was turned on
     uint64_t framesTotal;
-    // Over the window, ms: [0] median, [1] 95th percentile.
+    // Over the window, ms: [0] median, [1] the bad end: 95th percentile, or the
+    // 5th for waitMs, leadMs and slackMs (where short is bad).
     float waitMs[2];               // time the app was held in xrWaitFrame
     float leadMs[2];               // release -> predicted display time (head start)
     float cpuMs[2];                // release -> xrEndFrame (the app's CPU frame)
