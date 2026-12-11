@@ -107,12 +107,17 @@ ComPtr<ID3D11Query> Pacing::query(D3D11_QUERY type) {
     return q;
 }
 
-void Pacing::addDrop(const Sample& s) {
-    // One line per dropped frame, to compare with the 10 s medians (the log
-    // is written by a background thread).
-    logf("pacing: dropped frame %llu: since last release %.2f ms, wait %.2f ms, release to display %.2f ms, "
+// One line per frame: every dropped frame, and one ordinary frame a second to
+// compare them with (the log is written by a background thread). A sampled
+// frame found to be dropped later also gets a dropped line, with its id.
+void Pacing::logFrame(const char* kind, const Sample& s) {
+    logf("pacing: %s frame %llu: since last release %.2f ms, wait %.2f ms, release to display %.2f ms, "
          "release to xrEndFrame %.2f ms, GPU %.2f ms, release to GPU done %.2f ms, GPU done to display %.2f ms",
-         (unsigned long long)s.id, s.interval, s.wait, s.lead, s.cpu, s.gpu, s.done, s.slack);
+         kind, (unsigned long long)s.id, s.interval, s.wait, s.lead, s.cpu, s.gpu, s.done, s.slack);
+}
+
+void Pacing::addDrop(const Sample& s) {
+    logFrame("dropped", s);
     m_drop.push_back(s);
     while (m_drop.size() > 100) m_drop.pop_front();
 }
@@ -251,6 +256,7 @@ void Pacing::collect(ID3D11DeviceContext* imm) {
             }
         }
         m_samples.push_back(s);
+        if (f.id && f.id % 72 == 0) logFrame("sample", s);
         if (auto d = std::find(m_dropIds.begin(), m_dropIds.end(), f.id); f.id && d != m_dropIds.end()) {
             addDrop(s);
             m_dropIds.erase(d);

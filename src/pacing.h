@@ -95,6 +95,7 @@ private:
     std::deque<uint64_t> m_dropIds;
     std::deque<Sample> m_drop;  // last 100
     void addDrop(const Sample& s);
+    void logFrame(const char* kind, const Sample& s);
     uint64_t m_lastPublish = 0, m_lastLog = 0;
     void* m_shmHandle = nullptr;
     PacingShared* m_shm = nullptr;
