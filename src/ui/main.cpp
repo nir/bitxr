@@ -1406,39 +1406,13 @@ void pagePtt(App& a, float width) {
              "PTT\" to that same key and you are good to go.");
     divider(inner);
     if (switchRow("##ptt", "Use push-to-talk with VR controllers",
-                  "Turn this on if you use SRS and fly with VR controllers.", c.ptt, inner, layerOn)) {
+                  "Turn this on if you use SRS and fly with VR controllers. You also need to enable it for each aircraft "
+                  "below.", c.ptt, inner, layerOn)) {
         c.ptt = !c.ptt;
         writeIni(a);
         a.status = !c.ptt  ? "Push-to-talk is off."
                    : a.dcs ? "Push-to-talk is on. If nothing shows here in VR, restart DCS."
                            : "Push-to-talk is on. Start DCS to use it.";
-    }
-    divider(inner);
-    {
-        // The key, with a badge that lights up while it is held down.
-        const bool pressed = live && s->keyDown;
-        const char *on = "PRESSED", *off = "RELEASED";
-        const float bw = std::max(badgeWidth(on), badgeWidth(off)), kw = S(140), gap = S(12);
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - bw - kw - gap - S(24));
-        ImGui::PushFont(g_bodyBold);
-        ImGui::TextUnformatted("Designated keyboard key");
-        ImGui::PopFont();
-        softText("Set \"Push To Talk - PTT\" in SRS to the same key. Choose one you don't use in DCS.");
-        ImGui::PopTextWrapPos();
-        ImVec2 after = ImGui::GetCursorScreenPos();
-        const float kh = ImGui::GetFrameHeight();
-        ImGui::PushFont(g_small);
-        const float bh = ImGui::GetFontSize() + S(12);
-        ImGui::PopFont();
-        badge(ImVec2(p.x + inner - kw - gap - bw, p.y + S(4) + (kh - bh) * 0.5f), pressed ? on : off,
-              pressed ? kPeach : kGrey, pressed ? rgb(255, 255, 255) : kGreyText, bw);
-        if (keyPicker("##pttkey", c.pttKey, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
-            writeIni(a);
-            a.status = "Set push-to-talk in SRS to " + c.pttKey + " as well.";
-        }
-        ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(4) + kh)));
-        ImGui::Dummy(ImVec2(0, 0));
     }
     divider(inner);
     {
@@ -1490,6 +1464,33 @@ void pagePtt(App& a, float width) {
             a.status = std::string("Push-to-talk is ") + (onHere ? "off" : "on") + " in the " + profile + ".";
         }
         ImGui::SetCursorScreenPos(after);
+        ImGui::Dummy(ImVec2(0, 0));
+    }
+    divider(inner);
+    {
+        // The key, with a badge that lights up while it is held down.
+        const bool pressed = live && s->keyDown;
+        const char *on = "PRESSED", *off = "RELEASED";
+        const float bw = std::max(badgeWidth(on), badgeWidth(off)), kw = S(140), gap = S(12);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - bw - kw - gap - S(24));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted("Designated keyboard key");
+        ImGui::PopFont();
+        softText("Set \"Push To Talk - PTT\" in SRS to the same key. Choose one you don't use in DCS.");
+        ImGui::PopTextWrapPos();
+        ImVec2 after = ImGui::GetCursorScreenPos();
+        const float kh = ImGui::GetFrameHeight();
+        ImGui::PushFont(g_small);
+        const float bh = ImGui::GetFontSize() + S(12);
+        ImGui::PopFont();
+        badge(ImVec2(p.x + inner - kw - gap - bw, p.y + S(4) + (kh - bh) * 0.5f), pressed ? on : off,
+              pressed ? kPeach : kGrey, pressed ? rgb(255, 255, 255) : kGreyText, bw);
+        if (keyPicker("##pttkey", c.pttKey, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
+            writeIni(a);
+            a.status = "Set push-to-talk in SRS to " + c.pttKey + " as well.";
+        }
+        ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(4) + kh)));
         ImGui::Dummy(ImVec2(0, 0));
     }
     endCard(card);
