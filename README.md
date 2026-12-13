@@ -85,7 +85,8 @@ developed on a Quest 3 with Virtual Desktop.
 
 ## For the curious
 
-All settings live in `%LOCALAPPDATA%\BitXR\bitxr.ini`. The settings app
+All settings live in `%LOCALAPPDATA%\BitXR\bitxr.ini`, and those of
+push-to-talk in `push-to-talk.ini` next to it. The settings app
 covers the ones most pilots need; [bitxr.ini.example](bitxr.ini.example)
 explains the rest. How BitXR works, how to build it and its diagnostic tools
 are in the [technical notes](docs/TECHNICAL.md).

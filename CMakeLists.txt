@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(bitxr VERSION 0.4.6 LANGUAGES C CXX)
+project(bitxr VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -78,6 +78,8 @@ add_library(bitxr SHARED
   src/wait_shift.cpp
   src/display_shift.cpp
   src/dump.cpp
+  src/ptt.cpp
+  src/dcs_binding.cpp
   src/d3d11_offsets.c
   src/bitxr.def
   ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc
@@ -88,7 +90,7 @@ target_compile_definitions(bitxr PRIVATE
   WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
   BITXR_VERSION="${PROJECT_VERSION}")
 target_compile_options(bitxr PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive-> /utf-8)
-target_link_libraries(bitxr PRIVATE minhook d3d11 dxgi dxguid windowscodecs ole32 ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
+target_link_libraries(bitxr PRIVATE minhook d3d11 dxgi dxguid windowscodecs ole32 shell32 user32 ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
 
 # --- Dear ImGui (MIT), for the settings app.
 FetchContent_Declare(imgui

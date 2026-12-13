@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,14 @@ struct Config {
     // from VD's display times, plus this many ms, instead of VD's own display
     // time. -10..10, 0 = off (VD's times pass through; the clock learns).
     float pacingDisplayShiftMs = 0;
+    // Push-to-talk from the VR controllers ([ptt], live): while the aircraft's
+    // "COMM Push to talk (VOIP)" buttons are held, hold down this keyboard key.
+    bool ptt = false;
+    std::string pttKey = "Space";  // a kPttKeys name (ptt_shared.h)
+    // On or off for each aircraft ([ptt.aircraft], by the name of its bindings
+    // folder in DCS); off for those not listed. On from the start: aircraft in
+    // which SRS is known not to hear DCS's own push-to-talk.
+    std::map<std::string, bool> pttAircraft = {{"SpitfireLFMkIX", true}, {"FW-190A8", true}, {"FW-190D9", true}};
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;
@@ -118,8 +127,11 @@ Config loadConfig();
 
 bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName);
 
-// Path of the ini that loadConfig() reads.
+// Paths of the inis that loadConfig() reads: bitxr.ini, and the push-to-talk
+// settings, which are in a file of their own so that installs, which replace
+// bitxr.ini, leave them alone.
 std::wstring configPath();
+std::wstring pttConfigPath();
 
 // Watches the ini on a background thread (directory change notifications,
 // no polling) and re-parses it after a short debounce. The render thread

@@ -10,6 +10,7 @@
 //   xrCreateSwapchain                  track colour swapchain images
 //   xrAcquire/ReleaseSwapchainImage    with vrs_debug, tint the image by rate before release
 //   xrLocateViews                      eye centres from the FOV, for the VRS rings
+//   xrSyncActions                      with [ptt] on, watch the controller buttons (ptt.h)
 //   xrEndFrame                         per-eye image size from the projection views;
 //                                      refresh the shading-rate images; downsample; stats
 
@@ -38,6 +39,7 @@
 #include "pacing.h"
 #include "display_shift.h"
 #include "wait_shift.h"
+#include "ptt.h"
 #include "vrs.h"
 
 namespace bitxr {
@@ -66,6 +68,12 @@ struct Next {
     // Only when the runtime has XR_KHR_win32_convert_performance_counter_time
     // (bitxr enables it at instance creation if it can), for [pacing].
     PFN_xrConvertTimeToWin32PerformanceCounterKHR ConvertTimeToQpc = nullptr;
+    // Push-to-talk.
+    PFN_xrCreateAction CreateAction = nullptr;
+    PFN_xrDestroyAction DestroyAction = nullptr;
+    PFN_xrDestroyActionSet DestroyActionSet = nullptr;
+    PFN_xrSuggestInteractionProfileBindings SuggestInteractionProfileBindings = nullptr;
+    PFN_xrSyncActions SyncActions = nullptr;
 };
 
 // ---------------------------------------------------------------- state
@@ -206,6 +214,7 @@ void destroyOutput(Session* s, Swapchain& sc) {
 }
 
 XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
+    ptt::onDestroySession();
     {
         std::lock_guard lock(g.mutex);
         auto it = g.sessions.find(session);
@@ -372,6 +381,7 @@ void applyLiveConfig(const Config& n) {
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     WaitShift::get().setMs(c.pacingWaitShiftMs);
     DisplayShift::get().setMs(c.pacingDisplayShiftMs);
+    ptt::configure(c.ptt, c.pttKey, c.pttAircraft);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -740,8 +750,40 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     return g.next.EndFrame(session, out);
 }
 
+// Push-to-talk (ptt.h) only watches these five: what the app asks for goes to the
+// runtime unchanged.
+XrResult XRAPI_CALL hook_xrCreateAction(XrActionSet set, const XrActionCreateInfo* info, XrAction* action) {
+    XrResult res = g.next.CreateAction(set, info, action);
+    if (XR_SUCCEEDED(res)) ptt::onCreateAction(set, info, *action);
+    return res;
+}
+
+XrResult XRAPI_CALL hook_xrDestroyAction(XrAction action) {
+    ptt::onDestroyAction(action);
+    return g.next.DestroyAction(action);
+}
+
+XrResult XRAPI_CALL hook_xrDestroyActionSet(XrActionSet set) {
+    ptt::onDestroyActionSet(set);
+    return g.next.DestroyActionSet(set);
+}
+
+XrResult XRAPI_CALL hook_xrSuggestInteractionProfileBindings(XrInstance instance,
+                                                             const XrInteractionProfileSuggestedBinding* suggested) {
+    XrResult res = g.next.SuggestInteractionProfileBindings(instance, suggested);
+    if (XR_SUCCEEDED(res)) ptt::onSuggestBindings(suggested);
+    return res;
+}
+
+XrResult XRAPI_CALL hook_xrSyncActions(XrSession session, const XrActionsSyncInfo* info) {
+    XrResult res = g.next.SyncActions(session, info);
+    if (XR_SUCCEEDED(res)) ptt::onSync(session, info, res);
+    return res;
+}
+
 XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
     g.watcher.stop();
+    ptt::shutdown();
     {
         std::lock_guard lock(g.mutex);
         g.swapchains.clear();
@@ -776,6 +818,11 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
     BITXR_HOOK(BeginFrame)
     BITXR_HOOK(LocateViews)
     BITXR_HOOK(WaitFrame)
+    BITXR_HOOK(CreateAction)
+    BITXR_HOOK(DestroyAction)
+    BITXR_HOOK(DestroyActionSet)
+    BITXR_HOOK(SuggestInteractionProfileBindings)
+    BITXR_HOOK(SyncActions)
 #undef BITXR_HOOK
     return res;
 }
@@ -840,6 +887,11 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     BITXR_NEXT(BeginFrame)
     BITXR_NEXT(LocateViews)
     BITXR_NEXT(WaitFrame)
+    BITXR_NEXT(CreateAction)
+    BITXR_NEXT(DestroyAction)
+    BITXR_NEXT(DestroyActionSet)
+    BITXR_NEXT(SuggestInteractionProfileBindings)
+    BITXR_NEXT(SyncActions)
 #undef BITXR_NEXT
     if (appHasExt || addedExt)
         nextGipa(*instance, "xrConvertTimeToWin32PerformanceCounterKHR",
@@ -854,6 +906,8 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
         g.active = false;
         return res;
     }
+    ptt::init(*instance, nextGipa);
+    ptt::configure(g.cfg.ptt, g.cfg.pttKey, g.cfg.pttAircraft);
     g.seenConfigGen = 0;
     g.watcher.start(g.cfg);
     return res;

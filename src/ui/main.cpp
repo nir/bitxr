@@ -9,7 +9,7 @@
 //
 // Test overrides: BITXR_CONFIG (ini path), BITXR_LOG (log path),
 // BITXR_UI_REGKEY (registry key under HKCU). Command line:
-//   bitxr_ui.exe [--page home|geometry|ssao|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
+//   bitxr_ui.exe [--page home|geometry|ssao|ptt|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
 
 #include <windows.h>
 #include <d3d11.h>
@@ -33,8 +33,10 @@
 
 #include "../config.h"
 #include "../log.h"
+#include "../dcs_binding.h"
 #include "../mask.h"
 #include "../pacing_shared.h"
+#include "../ptt_shared.h"
 #include "install.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -148,6 +150,9 @@ uint64_t fileTime(const std::wstring& path) {
     return (uint64_t(d.ftLastWriteTime.dwHighDateTime) << 32) | d.ftLastWriteTime.dwLowDateTime;
 }
 
+// Changes when either ini does.
+uint64_t settingsTime() { return fileTime(iniPath()) + fileTime(pttConfigPath()); }
+
 // DCS's options.lua (Saved Games\DCS or DCS.openbeta, the newer one), and its
 // upscaling setting: "OFF", or the upscaler (with one, DCS renders the 3D world
 // smaller than the eye size, and BitXR has no effect).
@@ -204,6 +209,21 @@ std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end(
 
 void writeKey(const wchar_t* section, const wchar_t* key, const std::string& value) {
     WritePrivateProfileStringW(section, key, widen(value).c_str(), iniPath().c_str());
+}
+
+// Push-to-talk's own ini, made with its first change.
+void writePttKey(const wchar_t* section, const wchar_t* key, const std::string& value) {
+    const std::wstring path = pttConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (FILE* f = _wfopen(path.c_str(), L"w")) {
+            fputs("; BitXR's push-to-talk settings, written by the settings app. Installing a new\n"
+                  "; version keeps this file. bitxr.ini.example explains the keys.\n"
+                  "[ptt]\n",
+                  f);
+            fclose(f);
+        }
+    }
+    WritePrivateProfileStringW(section, key, widen(value).c_str(), path.c_str());
 }
 
 // Tidies the ini: removes settings BitXR no longer reads (vrs_mask, the radial
@@ -563,14 +583,14 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kEffects, kPacing, kAbout };
+enum class Page { kHome, kFoveation, kEffects, kPtt, kPacing, kAbout };
 
 struct App {
     Page page = Page::kHome;
     Config cfg;
     const char* help = nullptr;      // help of the control under the mouse (shown next frame)
     const char* helpNext = nullptr;
-    uint64_t iniTime = 0;  // mtime after our last read or write
+    uint64_t iniTime = 0;  // settingsTime() after our last read or write
     bool pending = false;  // edits not yet written
     double lastWrite = 0;
     std::string status = "Changes take effect right away, even in flight.";
@@ -589,6 +609,12 @@ struct App {
     const PacingShared* pacingView = nullptr;
     double pacingTried = -10;
 
+    // Push-to-talk: the layer's live controller events, and the DCS they come from.
+    const PttShared* ptt = nullptr;
+    DWORD pttPid = 0;
+    HANDLE pttProc = nullptr;
+    bool pttAlive = false, pttKeyFreed = false;
+
     // Mask preview.
     ID3D11Device* device = nullptr;
     ComPtr<ID3D11Texture2D> previewTex;
@@ -606,7 +632,7 @@ double now() {
 void loadFromDisk(App& a) {
     dropObsoleteKeys();
     a.cfg = loadConfig();
-    a.iniTime = fileTime(iniPath());
+    a.iniTime = settingsTime();
     a.pending = false;
 }
 
@@ -643,7 +669,14 @@ void writeIni(App& a) {
         writeKey(L"pacing", L"wait_shift_ms", fmt("%.1f", c.pacingWaitShiftMs));
     if (std::fabs(c.pacingDisplayShiftMs - disk.pacingDisplayShiftMs) > 1e-4f)
         writeKey(L"pacing", L"display_shift_ms", fmt("%.1f", c.pacingDisplayShiftMs));
-    a.iniTime = fileTime(iniPath());
+    if (c.ptt != disk.ptt) writePttKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
+    if (c.pttKey != disk.pttKey) writePttKey(L"ptt", L"key", c.pttKey.c_str());
+    for (auto& [name, on] : c.pttAircraft) {
+        auto was = disk.pttAircraft.find(name);
+        if (was == disk.pttAircraft.end() ? on : was->second != on)
+            writePttKey(L"ptt.aircraft", widen(name).c_str(), on ? "1" : "0");
+    }
+    a.iniTime = settingsTime();
     a.pending = false;
     a.lastWrite = now();
     a.statusTitle = "Saved";
@@ -679,7 +712,7 @@ void poll(App& a) {
     if (a.pending && (t - a.lastWrite > 0.16 || !ImGui::IsMouseDown(0))) writeIni(a);
     if (t - a.lastPoll < 1.0) return;
     a.lastPoll = t;
-    uint64_t ft = fileTime(iniPath());
+    uint64_t ft = settingsTime();
     if (ft != a.iniTime && !a.pending) {
         loadFromDisk(a);
         a.statusTitle = "Settings reloaded";
@@ -1454,6 +1487,222 @@ void pagePacing(App& a, float width) {
         }
     }
     endCard(card);
+}
+
+// ------------------------------------------------------------------ push-to-talk
+// Reads the layer's live controller events (ptt_shared.h). The block exists
+// once DCS has run with push-to-talk on.
+void pollPtt(App& a) {
+    if (!a.ptt) {
+        HANDLE m = OpenFileMappingW(FILE_MAP_READ, FALSE, pttSharedName());
+        if (!m) return;
+        a.ptt = (const PttShared*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(PttShared));
+        CloseHandle(m);  // the view keeps the block alive
+        if (!a.ptt) return;
+    }
+    const PttShared& s = *a.ptt;
+    if (s.magic != kPttMagic) return;
+    if (s.pid != a.pttPid) {  // DCS was restarted
+        a.pttPid = s.pid;
+        if (a.pttProc) CloseHandle(a.pttProc);
+        a.pttProc = OpenProcess(SYNCHRONIZE, FALSE, s.pid);
+        a.pttKeyFreed = false;
+    }
+    a.pttAlive = a.pttProc && WaitForSingleObject(a.pttProc, 0) == WAIT_TIMEOUT;
+    // DCS crashed while talking: its layer can't release the key any more.
+    if (a.pttProc && !a.pttAlive && s.keyDown && !a.pttKeyFreed) {
+        a.pttKeyFreed = true;
+        char key[sizeof(PttShared::key)];
+        memcpy(key, (const void*)s.key, sizeof(key) - 1);
+        key[sizeof(key) - 1] = 0;
+        sendPttKey(pttKey(key), false);
+    }
+}
+
+// The keyboard key to hold, as a dropdown. Returns true when another was picked.
+bool keyPicker(const char* id, std::string& key, ImVec2 at, float width, bool enabled) {
+    bool changed = false;
+    ImGui::SetCursorScreenPos(at);
+    ImGui::SetNextItemWidth(width);
+    ImGui::BeginDisabled(!enabled);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(6), S(6)));
+    const float h = ImGui::GetFrameHeight();
+    const bool open = ImGui::BeginCombo(id, key.c_str(), ImGuiComboFlags_NoArrowButton);
+    if (!open) {  // a light chevron instead of the stock arrow
+        const ImVec2 m(at.x + width - S(18), at.y + h * 0.5f);
+        const ImVec2 v[3] = {ImVec2(m.x - S(4), m.y - S(2)), ImVec2(m.x, m.y + S(2)), ImVec2(m.x + S(4), m.y - S(2))};
+        ImGui::GetWindowDrawList()->AddPolyline(v, 3, enabled ? kInkSoft : kGreyText, 0, S(1.6f));
+    }
+    if (open) {
+        for (const PttKey& k : kPttKeys) {
+            const bool current = key == k.name;
+            if (ImGui::Selectable(k.name, current) && !current) {
+                key = k.name;
+                changed = true;
+            }
+            if (current) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::EndDisabled();
+    return changed;
+}
+
+// What the controllers do, for debugging: the buttons held now, then the latest
+// events. Hidden, to leave the page to its text; the log file has the events too.
+constexpr bool kShowPttLog = false;
+void pttLogBox(const Config& c, const PttShared* s, bool live, float width) {
+    const float inner = width - 2 * padX();
+    CardScope card = beginCard(width);
+    const bool reading = live && GetTickCount64() - s->lastSyncMs < 1000;
+    char held[sizeof(PttShared::held)] = "";
+    if (reading) memcpy(held, (const void*)s->held, sizeof(held) - 1);
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("Controller buttons");
+    ImGui::PopFont();
+    ImGui::SameLine(0, S(16));
+    const std::string now = !c.ptt                     ? "Switch on push-to-talk to see what you press."
+                            : !live                    ? "Start DCS in VR to see what you press."
+                            : !reading                 ? "DCS isn't reading your controllers right now."
+                            : !s->controls             ? "No controllers found. Pick them up to wake them."
+                            : held[0]                  ? std::string("Holding ") + held
+                                                       : "Nothing held. Press a button to check that it arrives.";
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(held[0] ? kInk : kInkSoft));
+    ImGui::TextUnformatted(now.c_str());
+    ImGui::PopStyleColor();
+    const uint32_t count = live ? s->eventCount : 0;
+    const float rowH = ImGui::GetTextLineHeightWithSpacing();
+    const uint32_t rows = 2;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (uint32_t i = 0; i < rows; i++) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(inner, rowH - ImGui::GetStyle().ItemSpacing.y));
+        if (i >= count) continue;
+        PttEvent e;
+        memcpy(&e, (const void*)&s->ring[(count - 1 - i) % kPttEvents], sizeof(e));
+        if (e.seq != count - i) continue;  // being overwritten; the next frame has it
+        e.text[sizeof(e.text) - 1] = 0;
+        char t[32];
+        snprintf(t, sizeof(t), "%02d:%02d:%02d.%03d", e.hour, e.minute, e.second, e.ms);
+        dl->AddText(p, kInkSoft, t);
+        dl->AddText(ImVec2(p.x + S(112), p.y), e.isKey ? kOrange : kInk, e.text);
+    }
+    endCard(card);
+}
+
+void pagePtt(App& a, float width) {
+    Config& c = a.cfg;
+    float inner = width - 2 * padX();
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    const PttShared* s = a.ptt && a.ptt->magic == kPttMagic ? a.ptt : nullptr;
+    const bool live = c.ptt && s && a.pttAlive && s->enabled;
+
+    CardScope card = beginCard(width);
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Push-to-talk for SRS");
+    ImGui::PopFont();
+    softText("SRS (SimpleRadio Standalone) is a free voice chat app for talking to other players, used on many DCS servers "
+             "such as Project Overlord. It lets you bind a keyboard key or HOTAS button that you press to talk over the "
+             "radio, hence push-to-talk.");
+    softText("But SRS can't bind VR controller buttons. It does include a setting called \"Allow INCOCKPIT DCS Controlled "
+             "PTT\", but many DCS modules do not support it. This is where BitXR comes in.");
+    softText("To use it, bind \"COMM Push to talk (VOIP)\" in DCS to any VR controller button or combo, in each aircraft you "
+             "fly. BitXR will listen to it and convert it to the keyboard key you set below. In SRS, set \"Push To Talk - "
+             "PTT\" to that same key and you are good to go. Note that BitXR picks up the button whether or not your hand "
+             "grips the stick or throttle in the VR cockpit.");
+    divider(inner);
+    if (switchRow("##ptt", "Use push-to-talk with VR controllers",
+                  "Turn this on if you use SRS and fly with VR controllers. You may also need to enable it for your "
+                  "aircraft below.", c.ptt, inner, layerOn)) {
+        c.ptt = !c.ptt;
+        writeIni(a);
+        a.status = !c.ptt  ? "Push-to-talk is off."
+                   : a.dcs ? "Push-to-talk is on. If nothing shows here in VR, restart DCS."
+                           : "Push-to-talk is on. Start DCS to use it.";
+    }
+    divider(inner);
+    {
+        // The aircraft flown now and its binding, with a switch remembered for each aircraft.
+        char aircraft[sizeof(PttShared::aircraft)] = "", profile[sizeof(PttShared::profile)] = "",
+             binding[sizeof(PttShared::binding)] = "";
+        uint32_t state = DcsBinding::kNoAircraft;
+        for (int tries = 0; live && tries < 100; tries++) {  // the layer writes them rarely, and in microseconds
+            const uint32_t seq = s->bindingSeq;
+            MemoryBarrier();
+            memcpy(aircraft, (const void*)s->aircraft, sizeof(aircraft) - 1);
+            memcpy(profile, (const void*)s->profile, sizeof(profile) - 1);
+            memcpy(binding, (const void*)s->binding, sizeof(binding) - 1);
+            state = s->bindingState;
+            MemoryBarrier();
+            if (!(seq & 1) && seq == s->bindingSeq) break;
+        }
+        const bool flying = state != DcsBinding::kNoAircraft;
+        auto entry = c.pttAircraft.find(profile);
+        const bool onHere = flying && entry != c.pttAircraft.end() && entry->second;
+        const bool bound = state == DcsBinding::kBound;
+        const std::string title = std::string("Active aircraft: ") + (flying ? aircraft : "none");
+        const std::string what =
+            !flying ? std::string(c.ptt ? "Come" : "Turn on push-to-talk above, then come") +
+                          " back here once you're in the cockpit of an aircraft to enable PTT for it. BitXR PTT is on "
+                          "by default for the Spitfire, FW 190 A-8 and FW 190 D-9."
+            : bound ? std::string("Your talk button: ") + binding
+                      : "\"COMM Push to talk (VOIP)\" isn't bound to a VR controller in this aircraft.";
+        const char* hint = !bound   ? "Bind it in DCS and it will show up here."
+                           : onHere ? "Turn this off if \"Allow INCOCKPIT DCS Controlled PTT\" in SRS works for this aircraft."
+                                    : "Turn this on if \"Allow INCOCKPIT DCS Controlled PTT\" in SRS does not work for this aircraft.";
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - S(52) - S(24));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted(title.c_str());
+        ImGui::PopFont();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(!flying           ? kInkSoft
+                                                                             : !bound && onHere ? kOrange
+                                                                                                : kInk));
+        ImGui::TextUnformatted(what.c_str());
+        ImGui::PopStyleColor();
+        if (flying) softText(hint);
+        ImGui::PopTextWrapPos();
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(p.x + inner - S(52), p.y + S(2)));
+        if (toggle("##pttaircraft", onHere, layerOn && flying)) {
+            c.pttAircraft[profile] = !onHere;
+            writeIni(a);
+            a.status = std::string("Push-to-talk is ") + (onHere ? "off" : "on") + " in the " + profile + ".";
+        }
+        ImGui::SetCursorScreenPos(after);
+        ImGui::Dummy(ImVec2(0, 0));
+    }
+    divider(inner);
+    {
+        // The key, with a badge that lights up while it is held down.
+        const bool pressed = live && s->keyDown;
+        const char *on = "PRESSED", *off = "RELEASED";
+        const float bw = std::max(badgeWidth(on), badgeWidth(off)), kw = S(140), gap = S(12);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - bw - kw - gap - S(24));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted("Designated keyboard key");
+        ImGui::PopFont();
+        softText("Set \"Push To Talk - PTT\" in SRS to the same key. Choose one you don't use in DCS.");
+        ImGui::PopTextWrapPos();
+        ImVec2 after = ImGui::GetCursorScreenPos();
+        const float kh = ImGui::GetFrameHeight();
+        ImGui::PushFont(g_small);
+        const float bh = ImGui::GetFontSize() + S(12);
+        ImGui::PopFont();
+        badge(ImVec2(p.x + inner - kw - gap - bw, p.y + S(4) + (kh - bh) * 0.5f), pressed ? on : off,
+              pressed ? kPeach : kGrey, pressed ? rgb(255, 255, 255) : kGreyText, bw);
+        if (keyPicker("##pttkey", c.pttKey, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
+            writeIni(a);
+            a.status = "Set push-to-talk in SRS to " + c.pttKey + " as well.";
+        }
+        ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(4) + kh)));
+        ImGui::Dummy(ImVec2(0, 0));
+    }
+    endCard(card);
+    if (kShowPttLog) pttLogBox(c, s, live, width);
     layerNotice(a);
 }
 
@@ -1500,6 +1749,8 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "SSAO & water", Page::kEffects, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Push-to-talk", Page::kPtt, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Pacing", Page::kPacing, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
@@ -1531,6 +1782,8 @@ void drawFrame(App& a) {
         pageFoveation(a, w);
     else if (a.page == Page::kEffects)
         pageEffects(a, w);
+    else if (a.page == Page::kPtt)
+        pagePtt(a, w);
     else if (a.page == Page::kPacing)
         pagePacing(a, w);
     else
@@ -1761,6 +2014,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             i++;
             if (!wcscmp(argv[i], L"geometry") || !wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
             if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
+            if (!wcscmp(argv[i], L"ptt")) startPage = Page::kPtt;
             if (!wcscmp(argv[i], L"pacing")) startPage = Page::kPacing;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;
         }
@@ -1882,12 +2136,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     bool done = false;
     while (!done) {
         MSG msg;
-        // Idle: wait for input, but wake up twice a second to refresh the status.
-        if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE,
-                                      app.pending                                               ? 16
-                                      : app.page == Page::kPacing && app.cfg.pacingLive ? 250
-                                                                                                : 500,
-                                      QS_ALLINPUT);
+        // Idle: wait for input, but wake up twice a second to refresh the status
+        // (the Push-to-talk page: 30 times, to follow the controllers; the
+        // Pacing page with live stats: 4 times).
+        const DWORD idleMs = app.pending                                               ? 16
+                             : app.page == Page::kPtt && app.cfg.ptt && app.pttAlive   ? 33
+                             : app.page == Page::kPacing && app.cfg.pacingLive         ? 250
+                                                                                       : 500;
+        if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE, idleMs, QS_ALLINPUT);
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -1901,6 +2157,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             createRtv();
         }
         poll(app);
+        pollPtt(app);
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         if (!screenshot.empty() && scroll != 0 && frames == 1) {
