@@ -110,6 +110,7 @@ private:
     void autoStep(int64_t now);                                                     // m_mutex held
     void autoReset();                                                               // m_mutex held
     int64_t beat(int64_t called);  // when to let the app go (QPC); m_mutex held
+    void watchOverload(int64_t called);  // m_mutex held
     double level() const;          // the usual wait until the beat, ms; m_mutex held
     bool isEarly(uint64_t frame) const { return m_early[frame % 16] == frame; }
 
@@ -179,8 +180,15 @@ private:
     float m_levels[kLevels] = {};
     int m_levelN = 0, m_levelAt = 0;
     double m_spareAvg = 5;   // time in hand at xrEndFrame, over the last 8 frames or so
-    int m_sinceMiss = 1000;  // frames since the last missed refresh
-    bool m_noTime = false;   // refreshes are being missed: no wait until a second after that stops
+    // Overload: the app's calls fall behind the headset's refresh. No wait until
+    // the app has kept up for a while again.
+    static constexpr int kSlips = 72;
+    float m_slips[kSlips] = {};  // how much later than one refresh each of the last calls came, in refreshes
+    int m_slipAt = 0;
+    int64_t m_lastCall = 0, m_overloadEnd = 0;
+    bool m_overload = false;
+    int m_calm = 0;          // frames without falling behind
+    double m_calmSec = 2;    // how long that takes to end an overload; doubles if it comes back soon
     // Moving the beat later only helps if the app's calls don't just move with it.
     double m_tryFrom = 0, m_tryMs = 0;  // the usual wait before trying, and how far the beat was moved since
     int m_tryHold = 0;                  // frames left before judging that

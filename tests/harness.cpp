@@ -1836,6 +1836,7 @@ int main(int argc, char** argv) {
                                               PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
             SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &ps, sizeof(ps));
         }
+        const bool quick = getenv("BITXR_HARNESS_QUICK") != nullptr;  // half a minute: the steady beat and Auto only
         g_periodNs = 13888889;
         g_rtBegins = g_rtWaits = g_rtEnds = 0;
         g_loop = true;
@@ -1850,6 +1851,7 @@ int main(int argc, char** argv) {
         std::atomic<int> drawMs{4};
         std::atomic<int> workMs{2};             // the waiting thread's own work in each frame
         std::atomic<int> hitMs{0}, hitEvery{0};  // now and then it calls xrWaitFrame that much later
+        std::atomic<int> waitJumps{0};  // the wait changed by more than 3 ms from one frame to the next
         std::atomic<int> starts{0}, unevenStarts{0}, unevenShown{0};
         std::atomic<int64_t> waitedNs{0};  // in xrWaitFrame
         std::atomic<int> waits{0};
@@ -1876,7 +1878,7 @@ int main(int argc, char** argv) {
         });
         std::atomic<bool> quit{false};
         std::thread mainThread([&] {
-            int64_t prev = 0, lastStart = 0;
+            int64_t prev = 0, lastStart = 0, lastTook = 0;
             int frame = 0;
             while (!quit) {
                 {
@@ -1891,7 +1893,10 @@ int main(int argc, char** argv) {
                     failed++;
                     continue;
                 }
-                waitedNs += std::chrono::nanoseconds(std::chrono::steady_clock::now() - w0).count();
+                const int64_t took = std::chrono::nanoseconds(std::chrono::steady_clock::now() - w0).count();
+                waitedNs += took;
+                if (std::llabs(took - lastTook) > 3000000) waitJumps++;
+                lastTook = took;
                 waits++;
                 const int64_t start = std::chrono::steady_clock::now().time_since_epoch().count();
                 starts++;
@@ -1934,8 +1939,8 @@ int main(int argc, char** argv) {
             CHECK(fps > least, "loop: too slow (%s)", what);
         };
         set("shifts", 1);
-        runFor(7000, "0 / 0 (clock learns)");
-        for (int a = 1; a <= 3; a++)
+        runFor(quick ? 1000 : 7000, "0 / 0 (clock learns)");
+        for (int a = 1; a <= (quick ? 0 : 3); a++)
             for (int d : {1, 4, 12}) {
                 ahead = a;
                 drawMs = d;
@@ -1961,6 +1966,7 @@ int main(int argc, char** argv) {
         set("return_immediately", 1);
         drawMs = 4;
         for (double w : {0.0, 1.0, 3.0, 6.0}) {
+            if (quick && w < 6) continue;
             set("max_wait_ms", w);
             runFor(2500, "wait settles", 60);
             char what[64];
@@ -1988,6 +1994,7 @@ int main(int argc, char** argv) {
         const double with = uneven(4000, "every 10th call 4 ms late, 7 ms");
         CHECK(without > 5 && with < 2, "loop: late calls aren't absorbed (%.1f%% uneven, %.1f%% without a wait)", with, without);
         CHECK(shownPct < 2, "loop: the app's display times follow its late calls (%.1f%%)", shownPct);
+        if (!quick) {
         hitMs = 11;  // later than the wait: the beat must come back
         hitEvery = 150;
         runFor(6000, "now and then 11 ms late, 7 ms", 60);
@@ -2000,10 +2007,13 @@ int main(int argc, char** argv) {
         workMs = 7;
         avgWait(12000, "10 ms asked for, 7 ms of work", 68);
         workMs = 2;
+        }
+        hitEvery = 0;
         set("max_wait_ms", 0);
         set("max_wait_auto", 1);
-        runFor(12000, "auto wait grows, 4 ms", 65);
-        CHECK(avgWait(2000, "auto wait, 4 ms", 68) > 5, "loop: the auto wait didn't grow");
+        runFor(quick ? 4000 : 12000, "auto wait grows, 4 ms", 65);
+        CHECK(avgWait(quick ? 1000 : 2000, "auto wait, 4 ms", 68) > 5, "loop: the auto wait didn't grow");
+        if (!quick) {
         drawMs = 12;
         runFor(14000, "auto wait, 12 ms", 65);
         {
@@ -2026,11 +2036,15 @@ int main(int argc, char** argv) {
         CHECK(avgWait(1000, "auto wait soon after", 68) > 1, "loop: the auto wait stayed at 0 after late frames");
         runFor(8000, "auto wait grows again, 4 ms", 65);
         CHECK(avgWait(1000, "auto wait again, 4 ms", 68) > 1, "loop: the auto wait didn't grow again");
+        }
         drawMs = 16;  // every frame too late
-        runFor(4000, "auto wait, frames too late", 30);
+        runFor(2000, "auto wait, frames too late", 30);
+        waitJumps = 0;
         CHECK(avgWait(1000, "auto wait, too late", 30) < 0.5, "loop: the auto wait didn't go when frames came late");
-        drawMs = 4;  // and back at once, with no climb from the bottom
-        runFor(4000, "auto wait, in time again", 60);
+        runFor(2000, "auto wait, still too late", 30);
+        CHECK(waitJumps < 3, "loop: the wait jumped %d times in an overload", (int)waitJumps);
+        drawMs = 4;  // and back, with no climb from the bottom
+        runFor(5500, "auto wait, in time again", 60);
         CHECK(avgWait(1000, "auto wait, in time again", 68) > 5, "loop: the auto wait didn't come back after an overload");
         set("max_wait_auto", 0);
         set("return_immediately", 0);
@@ -2042,6 +2056,7 @@ int main(int argc, char** argv) {
                 ahead = a;
                 drawMs = d;
                 for (auto& s : steps) {
+                    if (quick) break;
                     set("wait_shift_ms", s[0]);
                     set("display_shift_ms", s[1]);
                     char what[64];
@@ -2053,7 +2068,7 @@ int main(int argc, char** argv) {
         ahead = 1;
         drawMs = 4;
         srand(1);
-        for (int i = 0; i < 60; i++) {
+        for (int i = 0; i < (quick ? 16 : 60); i++) {
             set("wait_shift_ms", rand() % 2 ? -(rand() % 21) / 2.0 : 0);
             set("display_shift_ms", (rand() % 41 - 20) / 2.0);
             set("return_immediately", rand() % 2);
@@ -2073,6 +2088,7 @@ int main(int argc, char** argv) {
         CHECK(!failed, "loop: calls failed");
         // The runtime hangs for 3.5 s: frames must come back, and the log must say where it was stuck.
         for (double shift : {0.0, -2.5, 99.0}) {  // 99: return immediately
+            if (quick) break;
             set("return_immediately", shift == 99);
             set("wait_shift_ms", shift);
             set("display_shift_ms", 0);

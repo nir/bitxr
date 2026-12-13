@@ -98,7 +98,7 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
     const int64_t r1 = m_releaseQpc[k % 16], r0 = m_releaseQpc[(k - 1) % 16];
     if (r0 && r1 && std::fabs(double(r1 - r0) * 1000.0 / double(m_freq) - period / 1e6) > 1.0) m_uneven++;
     if (m_runtimeLed[k % 16]) m_led++;
-    if (m_noTime) m_short++;
+    if (m_overload) m_short++;
     m_spare[m_spareN++] = float(spareMs);
     if (m_spareN == kAutoFrames) autoStep(now);
 }
@@ -123,10 +123,13 @@ void WaitShift::autoStep(int64_t now) {
     if (m_missed) why = "missed refresh";
     else if (m_uneven * 100 > 3 * n) why = "uneven start rhythm";
     else if (m_led * 20 > n) why = "the runtime was ready before the wait was over";
-    if (m_short * 4 > n) {
+    if (m_short > 0) {
         // Overload: beat() has taken the wait away already, so this says nothing
         // about the wait.
-        what = "refreshes missed, no wait for now";
+        what = "overload, no wait for now";
+        m_badRow = m_goodRow = 0;
+        if (m_dip) w = m_settled;
+        m_dip = false;
     } else if (why) {
         m_goodRow = 0;
         m_badRow++;
@@ -208,6 +211,42 @@ double WaitShift::level() const {
     return v[m_levelN / 2];
 }
 
+// The app called xrWaitFrame. If it has fallen 1.5 refreshes behind within the
+// last second it can't keep up: the GPU needs 14.6 ms for frames of 13.9, say.
+// Then a wait would run empty and fill again several times a second. VD's display
+// times don't show that: they stretch a little instead of skipping a refresh.
+void WaitShift::watchOverload(int64_t called) {
+    const double period = double(m_last.predictedDisplayPeriod) * double(m_freq) / 1e9;
+    const int64_t gap = called - m_lastCall;
+    const bool first = !m_lastCall || double(gap) > 0.1 * double(m_freq);  // loading, or a menu
+    m_lastCall = called;
+    if (first || period <= 0) {
+        std::fill(m_slips, m_slips + kSlips, 0.0f);
+        return;
+    }
+    // One long frame counts as one refresh: a single hitch is no overload.
+    m_slips[m_slipAt] = float(std::clamp(double(gap) / period - 1, -1.0, 1.0));
+    m_slipAt = (m_slipAt + 1) % kSlips;
+    double behind = 0;
+    for (float f : m_slips) behind += f;
+    if (!m_overload) {
+        if (behind < 1.5) return;
+        m_overload = true;
+        m_calm = 0;
+        m_calmSec = m_overloadEnd && called - m_overloadEnd < 10 * m_freq ? std::min(m_calmSec * 2, 16.0) : 2.0;
+        logf("pacing: overload, %.1f refreshes behind within a second: no wait until DCS keeps up for %.0f s", behind,
+             m_calmSec);
+        return;
+    }
+    m_calm = behind < 0.5 ? m_calm + 1 : 0;
+    // The sum covers the last second already.
+    if (double(m_calm) * period >= (m_calmSec - 1) * double(m_freq)) {
+        m_overload = false;
+        m_overloadEnd = called;
+        logf("pacing: overload over");
+    }
+}
+
 // The app called xrWaitFrame: when to let it go. Frames start one refresh apart,
 // on the beat. The time from the call to the beat is a buffer: late calls use it
 // up, and it is full again as soon as calls are back on time.
@@ -216,7 +255,7 @@ double WaitShift::level() const {
 // step with the headset, whose rhythm the app's calls follow. If the app's work
 // fills the frame, its calls follow the beat instead, and moving the beat later
 // gains no wait: then it goes back, and tries again only after 10 s.
-//   While refreshes are being missed there is no wait. The time in hand at
+//   In an overload there is no wait (watchOverload). The time in hand at
 // xrEndFrame doesn't decide that: in DCS it is often a few ms short with nothing
 // missed, and more so without a wait than with one.
 int64_t WaitShift::beat(int64_t called) {
@@ -238,12 +277,12 @@ int64_t WaitShift::beat(int64_t called) {
         m_tryMs = m_tryUndo = 0;
         m_tryHold = m_tryLater = 0;
         m_beat = 0;
-        if (want <= 0 || m_noTime || period <= 0) return called;
+        if (want <= 0 || m_overload || period <= 0) return called;
         m_beat = called;
         add(0);
         return called;
     }
-    const double target = m_noTime ? 0 : want;
+    const double target = m_overload ? 0 : want;
     double usual = level();
     if (target <= 0 && usual <= 0.1) {
         m_beat = 0;
@@ -306,7 +345,7 @@ int64_t WaitShift::beat(int64_t called) {
             toNext += double(period) / perMs;
             at += period;
         }
-        if (m_noTime) {
+        if (m_overload) {
             // Can't keep up: no wait, and the buffer empties.
             next = called;
             left = 0;
@@ -441,7 +480,10 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     m_releaseQpc[k % 16] = 0;
     m_runtimeLed[k % 16] = false;
     m_callQpc[k % 16] = called;
-    if (!now0) m_beat = 0;
+    if (!now0) {
+        m_beat = m_lastCall = 0;
+        m_overload = false;
+    }
 
     if (!earlier && k > m_endSent + 2 && isEarly(k - 1)) {
         // Back to normal with the app two or more frames ahead: let it hand them
@@ -503,6 +545,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         // It has all it needs for that, so this can't lock up.
         if (k > m_endSent + 2)
             m_cv.wait_for(lock, std::chrono::seconds(1), [&] { return m_tok != kRunning; });
+        watchOverload(called);
         const int64_t until = beat(called);
         if (until > called) {  // or until the runtime lets this very frame go
             lock.unlock();
@@ -652,14 +695,6 @@ WaitShift::End WaitShift::beforeEnd(BeginFn next, const std::function<void()>& b
     e.display = m_tokState.predictedDisplayTime;
     const double spare = double(m_doneQpc - t0) * 1000.0 / double(m_freq);
     m_spareAvg += (std::clamp(spare, -10.0, 10.0) - m_spareAvg) / 8;  // one very late frame counts no more than 10 ms
-    // Two missed refreshes within a second are an overload. (Longer gaps are loading, or a menu.)
-    const double step = m_autoLastDisplay ? double(e.display - m_autoLastDisplay) / double(m_last.predictedDisplayPeriod) : 0;
-    if (step > 1.75 && step < 7) {
-        if (m_sinceMiss < 72) m_noTime = true;
-        m_sinceMiss = 0;
-    } else if (++m_sinceMiss >= 72) {
-        m_noTime = false;
-    }
     autoFrame(k, spare, e.display, qpcNow());
     const Given& g = m_given[k % 16];
     m_handed++;
@@ -692,9 +727,8 @@ void WaitShift::drain() {
     m_autoLastEnd = 0;
     m_beat = 0;
     m_spareAvg = 5;
-    m_noTime = false;
-    m_sinceMiss = 1000;
-    m_autoLastDisplay = 0;
+    m_overload = false;
+    m_lastCall = m_overloadEnd = 0;
     m_beginSeq = m_endSeq = m_endSent = m_waitSeq;
 }
 
