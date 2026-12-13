@@ -275,12 +275,10 @@ void Vrs::logTiming(double seconds) {
 // Sampled every 250 ms from xrEndFrame. BITXR_FAKE_GPU_LOAD (percent)
 // replaces it, for tests.
 namespace {
-std::string fmtQuiet(unsigned long long ms) {
-    char b[64];
-    snprintf(b, sizeof(b), "; stepped up too soon, next step up after %.0f s", ms / 1000.0);
-    return b;
-}
 constexpr double kMaxSaving = 12.0;  // points; more is a measurement fluke (e.g. a load screen ending)
+// Full and coarse are timed in different scenes, so their difference can come out
+// near 0. Full quality then came back right under the limit and went over it.
+constexpr double kMinSaving = 3.0;
 // GPU time per frame as points of load (the share of each second it takes).
 double fxPts(double msPerFrame, double fps) { return msPerFrame * fps / 10.0; }
 }  // namespace
@@ -300,7 +298,6 @@ void Vrs::loadTick() {
     if (!m_loadOn) {
         m_loadOn = true;
         m_loadSamples = 0;
-        m_lastUp = 0;
         m_lastSample = 0;
         m_loadWindowStart = now;
         logf("effects: adaptive on; steps foveated SSAO/X down when the GPU load goes above %.0f%%, back when load + "
@@ -371,7 +368,7 @@ void Vrs::loadSample(double pct) {
     while (m_hist.size() > 160) m_hist.pop_front();  // 40 s
     if (++m_loadSamples < 4) return;  // about a second after adaptive starts
     const double high = 100.0 * m_cfg.adaptiveOn, low = 100.0 * m_cfg.adaptiveOff;
-    const unsigned long long baseQuiet = (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f);
+    const unsigned long long quietMs = (unsigned long long)(m_cfg.adaptiveQuietSec * 1000.0f);
     const bool stage2 = m_cfg.adaptiveSsaoOff && m_cfg.ssaoFoveate && !m_cfg.ssaoOff;
 
     // A coarse timing window finished while stepped down: the saving.
@@ -379,10 +376,12 @@ void Vrs::loadSample(double pct) {
         m_fxNew = false;
         if (m_stepDown.load() && m_fxHave[0] && m_fxHave[1] && m_fxAt[1] > m_downSince) {
             const double full = m_fxSsaoMs[0] + m_fxXMs[0], coarse = m_fxSsaoMs[1] + m_fxXMs[1];
-            m_saving = std::clamp(fxPts(full - coarse, m_fxFps[1]), 0.0, 30.0);
+            const double timed = fxPts(full - coarse, m_fxFps[1]);
+            m_saving = std::clamp(timed, kMinSaving, 30.0);
             logf("effects: performance mode saves %.1f points of GPU load (SSAO %.3f -> %.3f ms, water %.3f -> %.3f ms "
-                 "per frame at %.0f fps, timed)",
-                 m_saving, m_fxSsaoMs[0], m_fxSsaoMs[1], m_fxXMs[0], m_fxXMs[1], m_fxFps[1]);
+                 "per frame at %.0f fps, timed%s)",
+                 timed, m_fxSsaoMs[0], m_fxSsaoMs[1], m_fxXMs[0], m_fxXMs[1], m_fxFps[1],
+                 timed < kMinSaving ? "; counted as 3" : "");
         }
         // SSAO went off before the coarse window's results were back: its saving.
         if (m_adaptSkip.load() && m_skipSaving < 0 && m_fxHave[1] && m_fxAt[1] > m_skipSince) {
@@ -404,11 +403,7 @@ void Vrs::loadSample(double pct) {
             m_watchFrom = now + 1000;  // stage 2: settle a second first
             m_rawN = 0;
             fxWindow(1, now, 1000);
-            // Back down again soon after stepping up: wait longer before the next step up.
-            m_quietMs = m_lastUp && now - m_lastUp < 5000 ? std::min<unsigned long long>(m_quietMs * 2, 30000)
-                                                          : baseQuiet;
-            logf("effects: performance mode on (GPU load %.0f%%, over %.0f%%)%s", mean, high,
-                 m_quietMs > baseQuiet ? fmtQuiet(m_quietMs).c_str() : "");
+            logf("effects: performance mode on (GPU load %.0f%%, over %.0f%%)", mean, high);
         }
         return;
     }
@@ -417,7 +412,7 @@ void Vrs::loadSample(double pct) {
     // load before minus the load 1.5 s later, once the driver's window has
     // passed the switch.
     if (m_saving < 0 && !m_adaptSkip.load() && now - m_downSince >= (m_fxHave[0] ? 3000u : 1500u)) {
-        m_saving = std::clamp(m_meanAtDown - mean, 0.0, kMaxSaving);
+        m_saving = std::clamp(m_meanAtDown - mean, kMinSaving, kMaxSaving);
         logf("effects: performance mode saves %.0f points of GPU load (%.0f%% -> %.0f%%%s, not timed)", m_saving,
              m_meanAtDown, mean, m_meanAtDown - mean > kMaxSaving ? ", capped" : "");
     }
@@ -436,15 +431,12 @@ void Vrs::loadSample(double pct) {
                 if (m_fxTo) m_fxTo = std::max(m_fxFrom, now);
                 const bool timed = m_fxHave[1] && m_fxAt[1] > std::max(m_downSince, m_lastUnskip);
                 m_skipSaving = timed ? std::clamp(fxPts(m_fxSsaoMs[1], m_fxFps[1]), 0.0, 30.0) : -1;
-                m_skipQuietMs = m_lastUnskip && now - m_lastUnskip < 10000
-                                    ? std::min<unsigned long long>(m_skipQuietMs * 2, 30000)
-                                    : baseQuiet;
                 char saves[96] = "";
                 if (timed)
                     snprintf(saves, sizeof(saves), "; saves %.1f points (SSAO %.3f ms per frame, timed)", m_skipSaving,
                              m_fxSsaoMs[1]);
-                logf("effects: adaptive SSAO off (GPU load %.0f%% over a second, over %.0f%%, in performance mode)%s%s",
-                     avg, high, saves, m_skipQuietMs > baseQuiet ? fmtQuiet(m_skipQuietMs).c_str() : "");
+                logf("effects: adaptive SSAO off (GPU load %.0f%% over a second, over %.0f%%, in performance mode)%s",
+                     avg, high, saves);
             }
         }
     }
@@ -455,7 +447,7 @@ void Vrs::loadSample(double pct) {
                  m_meanAtSkip, mean);
         }
         const unsigned long long q = m_skipSaving < 0 ? 0 : quietFor(m_skipSince + 1000, m_skipSaving, low, now);
-        if (q >= m_skipQuietMs) {
+        if (q >= quietMs) {
             m_adaptSkip = false;
             m_lastUnskip = now;
             m_watchFrom = now + 1000;
@@ -468,9 +460,8 @@ void Vrs::loadSample(double pct) {
     }
     const unsigned long long q =
         m_saving < 0 ? 0 : quietFor(std::max(m_downSince, m_lastUnskip) + 1000, m_saving, low, now);
-    if (q >= m_quietMs) {
+    if (q >= quietMs) {
         m_stepDown = false;
-        m_lastUp = now;
         fxWindow(0, now, 1000);  // full rate again, for the next step down
         logf("effects: performance mode off (GPU load %.0f%% + %.1f saving, under %.0f%% for %.1f s)", mean, m_saving,
              low, q / 1000.0);

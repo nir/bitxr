@@ -122,7 +122,8 @@ a second after each switch (each window replacing the last number for its
 rate, full or coarse), GPU timestamps go around the
 SSAO and water passes on the immediate context (read back frames later,
 without waiting), and their time at full rate minus at coarse, per second, is
-the saving in points of load ("effects: timed at ..."). Stepping back needs
+the saving in points of load ("effects: timed at ..."), counted as 3 at
+least because the two are timed in different scenes. Stepping back needs
 load plus saving under `adaptive_load_low` for `adaptive_quiet_sec`, counted
 from a second after the switch, so the decision comes about 2 s after it. These passes ignore `vrs=`: the scene and
 the effects are switched separately. `ssao_off` / `water_off` don't use VRS: they
@@ -357,7 +358,7 @@ SSAO and water are in `[effects]` (all live):
 | `show_border` | `0` | Blue lines in the headset where foveated SSAO and water get coarser, orange while stepped down and grey while adaptive has SSAO off. Works with `vrs=0` too. |
 | `adaptive` | `1` | Step the soft mask one rate coarser while the GPU is busy. |
 | `adaptive_load_high`, `adaptive_load_low` | `94`, `92` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |
-| `adaptive_quiet_sec` | `1` | How long load plus saving must stay low (from a second after the switch) before stepping back; doubles (up to 30 s) on quick repeats. |
+| `adaptive_quiet_sec` | `1` | How long load plus saving must stay low (from a second after the switch) before stepping back. Raise it if SSAO goes back and forth too often. |
 | `adaptive_ssao_off` | `1` | Stage 2: skip SSAO too when stepping down isn't enough; back once there's room for it, as above. |
 
 The older fraction keys `inner`, `outer` and `center_y` still work when the

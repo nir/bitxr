@@ -1180,6 +1180,14 @@ int main(int argc, char** argv) {
             endFrame();
             SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "60");
             adaptiveFrames(5000);  // SSAO back after ~2 s, full rate ~2 s later
+            for (int i = 0; i < 2; i++) {  // and just as fast when the load jumps up and down
+                endFrame();
+                SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "99");
+                adaptiveFrames(3500);
+                endFrame();
+                SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "60");
+                adaptiveFrames(5000);
+            }
             centreRate(ach, acv);
             printf("ssao adaptive, load 60%%: centre %.2f/%.2f (expect 0/0)\n", ach, acv);
             CHECK(ach < 0.05 && acv < 0.05, "ssao adaptive: centre did not go back to full rate");

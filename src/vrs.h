@@ -192,9 +192,9 @@ private:
     // the saving: the SSAO and water passes' GPU time at full rate minus at
     // coarse (timed, see m_fx*), in points of load. Without timing results, the
     // load before stepping down minus the load 1.5 s later (at most 12 points).
+    // At least 3 points: the two are timed in different scenes.
     double m_meanAtDown = 0, m_saving = -1;  // percent; m_saving < 0: not measured yet
-    unsigned long long m_downSince = 0, m_lastUp = 0;
-    unsigned long long m_quietMs = 1000;  // doubles (to 30 s) when it steps down again soon after stepping up
+    unsigned long long m_downSince = 0;
     // Recent smoothed load samples (time, percent): "quiet" is judged on them
     // once the saving is known, from a second after the switch (the driver's
     // window), so measuring and waiting overlap.
@@ -203,11 +203,9 @@ private:
     // stage 1 starts (or stage 2 ends): the mean of the last 4 raw samples (a
     // second) still above high skips SSAO. Its saving is the SSAO passes' timed
     // coarse cost; back once load + that saving stays under low for
-    // m_skipQuietMs (adaptive_quiet_sec, doubling to 30 s when it skips again
-    // within 10 s of coming back).
+    // adaptive_quiet_sec.
     std::atomic<bool> m_adaptSkip{false};
     unsigned long long m_watchFrom = 0, m_skipSince = 0, m_lastUnskip = 0;
-    unsigned long long m_skipQuietMs = 1000;
     double m_meanAtSkip = 0, m_skipSaving = -1;
     double m_raw[4] = {};
     int m_rawN = 0, m_rawPos = 0;

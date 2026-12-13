@@ -153,11 +153,12 @@ show_border=0
 ; for its rate (full or coarse), and their time at full rate minus at coarse,
 ; per second, is the saving in points
 ; (without timing results: the load before stepping down minus 1.5 s later).
+; It counts as 3 points at least: the two are timed in different scenes.
 ; It steps back up once load + saving (what full quality would load the GPU
 ; to) has stayed below adaptive_load_low for adaptive_quiet_sec, counted from
 ; a second after the switch (the driver's window), so the earliest is about
-; 2 s; that wait doubles (up to 30 s) each time it steps down again within 5 s
-; of going back. The log says "effects: performance mode
+; 2 s. If it goes back and forth too often, raise adaptive_quiet_sec.
+; The log says "effects: performance mode
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
 ; show_border draws its lines orange while stepped down (grey with SSAO off).
 adaptive=1
@@ -168,8 +169,8 @@ adaptive_quiet_sec=1
 ; (as with ssao_off). It watches from 1 s after stepping down; if the load,
 ; averaged over the next second, is still above adaptive_load_high, SSAO goes
 ; off. Its saving is the SSAO passes' timed cost at coarse, and SSAO comes back
-; once load + saving has stayed below adaptive_load_low for adaptive_quiet_sec
-; (doubling up to 30 s when it goes off again within 10 s). The log says "effects: adaptive SSAO off/on";
+; once load + saving has stayed below adaptive_load_low for adaptive_quiet_sec.
+; The log says "effects: adaptive SSAO off/on";
 ; the settings app's badge shows SSAO OFF. Needs ssao_foveate=1, ssao_off=0.
 adaptive_ssao_off=1
 
