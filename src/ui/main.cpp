@@ -1403,7 +1403,8 @@ void pagePtt(App& a, float width) {
              "PTT\", but many DCS modules do not support it. This is where BitXR comes in.");
     softText("To use it, bind \"COMM Push to talk (VOIP)\" in DCS to any VR controller button or combo, in each aircraft you "
              "fly. BitXR will listen to it and convert it to the keyboard key you set below. In SRS, set \"Push To Talk - "
-             "PTT\" to that same key and you are good to go.");
+             "PTT\" to that same key and you are good to go. Note that BitXR picks up the button whether or not your hand is "
+             "on the stick or throttle in the VR cockpit.");
     divider(inner);
     if (switchRow("##ptt", "Use push-to-talk with VR controllers",
                   "Turn this on if you use SRS and fly with VR controllers. You also need to enable it for each aircraft "
