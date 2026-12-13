@@ -1,7 +1,9 @@
 // Push-to-talk from the VR controllers ([ptt]): watches the controller buttons
 // the app (DCS) already reads through OpenXR, and holds a keyboard key (Space)
-// while a button combo (left Y + right stick click) is held, for apps that
-// can't see VR controllers, such as SRS.
+// for a button combo (left Y + right stick click), for apps that can't see VR
+// controllers, such as SRS. The combo's last button holds the key: it goes down
+// when the stick is clicked while Y is held, and up when the stick is let go,
+// whatever Y does meanwhile.
 //
 // Read only towards OpenXR: no action set, action or binding of its own. It
 // remembers which of the app's actions sit on which button, and after each of

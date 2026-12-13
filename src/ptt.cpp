@@ -59,7 +59,8 @@ std::unordered_map<XrPath, std::vector<Source>> g_bindings;  // per interaction 
 XrPath g_profile[2] = {};
 std::vector<Control> g_controls;
 std::vector<std::string> g_held;  // in the order they were pressed
-bool g_combo = false;
+bool g_combo = false;      // the key is held for the combo
+bool g_stickDown = false;  // the combo's last button, at the previous read
 uint64_t g_nextProfileCheck = 0;
 uint64_t g_syncs = 0;
 
@@ -194,6 +195,7 @@ void releaseAll() {  // g_mutex held
         g_combo = false;
         wantKey(false);
     }
+    g_stickDown = false;
     g_held.clear();
     publishHeld();
 }
@@ -399,7 +401,11 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
     }
 
     auto held = [&](const char* name) { return std::find(g_held.begin(), g_held.end(), name) != g_held.end(); };
-    const bool combo = held("Left Y") && held("Right stick click");
+    // Starts when the last button goes down with the first one held; then the
+    // last button alone keeps it.
+    const bool stick = held("Right stick click");
+    const bool combo = stick && (g_combo || (!g_stickDown && held("Left Y")));
+    g_stickDown = stick;
     if (combo != g_combo) {
         g_combo = combo;
         wantKey(combo);

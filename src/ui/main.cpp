@@ -1314,7 +1314,7 @@ void pagePtt(App& a, float width) {
     const bool layerOn = a.reg.found && a.reg.enabled;
     divider(inner);
     if (switchRow("##ptt", "Talk with left Y + right stick click",
-                  "Holds down Space while both are held, and releases it when you let go of either. Set Space as the "
+                  "Hold left Y, then click the right stick: Space stays down until you let go of the stick. Set Space as the "
                   "push-to-talk key in SRS, and make sure Space does nothing else in your aircraft.",
                   c.ptt, inner, layerOn)) {
         c.ptt = !c.ptt;

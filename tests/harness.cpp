@@ -1521,10 +1521,22 @@ int main(int argc, char** argv) {
             sync({Y, RS, RT});
             EXPECT("Right trigger pressed  (holding Left Y + Right stick click + Right trigger)", true);
             sync({RS, RT});
-            EXPECT("Left Y released  (still holding Right stick click + Right trigger)|Space released", false);
+            // The stick, the combo's last button, keeps the key down on its own.
+            EXPECT("Left Y released  (still holding Right stick click + Right trigger)", true);
             sync({Y, RS});
             EXPECT("Left Y pressed  (holding Right stick click + Right trigger + Left Y)|"
-                   "Right trigger released  (still holding Right stick click + Left Y)|Space held down", true);
+                   "Right trigger released  (still holding Right stick click + Left Y)", true);
+            sync({Y});
+            EXPECT("Right stick click released  (still holding Left Y)|Space released", false);
+            sync({});
+            sync({RS});
+            sync({Y, RS});  // the wrong order is not the combo
+            news();
+            CHECK(!sh->keyDown, "key down although the stick was clicked before Y");
+            sync({Y});
+            sync({Y, RS});
+            news();
+            CHECK(sh->keyDown, "key not down before the app hangs");
             Sleep(900);  // the app hangs
             EXPECT("The game stopped reading the controllers|Space released", false);
             sync({});

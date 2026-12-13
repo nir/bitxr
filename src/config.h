@@ -92,7 +92,7 @@ struct Config {
     // still above adaptiveOn), SSAO is skipped too, as with ssao_off.
     bool adaptiveSsaoOff = true;
     // Push-to-talk from the VR controllers ([ptt] enabled, live): show controller
-    // button events, and hold Space while left Y + right stick click are held.
+    // button events, and hold Space from a right stick click with left Y held until the stick is let go.
     bool ptt = false;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).

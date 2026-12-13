@@ -177,7 +177,8 @@ adaptive_ssao_off=1
 ; For SRS, which can't see VR controllers. Live.
 [ptt]
 ; 1 = the settings app's Push-to-talk page shows controller button presses as
-; DCS reads them, and Space is held down while left Y and the right stick click
-; are both held. The key goes to Windows as if typed, so whatever else listens
-; to Space gets it too. Events are also written to the log ("ptt: ...").
+; DCS reads them, and clicking the right stick while left Y is held holds Space
+; down until the stick is let go (Y can be let go earlier). The key goes to
+; Windows as if typed, so whatever else listens to Space gets it too. Events are
+; also written to the log ("ptt: ...").
 enabled=0
