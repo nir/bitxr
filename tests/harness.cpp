@@ -1523,7 +1523,9 @@ int main(int argc, char** argv) {
         auto live = [&](bool on, const char* key = "Space", std::vector<std::string> hold = {},
                         const char* aircraft = "") {
             const std::string section = std::string("[ptt]\nenabled=1\nkey=") + key + "\n[ptt.aircraft]\n" + aircraft;
-            writeIni(0, 0, false, on ? section.c_str() : "");
+            FILE* f = fopen((timingIni + ".ptt").c_str(), "w");  // push-to-talk's own ini
+            fputs(on ? section.c_str() : "", f);
+            fclose(f);
             for (int i = 0; i < 40; i++) hold.empty() ? Sleep(20) : sync(hold);  // the layer's ini watcher settles
             XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
             xrEndFrame(session, &fei);

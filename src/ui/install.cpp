@@ -372,6 +372,7 @@ std::string installLayer() {
 
     // The settings file: for now every install replaces it with the example's new defaults (an old file
     // keeps old defaults written out), keeping the old one as bitxr.ini.bak.
+    // Push-to-talk's own file is left alone.
     const std::wstring iniPath = configPath();
     if (!ini.empty() && makeDirs(parentDir(iniPath))) {
         if (GetFileAttributesW(iniPath.c_str()) != INVALID_FILE_ATTRIBUTES)

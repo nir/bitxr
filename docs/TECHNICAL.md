@@ -227,6 +227,8 @@ shortcut, and removes an old oxring registration, entry and shortcut. It
 replaces an existing `bitxr.ini` with `bitxr.ini.example` (without a backup),
 and uninstall keeps it.
 
+Both leave `push-to-talk.ini` (the push-to-talk switch, key and aircraft) alone.
+
 For now, both installers replace `bitxr.ini`: a file from an older release has
 that release's defaults written out (`vrs_skip`, `adaptive_load_high`), which
 would hide new defaults. A proper fix (old defaults read as the new ones, and
@@ -239,7 +241,7 @@ older version, by the installed DLL's version), Home offers **Update**, which
 keeps the layer's enabled state. An install without the app copy or the Apps &
 features entry (from `install.ps1`) gets **Finish**, which adds them.
 **Uninstall** (or Apps & features, which runs `BitXR.exe --uninstall`)
-removes all of the above except the ini and the log. Both need DCS closed,
+removes all of the above except the inis and the log. Both need DCS closed,
 since DCS keeps the DLL loaded. Files that other OpenXR apps still hold are
 renamed to `*.old` and deleted by the next install.
 
@@ -310,9 +312,11 @@ clicks and saves the window, then exits.
 ## Settings
 
 `%LOCALAPPDATA%\BitXR\bitxr.ini`, read when the app creates its OpenXR
-instance. See [bitxr.ini.example](../bitxr.ini.example).
+instance. See [bitxr.ini.example](../bitxr.ini.example). Push-to-talk has its own
+`push-to-talk.ini` next to it, which the app makes with the first change and
+installs keep. With `BITXR_CONFIG` set, it is that path plus `.ptt`.
 
-The ini is also reloaded live: save it while flying and every key except
+The inis are also reloaded live: save one while flying and every key except
 `apps` takes effect on the next frame (`vrs=0` vs `vrs=1` for A/B comparison).
 A background thread waits on Windows folder-change notifications, so there is
 no polling; the render thread checks one atomic counter per frame.

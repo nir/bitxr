@@ -112,8 +112,11 @@ Config loadConfig();
 
 bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName);
 
-// Path of the ini that loadConfig() reads.
+// Paths of the inis that loadConfig() reads: bitxr.ini, and the push-to-talk
+// settings, which are in a file of their own so that installs, which replace
+// bitxr.ini, leave them alone.
 std::wstring configPath();
+std::wstring pttConfigPath();
 
 // Watches the ini on a background thread (directory change notifications,
 // no polling) and re-parses it after a short debounce. The render thread

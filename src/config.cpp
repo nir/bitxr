@@ -51,6 +51,11 @@ std::wstring configPath() {
     return dataDir() + L"\\bitxr.ini";
 }
 
+std::wstring pttConfigPath() {
+    wchar_t over[MAX_PATH];
+    if (GetEnvironmentVariableW(L"BITXR_CONFIG", over, MAX_PATH) > 0) return std::wstring(over) + L".ptt";
+    return dataDir() + L"\\push-to-talk.ini";
+}
 
 VrsRing parseRing(const std::string& s, VrsRing def) {
     std::string v = lower(trim(s));
@@ -153,18 +158,19 @@ Config loadConfig() {
         std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);
     cfg.adaptiveSsaoOff = readString(file, L"adaptive_ssao_off", "1", L"effects") != "0";
 
-    cfg.ptt = readString(file, L"enabled", "0", L"ptt") != "0";
-    cfg.pttKey = pttKey(trim(readString(file, L"key", "Space", L"ptt")).c_str()).name;
+    const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
+    cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";
+    cfg.pttKey = pttKey(trim(readString(pttFile, L"key", "Space", L"ptt")).c_str()).name;
     // Any aircraft can be in the section, so all its "name=0/1" lines are read.
     std::wstring section(16384, L'\0');
-    const DWORD len = GetPrivateProfileSectionW(L"ptt.aircraft", section.data(), (DWORD)section.size(), file.c_str());
+    const DWORD len = GetPrivateProfileSectionW(L"ptt.aircraft", section.data(), (DWORD)section.size(), pttFile.c_str());
     for (DWORD at = 0; at < len; at += (DWORD)wcslen(&section[at]) + 1) {
         std::wstring line = &section[at];
         const size_t eq = line.find(L'=');
         if (line[0] == L';' || eq == std::wstring::npos) continue;
         line.resize(eq);
         const std::string name = trim(utf8(line.c_str()));
-        if (!name.empty()) cfg.pttAircraft[name] = readString(file, line.c_str(), "0", L"ptt.aircraft") != "0";
+        if (!name.empty()) cfg.pttAircraft[name] = readString(pttFile, line.c_str(), "0", L"ptt.aircraft") != "0";
     }
 
     cfg.apps.clear();
@@ -220,7 +226,7 @@ struct ConfigWatcher::Impl {
     std::atomic<uint64_t> generation{0};
     std::mutex mutex;
     Config latest;
-    FILETIME lastWrite{};
+    FILETIME lastWrite{}, lastPttWrite{};
 };
 
 namespace {
@@ -236,6 +242,7 @@ void ConfigWatcher::start(const Config& initial) {
     m_impl = new Impl;
     m_impl->latest = initial;
     m_impl->lastWrite = fileWriteTime(configPath());
+    m_impl->lastPttWrite = fileWriteTime(pttConfigPath());
     m_impl->stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     m_impl->thread = std::thread([this] { run(); });
 }
@@ -259,7 +266,7 @@ Config ConfigWatcher::take() {
 }
 
 void ConfigWatcher::run() {
-    std::wstring path = configPath();
+    const std::wstring path = configPath(), pttPath = pttConfigPath();  // in the same folder
     std::wstring dir = path.substr(0, path.find_last_of(L"\\/"));
     HANDLE change = FindFirstChangeNotificationW(dir.c_str(), FALSE,
                                                  FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
@@ -276,12 +283,14 @@ void ConfigWatcher::run() {
         if (WaitForSingleObject(m_impl->stopEvent, 0) == WAIT_OBJECT_0) break;
 
         // The log lives in the same folder, so most wake-ups are log writes: ignore
-        // them unless the ini itself changed.
-        FILETIME t = fileWriteTime(path);
-        if (CompareFileTime(&t, &m_impl->lastWrite) == 0) continue;
+        // them unless an ini changed.
+        const FILETIME t = fileWriteTime(path), pt = fileWriteTime(pttPath);
+        const bool changed = CompareFileTime(&t, &m_impl->lastWrite) != 0;
+        if (!changed && CompareFileTime(&pt, &m_impl->lastPttWrite) == 0) continue;
         m_impl->lastWrite = t;
+        m_impl->lastPttWrite = pt;
 
-        logf("config: %ls changed, reloading", path.c_str());
+        logf("config: %ls changed, reloading", (changed ? path : pttPath).c_str());
         Config cfg = loadConfig();
         {
             std::lock_guard lock(m_impl->mutex);

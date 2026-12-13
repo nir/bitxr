@@ -149,6 +149,9 @@ uint64_t fileTime(const std::wstring& path) {
     return (uint64_t(d.ftLastWriteTime.dwHighDateTime) << 32) | d.ftLastWriteTime.dwLowDateTime;
 }
 
+// Changes when either ini does.
+uint64_t settingsTime() { return fileTime(iniPath()) + fileTime(pttConfigPath()); }
+
 // DCS's options.lua (Saved Games\DCS or DCS.openbeta, the newer one), and its
 // upscaling setting: "OFF", or the upscaler (with one, DCS renders the 3D world
 // smaller than the eye size, and BitXR has no effect).
@@ -205,6 +208,21 @@ std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end(
 
 void writeKey(const wchar_t* section, const wchar_t* key, const std::string& value) {
     WritePrivateProfileStringW(section, key, widen(value).c_str(), iniPath().c_str());
+}
+
+// Push-to-talk's own ini, made with its first change.
+void writePttKey(const wchar_t* section, const wchar_t* key, const std::string& value) {
+    const std::wstring path = pttConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (FILE* f = _wfopen(path.c_str(), L"w")) {
+            fputs("; BitXR's push-to-talk settings, written by the settings app. Installing a new\n"
+                  "; version keeps this file. bitxr.ini.example explains the keys.\n"
+                  "[ptt]\n",
+                  f);
+            fclose(f);
+        }
+    }
+    WritePrivateProfileStringW(section, key, widen(value).c_str(), path.c_str());
 }
 
 // Tidies the ini: removes settings BitXR no longer reads (vrs_mask, the radial
@@ -571,7 +589,7 @@ struct App {
     Config cfg;
     const char* help = nullptr;      // help of the control under the mouse (shown next frame)
     const char* helpNext = nullptr;
-    uint64_t iniTime = 0;  // mtime after our last read or write
+    uint64_t iniTime = 0;  // settingsTime() after our last read or write
     bool pending = false;  // edits not yet written
     double lastWrite = 0;
     std::string status = "Changes take effect right away, even in flight.";
@@ -609,7 +627,7 @@ double now() {
 void loadFromDisk(App& a) {
     dropObsoleteKeys();
     a.cfg = loadConfig();
-    a.iniTime = fileTime(iniPath());
+    a.iniTime = settingsTime();
     a.pending = false;
 }
 
@@ -639,14 +657,14 @@ void writeIni(App& a) {
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
     if (c.adaptiveSsaoOff != disk.adaptiveSsaoOff)
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
-    if (c.ptt != disk.ptt) writeKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
-    if (c.pttKey != disk.pttKey) writeKey(L"ptt", L"key", c.pttKey.c_str());
+    if (c.ptt != disk.ptt) writePttKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
+    if (c.pttKey != disk.pttKey) writePttKey(L"ptt", L"key", c.pttKey.c_str());
     for (auto& [name, on] : c.pttAircraft) {
         auto was = disk.pttAircraft.find(name);
         if (was == disk.pttAircraft.end() ? on : was->second != on)
-            writeKey(L"ptt.aircraft", widen(name).c_str(), on ? "1" : "0");
+            writePttKey(L"ptt.aircraft", widen(name).c_str(), on ? "1" : "0");
     }
-    a.iniTime = fileTime(iniPath());
+    a.iniTime = settingsTime();
     a.pending = false;
     a.lastWrite = now();
     a.statusTitle = "Saved";
@@ -682,7 +700,7 @@ void poll(App& a) {
     if (a.pending && (t - a.lastWrite > 0.16 || !ImGui::IsMouseDown(0))) writeIni(a);
     if (t - a.lastPoll < 1.0) return;
     a.lastPoll = t;
-    uint64_t ft = fileTime(iniPath());
+    uint64_t ft = settingsTime();
     if (ft != a.iniTime && !a.pending) {
         loadFromDisk(a);
         a.statusTitle = "Settings reloaded";

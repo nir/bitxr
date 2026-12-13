@@ -174,23 +174,27 @@ adaptive_quiet_sec=1
 adaptive_ssao_off=1
 
 ; -------------------------------------------------------------- push-to-talk
-; For SRS, which can't see VR controllers. Live.
-[ptt]
-; 1 = while you hold the controller buttons that "COMM Push to talk (VOIP)" is
-; bound to in the aircraft you fly, the keyboard key below is held down. The
-; combo's last button holds it: with left Y + right stick click, until the stick
-; is let go. The aircraft comes from DCS's log and the buttons from its bindings
-; files, both followed live. Events are written to the log ("ptt: ...").
-enabled=0
-; The key, the same as push-to-talk in SRS: Space, Right Ctrl, Right Shift,
-; Right Alt, A to Z, 0 to 9, F1 to F12, Insert, Delete, Home, End, Page Up,
-; Page Down, Num 0 to Num 9. It goes to Windows as if typed, so DCS gets it too.
-key=Space
-; Which aircraft it is on for (1), by the name of their folder in DCS's
-; Saved Games\DCS\Config\Input; the app's switch for the aircraft you fly adds
-; them here. Off for all others: in some, such as the P-51 and Bf 109, SRS hears
-; DCS's own push-to-talk, and would get it twice.
-[ptt.aircraft]
-SpitfireLFMkIX=1
-FW-190A8=1
-FW-190D9=1
+; For SRS, which can't see VR controllers. Its settings are NOT read from this
+; file but from push-to-talk.ini next to it, which installs leave alone. The app
+; makes it with the first change on its Push-to-talk page. Live. Its keys:
+;
+; [ptt]
+; enabled=0
+;   1 = while you hold the controller buttons that "COMM Push to talk (VOIP)" is
+;   bound to in the aircraft you fly, the keyboard key below is held down. The
+;   combo's last button holds it: with left Y + right stick click, until the
+;   stick is let go. The aircraft comes from DCS's log and the buttons from its
+;   bindings files, both followed live. Events are written to the log ("ptt: ...").
+; key=Space
+;   The key, the same as push-to-talk in SRS: Space, Right Ctrl, Right Shift,
+;   Right Alt, A to Z, 0 to 9, F1 to F12, Insert, Delete, Home, End, Page Up,
+;   Page Down, Num 0 to Num 9. It goes to Windows as if typed, so DCS gets it too.
+;
+; [ptt.aircraft]
+; SpitfireLFMkIX=1
+; FW-190A8=1
+; FW-190D9=1
+;   Which aircraft it is on for (1), by the name of their folder in DCS's
+;   Saved Games\DCS\Config\Input. These three are on unless set to 0 here, all
+;   others off: in some, such as the P-51 and Bf 109, SRS hears DCS's own
+;   push-to-talk, and would get it twice.
