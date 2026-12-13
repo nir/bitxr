@@ -368,7 +368,7 @@ void applyLiveConfig(const Config& n) {
     c = n;
     c.apps = apps;
     Vrs::get().configure(c);
-    ptt::configure(c.ptt, c.pttKey);
+    ptt::configure(c.ptt, c.pttKey, c.pttAircraft);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -810,7 +810,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
         return res;
     }
     ptt::init(*instance, nextGipa);
-    ptt::configure(g.cfg.ptt, g.cfg.pttKey);
+    ptt::configure(g.cfg.ptt, g.cfg.pttKey, g.cfg.pttAircraft);
     g.seenConfigGen = 0;
     g.watcher.start(g.cfg);
     return res;

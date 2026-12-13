@@ -14,6 +14,7 @@
 #define XR_NO_PROTOTYPES
 #include <openxr/openxr.h>
 
+#include <map>
 #include <string>
 
 namespace bitxr::ptt {
@@ -22,8 +23,9 @@ namespace bitxr::ptt {
 void init(XrInstance instance, PFN_xrGetInstanceProcAddr next);
 void shutdown();  // instance destroyed: forgets everything, releases the key
 
-// The switch, and the key to hold (a kPttKeys name).
-void configure(bool on, const std::string& key);
+// The switch, the key to hold (a kPttKeys name), and the aircraft it is on or
+// off for (DcsBinding::profile names; off for those not in it).
+void configure(bool on, const std::string& key, const std::map<std::string, bool>& aircraft);
 
 // What the app sets up; recorded also while off, since apps do it only once.
 void onCreateAction(XrActionSet set, const XrActionCreateInfo* info, XrAction action);

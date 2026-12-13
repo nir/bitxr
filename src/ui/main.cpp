@@ -641,6 +641,11 @@ void writeIni(App& a) {
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
     if (c.ptt != disk.ptt) writeKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
     if (c.pttKey != disk.pttKey) writeKey(L"ptt", L"key", c.pttKey.c_str());
+    for (auto& [name, on] : c.pttAircraft) {
+        auto was = disk.pttAircraft.find(name);
+        if (was == disk.pttAircraft.end() ? on : was->second != on)
+            writeKey(L"ptt.aircraft", widen(name).c_str(), on ? "1" : "0");
+    }
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1367,12 +1372,60 @@ void pagePtt(App& a, float width) {
     softText("For SRS, which can't see VR controllers: holds down a keyboard key while you hold push-to-talk.");
     divider(inner);
     if (switchRow("##ptt", "Push-to-talk from VR controllers",
-                  "Uses the buttons you bound to COMM Push to talk (VOIP) in DCS.", c.ptt, inner, layerOn)) {
+                  "Uses your DCS binding, in the aircraft you switch on below.", c.ptt, inner, layerOn)) {
         c.ptt = !c.ptt;
         writeIni(a);
         a.status = !c.ptt  ? "Push-to-talk is off."
                    : a.dcs ? "Push-to-talk is on. If nothing shows here in VR, restart DCS."
                            : "Push-to-talk is on. Start DCS to use it.";
+    }
+    divider(inner);
+    const float labelW = S(230);
+    {
+        // The aircraft flown now and its binding, with a switch remembered for each aircraft.
+        char aircraft[sizeof(PttShared::aircraft)] = "", profile[sizeof(PttShared::profile)] = "",
+             binding[sizeof(PttShared::binding)] = "";
+        uint32_t state = DcsBinding::kNoAircraft;
+        for (int tries = 0; live && tries < 100; tries++) {  // the layer writes them rarely, and in microseconds
+            const uint32_t seq = s->bindingSeq;
+            MemoryBarrier();
+            memcpy(aircraft, (const void*)s->aircraft, sizeof(aircraft) - 1);
+            memcpy(profile, (const void*)s->profile, sizeof(profile) - 1);
+            memcpy(binding, (const void*)s->binding, sizeof(binding) - 1);
+            state = s->bindingState;
+            MemoryBarrier();
+            if (!(seq & 1) && seq == s->bindingSeq) break;
+        }
+        const bool flying = state != DcsBinding::kNoAircraft;
+        auto entry = c.pttAircraft.find(profile);
+        const bool onHere = flying && entry != c.pttAircraft.end() && entry->second;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float textW = inner - S(52) - S(24);
+        labelRow("Aircraft",
+                 flying   ? aircraft
+                 : !c.ptt ? "Turn push-to-talk on to see it here"
+                 : live   ? "Not in an aircraft"
+                 : a.dcs  ? "Waiting for DCS to start VR"
+                          : "DCS isn't running",
+                 flying ? kInk : kInkSoft, flying, labelW, textW);
+        labelRow("COMM Push to talk (VOIP)",
+                 !flying                       ? "-"
+                 : state == DcsBinding::kBound ? binding
+                                               : "Not bound on your controllers in DCS",
+                 !flying                                     ? kInkSoft
+                 : state == DcsBinding::kNotBound && onHere  ? kOrange
+                 : onHere                                    ? kInk
+                                                             : kInkSoft,
+                 onHere && state == DcsBinding::kBound, labelW, textW);
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(p.x + inner - S(52), p.y + (after.y - ImGui::GetStyle().ItemSpacing.y - p.y - S(28)) * 0.5f));
+        if (toggle("##pttaircraft", onHere, layerOn && flying)) {
+            c.pttAircraft[profile] = !onHere;
+            writeIni(a);
+            a.status = std::string("Push-to-talk is ") + (onHere ? "off" : "on") + " in the " + profile + ".";
+        }
+        ImGui::SetCursorScreenPos(after);
+        ImGui::Dummy(ImVec2(0, 0));
     }
     divider(inner);
     {
@@ -1404,39 +1457,6 @@ void pagePtt(App& a, float width) {
     endCard(card);
 
     card = beginCard(width);
-    char aircraft[sizeof(PttShared::aircraft)] = "", binding[sizeof(PttShared::binding)] = "";
-    uint32_t state = DcsBinding::kNoAircraft;
-    if (live) {
-        for (int tries = 0; tries < 100; tries++) {  // the layer writes them rarely, and in microseconds
-            const uint32_t seq = s->bindingSeq;
-            MemoryBarrier();
-            memcpy(aircraft, (const void*)s->aircraft, sizeof(aircraft) - 1);
-            memcpy(binding, (const void*)s->binding, sizeof(binding) - 1);
-            state = s->bindingState;
-            MemoryBarrier();
-            if (!(seq & 1) && seq == s->bindingSeq) break;
-        }
-    }
-    const float labelW = S(230);
-    const bool flying = live && state != DcsBinding::kNoAircraft;
-    labelRow("Aircraft",
-             flying    ? aircraft
-             : !c.ptt  ? "Turn push-to-talk on to see it here"
-             : live    ? "Not in an aircraft"
-             : a.dcs   ? "Waiting for DCS to start VR"
-                       : "DCS isn't running",
-             flying ? kInk : kInkSoft, flying, labelW, inner);
-    labelRow("COMM Push to talk (VOIP)",
-             !flying                          ? "-"
-             : state == DcsBinding::kBound    ? binding
-             : state == DcsBinding::kSkipped  ? "Left to SRS, which hears this aircraft by itself"
-                                              : "Not bound on your controllers. Bind it in DCS to talk.",
-             !flying                          ? kInkSoft
-             : state == DcsBinding::kNotBound ? kOrange
-                                              : kInk,
-             flying && state == DcsBinding::kBound, labelW, inner);
-    divider(inner);
-
     // What the controllers do: the buttons held now, then the latest events.
     const bool reading = live && GetTickCount64() - s->lastSyncMs < 1000;
     char held[sizeof(PttShared::held)] = "";

@@ -14,8 +14,6 @@ namespace {
 constexpr const char* kDevice = "Oculus Touch";  // what DCS calls the controllers, Quest 3 included
 // iCommandVoIPRadioPushToTalkEnableDisableVoice, pressed: the same in every language.
 constexpr const char* kCommand = "d1731p";
-// SRS already reads the push-to-talk button of these aircraft.
-constexpr const char* kSkip[] = {"P-51D", "TF-51D", "Bf-109K-4"};
 
 std::wstring wide(const std::string& s) {
     std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0), 0);
@@ -180,15 +178,27 @@ std::string buttonName(const std::string& key) {
     return (left ? kLeft : kRight)[(n <= 10 ? n - 1 : n - 11) / 2];
 }
 
-// The bindings folders for an aircraft: P-51D-30-NA and SpitfireLFMkIXCW use
-// that of the plain aircraft, the AH-64 has one for each seat.
-std::vector<std::string> foldersFor(const std::wstring& inputs, const std::string& aircraft) {
-    if (aircraft == "P-47D-40") return {"P-47D-30"};
+// The aircraft whose bindings this one uses, and the folders they are in.
+struct Profile {
+    std::string name;
+    std::vector<std::string> folders;
+};
+Profile profileFor(const std::wstring& inputs, const std::string& aircraft) {
+    static const struct {
+        const char *aircraft, *profile;
+    } kVariants[] = {{"SpitfireLFMkIXCW", "SpitfireLFMkIX"},
+                     {"P-51D-30-NA", "P-51D"},
+                     {"P-47D-30bl1", "P-47D-30"},
+                     {"P-47D-40", "P-47D-30"}};
+    for (auto& v : kVariants)
+        if (aircraft == v.aircraft) return {v.profile, {v.profile}};
+    // A variant not listed: the folder its name starts with. The AH-64 has a
+    // folder for each seat.
     std::string best;
     std::vector<std::string> seats;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((inputs + L"*").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return {};
+    if (h == INVALID_HANDLE_VALUE) return {aircraft, {}};
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
         std::string name = narrow(fd.cFileName);
@@ -196,8 +206,9 @@ std::vector<std::string> foldersFor(const std::wstring& inputs, const std::strin
         if (name == aircraft + "_PLT" || name == aircraft + "_CPG") seats.push_back(name);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
-    if (!seats.empty()) return seats;
-    return best.empty() ? std::vector<std::string>{} : std::vector<std::string>{best};
+    if (!seats.empty()) return {aircraft, seats};
+    if (best.empty()) return {aircraft, {}};
+    return {best, {best}};
 }
 
 std::wstring bindingsFile(const std::wstring& folder) { return folder + L"\\joystick\\" + wide(kDevice) + L".diff.lua"; }
@@ -256,11 +267,9 @@ bool DcsWatcher::readBinding(DcsBinding& b) const {
     const std::wstring inputs = dir_ + L"\\Config\\Input\\";
     b.state = DcsBinding::kNotBound;
     try {
-        for (const std::string& folder : foldersFor(inputs, b.aircraft)) {
-            for (const char* s : kSkip)
-                if (folder == s) b.state = DcsBinding::kSkipped;
-            if (b.state != DcsBinding::kSkipped) readCombos(inputs + wide(folder), b.combos);
-        }
+        const Profile p = profileFor(inputs, b.aircraft);
+        b.profile = p.name;
+        for (const std::string& folder : p.folders) readCombos(inputs + wide(folder), b.combos);
     } catch (const std::exception&) {
         return false;
     }
@@ -282,7 +291,7 @@ bool DcsWatcher::poll() {
     if (!aircraft_.empty()) {
         std::vector<uint64_t> stamps;
         const std::wstring inputs = dir_ + L"\\Config\\Input\\";
-        for (const std::string& f : foldersFor(inputs, aircraft_)) {
+        for (const std::string& f : profileFor(inputs, aircraft_).folders) {
             stamps.push_back(stamp(bindingsFile(inputs + wide(f))));
             stamps.push_back(stamp(modifiersFile(inputs + wide(f))));
         }

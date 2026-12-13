@@ -51,7 +51,7 @@ inline bool sendPttKey(const PttKey& key, bool down) {
 }
 
 // --------------------------------------------------------- shared memory
-constexpr uint32_t kPttMagic = 0x32545450;  // "PTT2"; changes with the layout, as does the name below
+constexpr uint32_t kPttMagic = 0x33545450;  // "PTT3"; changes with the layout, as does the name below
 constexpr uint32_t kPttEvents = 64;         // ring size
 
 struct PttEvent {
@@ -76,6 +76,7 @@ struct PttShared {
     volatile uint32_t bindingSeq;
     uint32_t bindingState;          // DcsBinding::State
     char aircraft[64];
+    char profile[64];               // DcsBinding::profile, the aircraft's name in the ini
     char binding[192];              // "Left Y + Right stick click"
     PttEvent ring[kPttEvents];
 };
@@ -83,7 +84,7 @@ struct PttShared {
 // BITXR_PTT_NAME overrides it in tests, so they never mix with a running DCS.
 inline const wchar_t* pttSharedName() {
     static wchar_t name[128];
-    if (!name[0] && !GetEnvironmentVariableW(L"BITXR_PTT_NAME", name, 128)) wcscpy_s(name, L"Local\\BitXR_ptt2");
+    if (!name[0] && !GetEnvironmentVariableW(L"BITXR_PTT_NAME", name, 128)) wcscpy_s(name, L"Local\\BitXR_ptt3");
     return name;
 }
 

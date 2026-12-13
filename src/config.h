@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,10 @@ struct Config {
     // "COMM Push to talk (VOIP)" buttons are held, hold down this keyboard key.
     bool ptt = false;
     std::string pttKey = "Space";  // a kPttKeys name (ptt_shared.h)
+    // On or off for each aircraft ([ptt.aircraft], by the name of its bindings
+    // folder in DCS); off for those not listed. On from the start: aircraft in
+    // which SRS is known not to hear DCS's own push-to-talk.
+    std::map<std::string, bool> pttAircraft = {{"SpitfireLFMkIX", true}, {"FW-190A8", true}, {"FW-190D9", true}};
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;

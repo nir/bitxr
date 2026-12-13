@@ -23,9 +23,9 @@ struct DcsBinding {
         kNoAircraft,
         kBound,
         kNotBound,
-        kSkipped,  // SRS hears this aircraft's own push-to-talk
     };
-    std::string aircraft;  // as DCS calls it
+    std::string aircraft;  // as DCS calls it, such as SpitfireLFMkIXCW
+    std::string profile;   // the same for all variants that share bindings: SpitfireLFMkIX
     State state = kNoAircraft;
     std::vector<ButtonCombo> combos;  // any of them; empty unless kBound
     std::string text;                 // the combos, for people

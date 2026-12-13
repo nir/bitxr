@@ -16,15 +16,19 @@
 namespace bitxr {
 namespace {
 
+std::string utf8(const wchar_t* s) {
+    int len = WideCharToMultiByte(CP_UTF8, 0, s, -1, nullptr, 0, nullptr, nullptr);
+    std::string out(len > 0 ? len - 1 : 0, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, out.data(), len, nullptr, nullptr);
+    return out;
+}
+
 std::string readString(const std::wstring& file, const wchar_t* key, const char* def,
                        const wchar_t* section = L"bitxr") {
     wchar_t buf[512];
     std::wstring wdef(def, def + strlen(def));
     GetPrivateProfileStringW(section, key, wdef.c_str(), buf, 512, file.c_str());
-    int len = WideCharToMultiByte(CP_UTF8, 0, buf, -1, nullptr, 0, nullptr, nullptr);
-    std::string out(len > 0 ? len - 1 : 0, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, buf, -1, out.data(), len, nullptr, nullptr);
-    return out;
+    return utf8(buf);
 }
 
 std::string trim(std::string s) {
@@ -151,6 +155,17 @@ Config loadConfig() {
 
     cfg.ptt = readString(file, L"enabled", "0", L"ptt") != "0";
     cfg.pttKey = pttKey(trim(readString(file, L"key", "Space", L"ptt")).c_str()).name;
+    // Any aircraft can be in the section, so all its "name=0/1" lines are read.
+    std::wstring section(16384, L'\0');
+    const DWORD len = GetPrivateProfileSectionW(L"ptt.aircraft", section.data(), (DWORD)section.size(), file.c_str());
+    for (DWORD at = 0; at < len; at += (DWORD)wcslen(&section[at]) + 1) {
+        std::wstring line = &section[at];
+        const size_t eq = line.find(L'=');
+        if (line[0] == L';' || eq == std::wstring::npos) continue;
+        line.resize(eq);
+        const std::string name = trim(utf8(line.c_str()));
+        if (!name.empty()) cfg.pttAircraft[name] = readString(file, line.c_str(), "0", L"ptt.aircraft") != "0";
+    }
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -190,7 +205,10 @@ Config loadConfig() {
          cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
          toString(cfg.fxEdgeRate), cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);
-    logf("config: ptt=%d key=%s", cfg.ptt, cfg.pttKey.c_str());
+    std::string pttOn;
+    for (auto& [name, on] : cfg.pttAircraft)
+        if (on) pttOn += " " + name;
+    logf("config: ptt=%d key=%s aircraft=%s", cfg.ptt, cfg.pttKey.c_str(), pttOn.empty() ? " (none)" : pttOn.c_str());
     return cfg;
 }
 

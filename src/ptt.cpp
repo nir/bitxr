@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -60,7 +61,8 @@ std::unordered_map<XrPath, std::vector<Source>> g_bindings;  // per interaction 
 XrPath g_profile[2] = {};
 std::vector<Control> g_controls;
 std::vector<std::string> g_held;  // in the order they were pressed
-std::vector<ButtonCombo> g_combos;  // the aircraft's push-to-talk
+DcsBinding g_binding;               // the aircraft and its push-to-talk
+std::map<std::string, bool> g_aircraft;  // on or off for each
 std::string g_comboButton;          // the button the key is held for; empty = none
 uint64_t g_nextProfileCheck = 0;
 uint64_t g_syncs = 0;
@@ -212,23 +214,31 @@ void releaseAll() {  // g_mutex held
     publishHeld();
 }
 
+// Push-to-talk is on for the aircraft flown.
+bool onHere() {  // g_mutex held
+    auto it = g_aircraft.find(g_binding.profile);
+    return g_binding.state != DcsBinding::kNoAircraft && it != g_aircraft.end() && it->second;
+}
+
+void endCombo() {  // g_mutex held
+    if (g_comboButton.empty()) return;
+    g_comboButton.clear();
+    wantKey(false);
+}
+
 void applyBinding(const DcsBinding& b) {
     std::lock_guard lock(g_mutex);
-    static const char* kWhy[] = {"", "", "not bound on the controllers", "left to SRS, which hears this aircraft itself"};
+    if (b.combos != g_binding.combos || b.profile != g_binding.profile) endCombo();
+    g_binding = b;
     if (b.state == DcsBinding::kNoAircraft) event("Not in an aircraft");
-    else event(b.aircraft + ": " + (b.state == DcsBinding::kBound ? b.text : kWhy[b.state]));
-    if (b.combos != g_combos) {
-        g_combos = b.combos;
-        if (!g_comboButton.empty()) {
-            g_comboButton.clear();
-            wantKey(false);
-        }
-    }
+    else event(b.aircraft + ": " + (b.state == DcsBinding::kBound ? b.text : "not bound on the controllers") +
+               (onHere() ? "" : "  (switched off)"));
     if (!g_shared) return;
     g_shared->bindingSeq = g_shared->bindingSeq + 1;
     MemoryBarrier();
     g_shared->bindingState = b.state;
     strncpy_s(g_shared->aircraft, b.aircraft.c_str(), _TRUNCATE);
+    strncpy_s(g_shared->profile, b.profile.c_str(), _TRUNCATE);
     strncpy_s(g_shared->binding, b.text.c_str(), _TRUNCATE);
     MemoryBarrier();
     g_shared->bindingSeq = g_shared->bindingSeq + 1;
@@ -340,8 +350,14 @@ void shutdown() {
     if (g_shared) g_shared->enabled = 0, g_shared->controls = 0;
 }
 
-void configure(bool on, const std::string& keyName) {
+void configure(bool on, const std::string& keyName, const std::map<std::string, bool>& aircraft) {
     std::lock_guard lock(g_mutex);
+    const bool wasOnHere = onHere();
+    g_aircraft = aircraft;
+    if (onHere() != wasOnHere) {
+        if (wasOnHere) endCombo();
+        if (g_enabled) event(g_binding.aircraft + (wasOnHere ? " switched off" : " switched on"));
+    }
     const PttKey* key = &pttKey(keyName.c_str());
     bool changed;
     {
@@ -474,12 +490,9 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
     auto has = [](const std::vector<std::string>& v, const std::string& name) {
         return std::find(v.begin(), v.end(), name) != v.end();
     };
-    if (!g_comboButton.empty() && !has(g_held, g_comboButton)) {
-        g_comboButton.clear();
-        wantKey(false);
-    }
-    for (const ButtonCombo& c : g_combos) {
-        if (!g_comboButton.empty()) break;
+    if (!has(g_held, g_comboButton)) endCombo();
+    for (const ButtonCombo& c : g_binding.combos) {
+        if (!g_comboButton.empty() || !onHere()) break;
         if (has(newlyDown, c.button) &&
             std::all_of(c.modifiers.begin(), c.modifiers.end(), [&](auto& m) { return has(g_held, m); })) {
             g_comboButton = c.button;

@@ -1520,8 +1520,9 @@ int main(int argc, char** argv) {
         CHECK(!map, "events are shared although push-to-talk is off");
         sync({Y, RS});  // off: nothing happens
         sync({});
-        auto live = [&](bool on, const char* key = "Space", std::vector<std::string> hold = {}) {
-            const std::string section = std::string("[ptt]\nenabled=1\nkey=") + key + "\n";
+        auto live = [&](bool on, const char* key = "Space", std::vector<std::string> hold = {},
+                        const char* aircraft = "") {
+            const std::string section = std::string("[ptt]\nenabled=1\nkey=") + key + "\n[ptt.aircraft]\n" + aircraft;
             writeIni(0, 0, false, on ? section.c_str() : "");
             for (int i = 0; i < 40; i++) hold.empty() ? Sleep(20) : sync(hold);  // the layer's ini watcher settles
             XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
@@ -1634,8 +1635,18 @@ int main(int argc, char** argv) {
             Sleep(1300);
             EXPECT("FW-190D9: not bound on the controllers", false);
             dcsLog("APP (Main): MissionSpawn:spawnLocalPlayer 3,P-51D-30-NA");
-            EXPECT("P-51D-30-NA: left to SRS, which hears this aircraft itself", false);
-            CHECK(!talks(), "talks in the P-51");
+            EXPECT("P-51D-30-NA: Left Y + Right stick click  (switched off)", false);
+            CHECK(!talks(), "talks in the P-51, which is off from the start");
+            live(true, "right ctrl", {}, "P-51D=1\nFW-190A8=0\n");
+            EXPECT("P-51D-30-NA switched on", false);
+            CHECK(talks(), "doesn't talk in the P-51, switched on");
+            sync({Y});
+            sync({Y, RS});
+            news();
+            live(true, "right ctrl", {Y, RS});  // switched off while talking
+            EXPECT("P-51D-30-NA switched off|Right Ctrl released", false);
+            sync({});
+            news();
             dcsLog("APP (Main): MissionSpawn:spawnLocalPlayer 4,SpitfireLFMkIXCW");
             EXPECT("SpitfireLFMkIXCW: Left Y + Right stick click", false);
             CHECK(talks(), "doesn't talk in the Spitfire");
