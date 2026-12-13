@@ -45,7 +45,7 @@ void WaitShift::setMaxWait(float ms, bool automatic) {
         std::lock_guard lock(m_mutex);
         m_autoWait = 0;
         m_autoHold = 0;
-        m_autoHoldNext = 5;
+        m_autoHoldNext = 3;
         m_autoClean = 0;
         m_autoLastEnd = 0;
         if (!m_shm)  // kept until the process ends
@@ -75,7 +75,7 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
     }
     if (!immediate() || !m_auto || !lastEnd || double(now - lastEnd) > 0.1 * double(m_freq)) {
         // Off, or the app stopped for a while (loading, a menu): that says nothing about the wait.
-        m_spareN = m_lateEnds = m_missed = m_uneven = 0;
+        m_spareN = m_lateEnds = m_missed = m_uneven = m_led = 0;
         return;
     }
     const double period = double(m_last.predictedDisplayPeriod);
@@ -83,54 +83,56 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
     if (spareMs < 0) m_lateEnds++;
     const int64_t r1 = m_releaseQpc[k % 16], r0 = m_releaseQpc[(k - 1) % 16];
     if (r0 && r1 && std::fabs(double(r1 - r0) * 1000.0 / double(m_freq) - period / 1e6) > 1.0) m_uneven++;
+    if (m_runtimeLed[k % 16]) m_led++;
     m_spare[m_spareN++] = float(spareMs);
-    // The full 2 s, or at once when it clearly goes wrong.
-    if (m_spareN == kAutoFrames || m_lateEnds + 4 * m_missed >= 8) autoStep(now);
+    // The full 2 s, or at once when refreshes are missed.
+    if (m_spareN == kAutoFrames || m_missed >= 2) autoStep(now);
 }
 
+// What counts is how the frames start and whether a refresh is missed. An
+// xrEndFrame a few ms after the runtime was ready does no harm by itself: the
+// frame is still shown some 40 ms later (seen in DCS with VD).
 void WaitShift::autoStep(int64_t now) {
     const int n = m_spareN;
     std::sort(m_spare, m_spare + n);
-    const double low = m_spare[n / 20];  // all but the slowest 5% had at least this
     const float old = m_autoWait;
     double w = old;
     const char* why = nullptr;
-    const bool uneven = n == kAutoFrames && m_uneven * 20 > n;
-    if (m_missed || low < 0 || uneven) {
-        why = m_missed ? "missed refresh" : low < 0 ? "frames came too late" : "uneven start rhythm";
-        w -= std::max(1.0, uneven && low >= 0 ? 1.0 : kAutoSpareMs - low);
+    if (m_missed) why = "missed refresh";
+    else if (m_uneven * 100 > 3 * n) why = "uneven start rhythm";
+    else if (m_led * 20 > n) why = "the runtime was ready before the wait was over";  // its rhythm, not a steady one
+    if (why) {
         if (old > 0) {
-            m_autoHold = m_autoHoldNext;  // 10 s before it tries more again, longer each time
-            m_autoHoldNext = std::min(m_autoHoldNext * 2, 30);
+            w -= m_missed ? 2.0 : 1.0;
+            // A while before it tries more again: longer if this happens often.
+            m_autoHold = m_autoHoldNext;
+            m_autoHoldNext = std::min(m_autoHoldNext * 2, 15);
         } else {
             m_autoHold = 1;  // with no wait at all, the wait wasn't the cause
         }
         m_autoClean = 0;
     } else {
-        if (++m_autoClean >= 30) {  // a clean minute
-            m_autoHoldNext = std::max(5, m_autoHoldNext / 2);
+        if (++m_autoClean >= 15) {  // 30 s without trouble
+            m_autoHoldNext = std::max(3, m_autoHoldNext / 2);
             m_autoClean = 0;
         }
-        if (low < kAutoSpareMs) {
-            w -= 0.5 + kAutoSpareMs - low;
-            m_autoHold = std::max(m_autoHold, 1);
-            why = "little time in hand";
-        } else if (m_autoHold > 0) {
+        if (m_autoHold > 0)
             m_autoHold--;
-        } else if (low > kAutoSpareMs + 0.5) {
-            w += std::min(low > kAutoSpareMs + 3 ? 1.0 : 0.5, (low - kAutoSpareMs) / 2);
-        }
+        else
+            w += 0.5;
     }
     w = std::clamp(w, 0.0, 10.0);
     m_autoWait = float(w);
-    // Every drop of half a millisecond or more, else every 10 s.
-    if ((why && old - w >= 0.5) || now - m_autoLogged > 10 * m_freq) {
-        logf("pacing: auto wait %.1f ms (was %.1f%s%s); over %d frames: time in hand at xrEndFrame %.1f ms median, "
-             "%.1f ms for the slowest 5%%; %d too late, %d missed refreshes, %d uneven starts",
-             w, old, why ? ": " : "", why ? why : "", n, m_spare[n / 2], low, m_lateEnds, m_missed, m_uneven);
+    // Every drop, else every 10 s.
+    if (w < old || now - m_autoLogged > 10 * m_freq) {
+        logf("pacing: auto wait %.1f ms (was %.1f%s%s); over %d frames: %d uneven starts, %d missed refreshes, the "
+             "runtime ready first %d times; time in hand at xrEndFrame %.1f ms median, %.1f ms for the slowest 5%%, %d "
+             "too late",
+             w, old, why ? ": " : "", why ? why : "", n, m_uneven, m_missed, m_led, m_spare[n / 2], m_spare[n / 20],
+             m_lateEnds);
         m_autoLogged = now;
     }
-    m_spareN = m_lateEnds = m_missed = m_uneven = 0;
+    m_spareN = m_lateEnds = m_missed = m_uneven = m_led = 0;
 }
 
 std::string WaitShift::mode() const {
@@ -242,6 +244,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     m_early[k % 16] = 0;
     m_given[k % 16] = {};
     m_releaseQpc[k % 16] = 0;
+    m_runtimeLed[k % 16] = false;
     m_callQpc[k % 16] = called;
 
     if (!earlier && k > m_endSent + 2 && isEarly(k - 1)) {
@@ -346,6 +349,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     const int64_t t = qpcNow();
     *releaseQpc = t;
     m_releaseQpc[k % 16] = t;
+    m_runtimeLed[k % 16] = m_tok == kDone && m_tokFrame == k;
     if (m_tok == kDone && m_tokFrame == k) {  // the runtime has answered for this frame
         if (XR_FAILED(m_tokRes)) {
             const XrResult res = m_tokRes;

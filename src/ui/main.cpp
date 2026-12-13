@@ -1391,7 +1391,7 @@ void pagePacing(App& a, float width) {
     if (switchRow("##pacingauto", "Find the best wait automatically",
                   "Starting right away is smoothest, but adds about 12 ms of delay between your controls and the "
                   "picture. A short wait takes some of that back. With this on, BitXR makes the wait longer while "
-                  "frames are ready in good time, and shorter as soon as they get late or uneven.",
+                  "frames start evenly, and shorter as soon as they don't or one is missed.",
                   c.pacingMaxWaitAuto, inner, layerOn && c.pacingReturnNow)) {
         c.pacingMaxWaitAuto = !c.pacingMaxWaitAuto;
         writeIni(a);

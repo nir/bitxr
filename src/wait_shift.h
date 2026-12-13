@@ -32,11 +32,11 @@
 //   With [pacing] max_wait_ms the app's xrWaitFrame returns that long after the
 // app called it, or as soon as the runtime lets the frame go: less latency, and
 // less time in hand for a slow frame.
-//   With [pacing] max_wait_auto=1 BitXR picks that wait (autoFrame). The time in
-// hand is how long the app's xrEndFrame had to wait for the runtime. While that
-// stays above kAutoSpareMs in all but the slowest 5% of frames the wait grows
-// slowly; it shrinks at once when frames come too late, when a refresh is
-// missed, or when the app's frames no longer start in a steady rhythm.
+//   With [pacing] max_wait_auto=1 BitXR picks that wait (autoStep): it grows by
+// half a millisecond every 2 s while the app's frames start in a steady rhythm
+// and no refresh is missed, and shrinks as soon as that stops, or when the
+// runtime is often ready before the wait is over (then the app starts in the
+// runtime's uneven rhythm).
 //
 // 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
 // shift that takes a frame or so: until the runtime has everything it needs to
@@ -155,13 +155,13 @@ private:
     AutoWaitShared* m_shm = nullptr;  // pacing_shared.h
     // autoFrame: the frames since the last step (about 2 s).
     static constexpr int kAutoFrames = 144;
-    static constexpr double kAutoSpareMs = 2.0;
     float m_spare[kAutoFrames] = {};
-    int m_spareN = 0, m_lateEnds = 0, m_missed = 0, m_uneven = 0;
-    int m_autoHold = 0, m_autoHoldNext = 5, m_autoClean = 0;  // in steps
+    int m_spareN = 0, m_lateEnds = 0, m_missed = 0, m_uneven = 0, m_led = 0;
+    int m_autoHold = 0, m_autoHoldNext = 3, m_autoClean = 0;  // in steps
     int64_t m_autoLastEnd = 0, m_autoLastDisplay = 0, m_autoLogged = 0;
     int64_t m_doneQpc = 0;         // when the worker's last xrWaitFrame returned
     int64_t m_releaseQpc[16] = {};  // by frame number % 16: when the app was let go
+    bool m_runtimeLed[16] = {};     // the same: the runtime had let the frame go by then
 
     // 10 s window.
     int64_t m_windowStart = 0;
