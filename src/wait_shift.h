@@ -33,10 +33,10 @@
 // app called it, or as soon as the runtime lets the frame go: less latency, and
 // less time in hand for a slow frame.
 //   With [pacing] max_wait_auto=1 BitXR picks that wait (autoStep): it grows by
-// half a millisecond every 2 s while the app's frames start in a steady rhythm
-// and no refresh is missed, and shrinks as soon as that stops, or when the
-// runtime is often ready before the wait is over (then the app starts in the
-// runtime's uneven rhythm).
+// 0.5 or 1 ms every 2 s while the app's frames start in a steady rhythm, no
+// refresh is missed and frames have time in hand. It halves, or ends, as soon
+// as that stops, or when the runtime is often ready before the wait is over
+// (then the app starts in the runtime's uneven rhythm).
 //
 // 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
 // shift that takes a frame or so: until the runtime has everything it needs to
@@ -158,6 +158,7 @@ private:
     float m_spare[kAutoFrames] = {};
     int m_spareN = 0, m_lateEnds = 0, m_missed = 0, m_uneven = 0, m_led = 0;
     int m_autoHold = 0, m_autoHoldNext = 3, m_autoClean = 0;  // in steps
+    bool m_autoBad = false;  // the last step found trouble
     int64_t m_autoLastEnd = 0, m_autoLastDisplay = 0, m_autoLogged = 0;
     int64_t m_doneQpc = 0;         // when the worker's last xrWaitFrame returned
     int64_t m_releaseQpc[16] = {};  // by frame number % 16: when the app was let go

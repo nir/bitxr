@@ -46,6 +46,7 @@ void WaitShift::setMaxWait(float ms, bool automatic) {
         m_autoWait = 0;
         m_autoHold = 0;
         m_autoHoldNext = 3;
+        m_autoBad = false;
         m_autoClean = 0;
         m_autoLastEnd = 0;
         if (!m_shm)  // kept until the process ends
@@ -91,10 +92,15 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
 
 // What counts is how the frames start and whether a refresh is missed. An
 // xrEndFrame a few ms after the runtime was ready does no harm by itself: the
-// frame is still shown some 40 ms later (seen in DCS with VD).
+// frame is still shown some 40 ms later (seen in DCS with VD). But frames that
+// come late most of the time mean the GPU or the app is nearly at its limit.
+// Then any wait, even 1 ms, makes the starts uneven, and no wait mostly doesn't
+// (DCS: GPU above 92% of the frame). So trouble that isn't slight, or that goes
+// on, ends the wait at once instead of step by step.
 void WaitShift::autoStep(int64_t now) {
     const int n = m_spareN;
     std::sort(m_spare, m_spare + n);
+    const double typical = m_spare[n / 2];
     const float old = m_autoWait;
     double w = old;
     const char* why = nullptr;
@@ -103,23 +109,29 @@ void WaitShift::autoStep(int64_t now) {
     else if (m_led * 20 > n) why = "the runtime was ready before the wait was over";  // its rhythm, not a steady one
     if (why) {
         if (old > 0) {
-            w -= m_missed ? 2.0 : 1.0;
+            w = m_missed >= 2 || m_uneven * 10 > n || m_autoBad ? 0 : old / 2;
             // A while before it tries more again: longer if this happens often.
             m_autoHold = m_autoHoldNext;
             m_autoHoldNext = std::min(m_autoHoldNext * 2, 15);
         } else {
             m_autoHold = 1;  // with no wait at all, the wait wasn't the cause
         }
+        m_autoBad = true;
         m_autoClean = 0;
     } else {
+        m_autoBad = false;
         if (++m_autoClean >= 15) {  // 30 s without trouble
             m_autoHoldNext = std::max(3, m_autoHoldNext / 2);
             m_autoClean = 0;
         }
-        if (m_autoHold > 0)
+        if (typical < 0 && old > 0) {
+            w -= 1.0;
+            why = "most frames came late";
+        } else if (m_autoHold > 0) {
             m_autoHold--;
-        else
-            w += 0.5;
+        } else if (typical > 1) {
+            w += typical > 3 ? 1.0 : 0.5;
+        }
     }
     w = std::clamp(w, 0.0, 10.0);
     m_autoWait = float(w);
