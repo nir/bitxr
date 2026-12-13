@@ -1425,8 +1425,8 @@ void pagePtt(App& a, float width) {
              "grips the stick or throttle in the VR cockpit.");
     divider(inner);
     if (switchRow("##ptt", "Use push-to-talk with VR controllers",
-                  "Turn this on if you use SRS and fly with VR controllers. You also need to enable it for each aircraft "
-                  "below.", c.ptt, inner, layerOn)) {
+                  "Turn this on if you use SRS and fly with VR controllers. You may also need to enable it for your "
+                  "aircraft below.", c.ptt, inner, layerOn)) {
         c.ptt = !c.ptt;
         writeIni(a);
         a.status = !c.ptt  ? "Push-to-talk is off."
@@ -1456,13 +1456,13 @@ void pagePtt(App& a, float width) {
         const std::string title = std::string("Active aircraft: ") + (flying ? aircraft : "none");
         const std::string what =
             !flying ? std::string(c.ptt ? "Come" : "Turn on push-to-talk above, then come") +
-                          " back here once you're in the cockpit of an aircraft to enable PTT for it. You need to enable "
-                          "BitXR PTT for each aircraft you fly."
+                          " back here once you're in the cockpit of an aircraft to enable PTT for it. BitXR PTT is on "
+                          "by default for the Spitfire, FW 190 A-8 and FW 190 D-9."
             : bound ? std::string("Your talk button: ") + binding
                       : "\"COMM Push to talk (VOIP)\" isn't bound to a VR controller in this aircraft.";
         const char* hint = !bound   ? "Bind it in DCS and it will show up here."
-                           : onHere ? "Turn this off if SRS's own setting already works in this aircraft."
-                                    : "Turn this on if SRS's own setting doesn't work in this aircraft.";
+                           : onHere ? "Turn this off if \"Allow INCOCKPIT DCS Controlled PTT\" in SRS works for this aircraft."
+                                    : "Turn this on if \"Allow INCOCKPIT DCS Controlled PTT\" in SRS does not work for this aircraft.";
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - S(52) - S(24));
         ImGui::PushFont(g_bodyBold);
