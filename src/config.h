@@ -101,6 +101,11 @@ struct Config {
     bool pacingLive = false;
     bool pacingRecord = false;  // every frame to pacing-*.csv next to the log
     bool pacingTrace = false;   // the app's OpenXR calls to trace-*.csv (call_trace.h)
+    // Experiment (wait_shift.h): the app's xrWaitFrame returns at once, and
+    // xrEndFrame waits for the runtime instead.
+    bool pacingReturnNow = false;
+    // The two shifts below are no longer in the settings app; they count only
+    // with [pacing] shifts=1, so values it left in the ini do nothing.
     // Experiment (wait_shift.h): xrWaitFrame returns this many ms later (> 0)
     // or earlier (< 0) than the runtime lets the app go. -10..10, 0 = off.
     float pacingWaitShiftMs = 0;

@@ -32,6 +32,17 @@ void WaitShift::setMs(float ms) {
     if (old != ms) logf("pacing: wait shift %+.1f ms%s", ms, ms == 0 ? " (off)" : "");
 }
 
+void WaitShift::setImmediate(bool on) {
+    if (m_immediate.exchange(on) != on) logf("pacing: return from xrWaitFrame immediately: %s", on ? "on" : "off");
+}
+
+std::string WaitShift::mode() const {
+    if (immediate()) return "return immediately";
+    char b[32];
+    snprintf(b, sizeof(b), "wait shift %+.1f ms", ms());
+    return b;
+}
+
 // Sleeps until `deadline` (QPC) or until the runtime has let `untilFrame` go,
 // whichever comes first: short high-resolution naps, then a spin for the last
 // half millisecond.
@@ -114,7 +125,8 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         return res;
     }
     const int64_t called = qpcNow();
-    const float shift = ms();
+    const bool now0 = immediate(), earlier = earlyMode();
+    const float shift = now0 ? 0 : ms();
     std::unique_lock lock(m_mutex);
     if (!m_freq) {
         LARGE_INTEGER f;
@@ -128,13 +140,19 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     m_given[k % 16] = {};
     m_callQpc[k % 16] = called;
 
+    if (!earlier && k > m_endSent + 2 && isEarly(k - 1)) {
+        // Back to normal with the app two or more frames ahead: let it hand them
+        // in, so this frame can go straight to the runtime. Not for long: handing
+        // them in may need this thread.
+        m_cv.wait_for(lock, std::chrono::milliseconds(50), [&] { return m_endSent + 1 >= k; });
+    }
     const bool handedIn = m_endSent + 1 >= k;  // every frame before this one
     if (handedIn && m_tok == kDone && XR_FAILED(m_tokRes)) m_tok = kNone;  // ask the runtime again, directly
     bool openEarly = false;  // a frame through the worker isn't handed in yet
     for (uint64_t j = std::max(m_endSent + 1, k > 15 ? k - 15 : 1); j < k; j++) openEarly |= isEarly(j);
 
     bool direct;
-    if (shift < 0 && m_haveLast && !m_direct)
+    if (earlier && m_haveLast && !m_direct)
         direct = false;
     else if (handedIn)
         direct = m_tok == kNone;  // else the worker already waits for this very frame
@@ -159,6 +177,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
             m_lastFrame = k;
             m_haveLast = true;
             m_direct = false;
+            if (k > 1 && isEarly(k - 1)) logf("pacing: xrWaitFrame goes straight to the runtime again");
             if (shift > 0) {
                 m_frames++;
                 m_late++;
@@ -176,7 +195,12 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     m_early[k % 16] = k;
     if (m_tok == kNone && handedIn) startWait(k);
     const bool mine = m_tok != kNone && m_tokFrame == k;  // this frame's own wait is open already
-    if (shift >= 0 && mine) {
+    if (now0 && m_haveLast) {
+        // At once. With two frames open already: once the runtime has let the first go.
+        // It has all it needs for that, so this can't lock up.
+        if (k > m_endSent + 2)
+            m_cv.wait_for(lock, std::chrono::seconds(1), [&] { return m_tok != kRunning; });
+    } else if (!earlier && mine) {
         // Leaving a minus shift, with nothing left that the runtime could need.
         m_cv.wait(lock, [&] { return m_tok != kRunning; });
         if (shift > 0) {
@@ -321,11 +345,12 @@ WaitShift::End WaitShift::beforeEnd(BeginFn next, const std::function<void()>& b
 void WaitShift::afterEnd() {
     std::lock_guard lock(m_mutex);
     m_endSent = m_endSeq;
+    m_cv.notify_all();
     if (m_tok != kNone || !m_next) return;
     const uint64_t k = m_endSent + 1;
     // The next frame's wait at once: if the app was already let go for it, or
     // will be without waiting for the runtime.
-    if (m_waitSeq >= k ? isEarly(k) : ms() < 0 && m_haveLast && !m_direct) startWait(k);
+    if (m_waitSeq >= k ? isEarly(k) : earlyMode() && m_haveLast && !m_direct) startWait(k);
 }
 
 void WaitShift::drain() {
@@ -345,8 +370,8 @@ std::string WaitShift::describe() {
     if (!lock) return "wait shift: busy";
     char b[256];
     snprintf(b, sizeof(b),
-             "wait shift %+.1f ms; frames: let go %llu%s, begun %llu%s, ended %llu, handed in %llu; worker: %s (frame %llu)",
-             ms(), (unsigned long long)m_waitSeq, isEarly(m_waitSeq) && m_waitSeq ? " (early)" : "",
+             "%s; frames: let go %llu%s, begun %llu%s, ended %llu, handed in %llu; worker: %s (frame %llu)",
+             mode().c_str(), (unsigned long long)m_waitSeq, isEarly(m_waitSeq) && m_waitSeq ? " (early)" : "",
              (unsigned long long)m_beginSeq, m_held ? " (held)" : "", (unsigned long long)m_endSeq,
              (unsigned long long)m_endSent,
              m_tok == kNone ? "idle" : m_tok == kRunning ? "waiting for the runtime" : "done waiting",
@@ -359,13 +384,13 @@ void WaitShift::maybeLog(int64_t now) {
     if (now - m_windowStart < 10 * m_freq) return;
     if (now - m_windowStart < 20 * m_freq) {
         if (m_late)
-            logf("pacing: wait shift %+.1f ms these 10 s: %d frames held back, %.1f ms on average", ms(), m_late,
+            logf("pacing: %s these 10 s: %d frames held back, %.1f ms on average", mode().c_str(), m_late,
                  m_lateMs / m_late);
         if (m_earlyN)
-            logf("pacing: wait shift %+.1f ms these 10 s: %d frames let go without waiting for the runtime (%.1f ms "
+            logf("pacing: %s these 10 s: %d frames let go without waiting for the runtime (%.1f ms "
                  "before it on average); %d of %d had a display time more than 1 ms from the runtime's; xrBeginFrame "
                  "held %d times; xrEndFrame waited for the runtime %d times, %.1f ms on average; %d not handed in",
-                 ms(), m_earlyN, m_headMs / m_earlyN, m_off, m_handed, m_heldN, m_endWaits,
+                 mode().c_str(), m_earlyN, m_headMs / m_earlyN, m_off, m_handed, m_heldN, m_endWaits,
                  m_endWaits ? m_endWaitMs / m_endWaits : 0.0, m_drops);
     }
     m_windowStart = now;

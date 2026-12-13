@@ -25,6 +25,11 @@
 // So the app waits at the end of its frame instead of at the start, and can't
 // run faster than the runtime lets frames through.
 //
+// Immediately ([pacing] return_immediately=1, live; overrides the shift): as
+// earlier, but the app's xrWaitFrame returns at once, with no guess of when the
+// runtime would return. Only an app that already has two frames open waits, for
+// the runtime to let the first of them go.
+//
 // 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
 // shift that takes a frame or so: until the runtime has everything it needs to
 // return, frames are still let go without waiting for it.
@@ -50,6 +55,7 @@ public:
     static WaitShift& get();
     void setMs(float ms);  // clamped to -10..10
     float ms() const { return m_ms.load(std::memory_order_relaxed); }
+    void setImmediate(bool on);
 
     // In place of the runtime's xrWaitFrame. *releaseQpc: when the app was let
     // go. *guessed: the display time is BitXR's, not the runtime's.
@@ -81,9 +87,13 @@ private:
     void startWait(uint64_t frame);                         // m_mutex held, m_tok == kNone
     void napUntil(int64_t deadline, uint64_t untilFrame);   // or until the runtime lets that frame go
     void maybeLog(int64_t now);                             // m_mutex held
+    bool immediate() const { return m_immediate.load(std::memory_order_relaxed); }
+    bool earlyMode() const { return immediate() || ms() < 0; }  // don't wait for the runtime in xrWaitFrame
+    std::string mode() const;  // for the log
     bool isEarly(uint64_t frame) const { return m_early[frame % 16] == frame; }
 
     std::atomic<float> m_ms{0};
+    std::atomic<bool> m_immediate{false};
     int64_t m_freq = 0;
 
     std::mutex m_mutex;

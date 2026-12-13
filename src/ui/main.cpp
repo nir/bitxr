@@ -666,10 +666,8 @@ void writeIni(App& a) {
     if (c.pacingLive != disk.pacingLive) writeKey(L"pacing", L"live", c.pacingLive ? "1" : "0");
     if (c.pacingRecord != disk.pacingRecord) writeKey(L"pacing", L"record", c.pacingRecord ? "1" : "0");
     if (c.pacingTrace != disk.pacingTrace) writeKey(L"pacing", L"trace", c.pacingTrace ? "1" : "0");
-    if (std::fabs(c.pacingWaitShiftMs - disk.pacingWaitShiftMs) > 1e-4f)
-        writeKey(L"pacing", L"wait_shift_ms", fmt("%.1f", c.pacingWaitShiftMs));
-    if (std::fabs(c.pacingDisplayShiftMs - disk.pacingDisplayShiftMs) > 1e-4f)
-        writeKey(L"pacing", L"display_shift_ms", fmt("%.1f", c.pacingDisplayShiftMs));
+    if (c.pacingReturnNow != disk.pacingReturnNow)
+        writeKey(L"pacing", L"return_immediately", c.pacingReturnNow ? "1" : "0");
     if (c.ptt != disk.ptt) writePttKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
     if (c.pttKey != disk.pttKey) writePttKey(L"ptt", L"key", c.pttKey.c_str());
     for (auto& [name, on] : c.pttAircraft) {
@@ -1348,7 +1346,7 @@ void pagePacing(App& a, float width) {
     ImGui::TextUnformatted("Pacing");
     ImGui::PopFont();
     softText("Experimental. When DCS gets to start each frame, and how close each frame comes to missing the "
-             "headset's refresh. Nothing about the frames changes, except with the two shifts below.");
+             "headset's refresh. Nothing about the frames changes, except with the test switch below.");
     const bool layerOn = a.reg.found && a.reg.enabled;
     divider(inner);
     if (switchRow("##pacingon", "Measure frame pacing",
@@ -1358,23 +1356,15 @@ void pagePacing(App& a, float width) {
         a.status = c.pacingOn ? "Measuring frame pacing." : "Frame pacing is no longer measured.";
     }
     divider(inner);
-    if (sliderRow(a, "Wait shift", "", "##waitshift", &c.pacingWaitShiftMs, -10.0f, 10.0f, "%+.1f ms", inner,
-                  layerOn)) {
-        c.pacingWaitShiftMs = std::round(c.pacingWaitShiftMs * 2) / 2;  // half milliseconds
-        a.pending = true;
+    if (switchRow("##pacingnow", "Return from xrWaitFrame immediately",
+                  "Test only. DCS normally waits for the headset's go-ahead before it starts each frame (a call named "
+                  "xrWaitFrame). With this on it starts right away, and waits at the end of the frame instead, so a "
+                  "frame that takes longer has more time to be ready. The frame rate stays capped at the headset's.",
+                  c.pacingReturnNow, inner, layerOn)) {
+        c.pacingReturnNow = !c.pacingReturnNow;
+        writeIni(a);
+        a.status = c.pacingReturnNow ? "DCS starts each frame right away." : "DCS waits for the headset as usual.";
     }
-    softText("Test only. Lets DCS start each frame this much later (+) or earlier (-) than the headset tells it to. "
-             "Earlier: DCS gets VD's previous display time plus the time since its last call, and waits for VD at the end "
-             "of the frame instead of at the start. 0 is normal. Works without measuring.");
-    ImGui::Dummy(ImVec2(0, S(8)));
-    if (sliderRow(a, "Display shift", "", "##displayshift", &c.pacingDisplayShiftMs, -10.0f, 10.0f, "%+.1f ms",
-                  inner, layerOn)) {
-        c.pacingDisplayShiftMs = std::round(c.pacingDisplayShiftMs * 2) / 2;
-        a.pending = true;
-    }
-    softText("Test only. At 0, BitXR learns the headset's refresh clock from VD's display times (give it 10 "
-             "seconds of flying). Moved off 0, DCS gets the clock's display time plus this shift instead of VD's, "
-             "and VD still gets its own back. Recording shows both.");
     divider(inner);
     if (switchRow("##pacingrec", "Record every frame",
                   "Every frame's timings to a pacing-<date>.csv file in the BitXR folder, for finding stutters "

@@ -1895,7 +1895,7 @@ int main(int argc, char** argv) {
         });
         auto set = [&](const char* key, double v) {
             char b[16];
-            snprintf(b, sizeof(b), "%.1f", v);
+            snprintf(b, sizeof(b), v == std::floor(v) ? "%.0f" : "%.1f", v);  // a switch is off at "0", not "0.0"
             WritePrivateProfileStringA("pacing", key, b, loopIni);
         };
         auto runFor = [&](int ms, const char* what, double least = 50) {  // frames must keep coming
@@ -1917,7 +1917,20 @@ int main(int argc, char** argv) {
             CHECK(fps < 78, "loop: faster than the headset (%s)", what);
             CHECK(fps > least, "loop: too slow (%s)", what);
         };
+        set("shifts", 1);
         runFor(7000, "0 / 0 (clock learns)");
+        for (int a = 1; a <= 3; a++)
+            for (int d : {1, 4, 12}) {
+                ahead = a;
+                drawMs = d;
+                char what[64];
+                set("return_immediately", 1);
+                snprintf(what, sizeof(what), "immediately, %d ahead, %d ms", a, d);
+                runFor(2000, what);
+                set("return_immediately", 0);
+                snprintf(what, sizeof(what), "off again, %d ahead, %d ms", a, d);
+                runFor(1000, what);
+            }
         const double steps[][2] = {{-2.5, -2.5}, {-0.5, -2.5}, {0, -2.5}, {-10, 0}, {0, 0},  {-10, 10}, {10, -10}, {-10, -10},
                                    {3, 5},       {-2.5, 2.5},  {0, 0},    {0, 5},   {0, -5}, {-5, -5},  {0, 0}};
         for (int a = 1; a <= 2; a++)
@@ -1939,8 +1952,10 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 60; i++) {
             set("wait_shift_ms", rand() % 2 ? -(rand() % 21) / 2.0 : 0);
             set("display_shift_ms", (rand() % 41 - 20) / 2.0);
+            set("return_immediately", rand() % 2);
             Sleep(250);
         }
+        set("return_immediately", 0);
         runFor(1000, "after fast switching");
         printf("loop: %d frames, %d order errors, %d wrong display times, %d times not forward, smallest step %.2f ms, "
                "%d failed calls\n",
@@ -1950,7 +1965,8 @@ int main(int argc, char** argv) {
         CHECK(!back, "loop: display times went back or repeated");
         CHECK(!failed, "loop: calls failed");
         // The runtime hangs for 3.5 s: frames must come back, and the log must say where it was stuck.
-        for (double shift : {0.0, -2.5}) {
+        for (double shift : {0.0, -2.5, 99.0}) {  // 99: return immediately
+            set("return_immediately", shift == 99);
             set("wait_shift_ms", shift);
             set("display_shift_ms", 0);
             runFor(1500, "before a runtime hang");
