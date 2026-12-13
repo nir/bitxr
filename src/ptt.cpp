@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "dcs_binding.h"
 #include "log.h"
 #include "ptt_shared.h"
 
@@ -59,8 +60,8 @@ std::unordered_map<XrPath, std::vector<Source>> g_bindings;  // per interaction 
 XrPath g_profile[2] = {};
 std::vector<Control> g_controls;
 std::vector<std::string> g_held;  // in the order they were pressed
-bool g_combo = false;      // the key is held for the combo
-bool g_stickDown = false;  // the combo's last button, at the previous read
+std::vector<ButtonCombo> g_combos;  // the aircraft's push-to-talk
+std::string g_comboButton;          // the button the key is held for; empty = none
 uint64_t g_nextProfileCheck = 0;
 uint64_t g_syncs = 0;
 
@@ -72,6 +73,12 @@ PttShared* g_shared = nullptr;
 std::mutex g_keyMutex;
 std::condition_variable g_keyCv;
 bool g_keyWanted = false, g_workerStarted = false;
+const PttKey* g_key = &kPttKeys[0];
+
+// The aircraft and its binding are read from files, on a thread of their own.
+std::mutex g_bindingMutex;
+std::condition_variable g_bindingCv;
+bool g_bindingOn = false, g_bindingStarted = false;
 std::atomic<uint64_t> g_lastSync{0};
 
 void openShared() {
@@ -93,7 +100,7 @@ void openShared() {
 }
 
 // Serialised by its own lock: events come from the app's thread and the key worker.
-void event(const std::string& text) {
+void event(const std::string& text, bool isKey = false) {
     static std::mutex m;
     std::lock_guard lock(m);
     logf("ptt: %s", text.c_str());
@@ -105,24 +112,29 @@ void event(const std::string& text) {
     e.seq = 0;
     MemoryBarrier();
     e.hour = t.wHour, e.minute = t.wMinute, e.second = t.wSecond, e.ms = t.wMilliseconds;
+    e.isKey = isKey;
     strncpy_s(e.text, text.c_str(), _TRUNCATE);
     MemoryBarrier();
     e.seq = n + 1;
     g_shared->eventCount = n + 1;
 }
 
-void sendKey(bool down) {
+void sendKey(const PttKey& key, bool down) {
     // Tests must not type into whatever window is in front.
     static const bool dry = GetEnvironmentVariableW(L"BITXR_PTT_NOKEY", nullptr, 0) > 0;
-    const bool ok = dry || sendSpace(down);
+    const bool ok = dry || sendPttKey(key, down);
     const DWORD err = ok ? 0 : GetLastError();
-    if (g_shared) g_shared->keyDown = down && ok;
-    if (ok) event(down ? "Space held down" : "Space released");
-    else event("Windows refused the Space key (error " + std::to_string(err) + ")");
+    if (g_shared) {
+        if (down) strncpy_s(g_shared->key, key.name, _TRUNCATE);
+        g_shared->keyDown = down && ok;
+    }
+    if (ok) event(std::string(key.name) + (down ? " held down" : " released"), true);
+    else event("Windows refused the key " + std::string(key.name) + " (error " + std::to_string(err) + ")", true);
 }
 
 void keyWorker() {
     bool down = false;
+    const PttKey* key = nullptr;  // the one pressed, to release the same
     std::unique_lock lock(g_keyMutex);
     for (;;) {
         if (down) g_keyCv.wait_for(lock, std::chrono::milliseconds(100), [&] { return g_keyWanted != down; });
@@ -134,9 +146,10 @@ void keyWorker() {
         }
         if (g_keyWanted == down) continue;
         down = g_keyWanted;
+        if (down) key = g_key;
         lock.unlock();
         if (stalled) event("The game stopped reading the controllers");
-        sendKey(down);
+        sendKey(*key, down);
         lock.lock();
     }
 }
@@ -191,13 +204,57 @@ void publishHeld() {
 
 void releaseAll() {  // g_mutex held
     for (auto& c : g_controls) c.down = false;
-    if (g_combo) {
-        g_combo = false;
+    if (!g_comboButton.empty()) {
+        g_comboButton.clear();
         wantKey(false);
     }
-    g_stickDown = false;
     g_held.clear();
     publishHeld();
+}
+
+void applyBinding(const DcsBinding& b) {
+    std::lock_guard lock(g_mutex);
+    static const char* kWhy[] = {"", "", "not bound on the controllers", "left to SRS, which hears this aircraft itself"};
+    if (b.state == DcsBinding::kNoAircraft) event("Not in an aircraft");
+    else event(b.aircraft + ": " + (b.state == DcsBinding::kBound ? b.text : kWhy[b.state]));
+    if (b.combos != g_combos) {
+        g_combos = b.combos;
+        if (!g_comboButton.empty()) {
+            g_comboButton.clear();
+            wantKey(false);
+        }
+    }
+    if (!g_shared) return;
+    g_shared->bindingSeq = g_shared->bindingSeq + 1;
+    MemoryBarrier();
+    g_shared->bindingState = b.state;
+    strncpy_s(g_shared->aircraft, b.aircraft.c_str(), _TRUNCATE);
+    strncpy_s(g_shared->binding, b.text.c_str(), _TRUNCATE);
+    MemoryBarrier();
+    g_shared->bindingSeq = g_shared->bindingSeq + 1;
+}
+
+void bindingWorker() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    DcsWatcher watcher;
+    std::unique_lock lock(g_bindingMutex);
+    for (;;) {
+        g_bindingCv.wait(lock, [] { return g_bindingOn; });
+        lock.unlock();
+        if (watcher.poll()) applyBinding(watcher.current());
+        lock.lock();
+        g_bindingCv.wait_for(lock, std::chrono::milliseconds(500), [] { return !g_bindingOn; });
+    }
+}
+
+void followBinding(bool on) {
+    std::lock_guard lock(g_bindingMutex);
+    g_bindingOn = on;
+    if (on && !g_bindingStarted) {
+        g_bindingStarted = true;
+        std::thread(bindingWorker).detach();
+    }
+    g_bindingCv.notify_one();
 }
 
 void rebuildControls() {  // g_mutex held
@@ -273,6 +330,7 @@ void shutdown() {
     std::lock_guard lock(g_mutex);
     releaseAll();
     wantKey(false);
+    followBinding(false);
     g_enabled = false;
     g_ready = false;
     g_controls.clear();
@@ -282,8 +340,16 @@ void shutdown() {
     if (g_shared) g_shared->enabled = 0, g_shared->controls = 0;
 }
 
-void setEnabled(bool on) {
+void configure(bool on, const std::string& keyName) {
     std::lock_guard lock(g_mutex);
+    const PttKey* key = &pttKey(keyName.c_str());
+    bool changed;
+    {
+        std::lock_guard keyLock(g_keyMutex);
+        changed = key != g_key;
+        g_key = key;
+    }
+    if (changed) releaseAll();  // a held key is let go; the next press holds the new one
     on = on && g_ready;
     if (on == g_enabled) return;
     if (on) {
@@ -297,6 +363,7 @@ void setEnabled(bool on) {
         releaseAll();
     }
     g_enabled = on;
+    followBinding(on);
     if (g_shared) g_shared->enabled = on;
     event(on ? "Push-to-talk on" : "Push-to-talk off");
 }
@@ -385,13 +452,15 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
         checkProfile(session);
     }
 
+    std::vector<std::string> newlyDown;
     for (Control& c : g_controls) {
         bool down = false;
-        for (const Source& s : c.sources) down = down || pressed(session, s, c.down);
+        for (const Source& src : c.sources) down = down || pressed(session, src, c.down);
         if (down == c.down) continue;
         c.down = down;
         if (down) {
             g_held.push_back(c.name);
+            newlyDown.push_back(c.name);
             event(c.name + " pressed" + (g_held.size() > 1 ? "  (holding " + join(g_held) + ")" : ""));
         } else {
             std::erase(g_held, c.name);
@@ -400,15 +469,22 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
         publishHeld();
     }
 
-    auto held = [&](const char* name) { return std::find(g_held.begin(), g_held.end(), name) != g_held.end(); };
-    // Starts when the last button goes down with the first one held; then the
-    // last button alone keeps it.
-    const bool stick = held("Right stick click");
-    const bool combo = stick && (g_combo || (!g_stickDown && held("Left Y")));
-    g_stickDown = stick;
-    if (combo != g_combo) {
-        g_combo = combo;
-        wantKey(combo);
+    // Starts when a combo's last button goes down with the others held; then
+    // that button alone keeps the key down.
+    auto has = [](const std::vector<std::string>& v, const std::string& name) {
+        return std::find(v.begin(), v.end(), name) != v.end();
+    };
+    if (!g_comboButton.empty() && !has(g_held, g_comboButton)) {
+        g_comboButton.clear();
+        wantKey(false);
+    }
+    for (const ButtonCombo& c : g_combos) {
+        if (!g_comboButton.empty()) break;
+        if (has(newlyDown, c.button) &&
+            std::all_of(c.modifiers.begin(), c.modifiers.end(), [&](auto& m) { return has(g_held, m); })) {
+            g_comboButton = c.button;
+            wantKey(true);
+        }
     }
 }
 

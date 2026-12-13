@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "log.h"
+#include "ptt_shared.h"
 
 namespace bitxr {
 namespace {
@@ -149,6 +150,7 @@ Config loadConfig() {
     cfg.adaptiveSsaoOff = readString(file, L"adaptive_ssao_off", "1", L"effects") != "0";
 
     cfg.ptt = readString(file, L"enabled", "0", L"ptt") != "0";
+    cfg.pttKey = pttKey(trim(readString(file, L"key", "Space", L"ptt")).c_str()).name;
 
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
@@ -188,7 +190,7 @@ Config loadConfig() {
          cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
          toString(cfg.fxEdgeRate), cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);
-    logf("config: ptt=%d", cfg.ptt);
+    logf("config: ptt=%d key=%s", cfg.ptt, cfg.pttKey.c_str());
     return cfg;
 }
 

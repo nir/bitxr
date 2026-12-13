@@ -75,6 +75,7 @@ add_library(bitxr SHARED
   src/vrs_timing.cpp
   src/dump.cpp
   src/ptt.cpp
+  src/dcs_binding.cpp
   src/d3d11_offsets.c
   src/bitxr.def
   ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc
@@ -85,7 +86,7 @@ target_compile_definitions(bitxr PRIVATE
   WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
   BITXR_VERSION="${PROJECT_VERSION}")
 target_compile_options(bitxr PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive-> /utf-8)
-target_link_libraries(bitxr PRIVATE minhook d3d11 dxgi dxguid windowscodecs ole32 ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
+target_link_libraries(bitxr PRIVATE minhook d3d11 dxgi dxguid windowscodecs ole32 shell32 user32 ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
 
 # --- Dear ImGui (MIT), for the settings app.
 FetchContent_Declare(imgui

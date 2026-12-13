@@ -176,9 +176,14 @@ adaptive_ssao_off=1
 ; -------------------------------------------------------------- push-to-talk
 ; For SRS, which can't see VR controllers. Live.
 [ptt]
-; 1 = the settings app's Push-to-talk page shows controller button presses as
-; DCS reads them, and clicking the right stick while left Y is held holds Space
-; down until the stick is let go (Y can be let go earlier). The key goes to
-; Windows as if typed, so whatever else listens to Space gets it too. Events are
-; also written to the log ("ptt: ...").
+; 1 = while you hold the controller buttons that "COMM Push to talk (VOIP)" is
+; bound to in the aircraft you fly, the keyboard key below is held down. The
+; combo's last button holds it: with left Y + right stick click, until the stick
+; is let go. The aircraft comes from DCS's log and the buttons from its bindings
+; files, both followed live. Left out: the P-51 and Bf 109, whose push-to-talk
+; SRS hears by itself. Events are written to the log ("ptt: ...").
 enabled=0
+; The key, the same as push-to-talk in SRS: Space, Right Ctrl, Right Shift,
+; Right Alt, A to Z, 0 to 9, F1 to F12, Insert, Delete, Home, End, Page Up,
+; Page Down, Num 0 to Num 9. It goes to Windows as if typed, so DCS gets it too.
+key=Space

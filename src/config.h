@@ -91,9 +91,10 @@ struct Config {
     // enough (the load, averaged over a second after a second of settling, is
     // still above adaptiveOn), SSAO is skipped too, as with ssao_off.
     bool adaptiveSsaoOff = true;
-    // Push-to-talk from the VR controllers ([ptt] enabled, live): show controller
-    // button events, and hold Space from a right stick click with left Y held until the stick is let go.
+    // Push-to-talk from the VR controllers ([ptt], live): while the aircraft's
+    // "COMM Push to talk (VOIP)" buttons are held, hold down this keyboard key.
     bool ptt = false;
+    std::string pttKey = "Space";  // a kPttKeys name (ptt_shared.h)
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;

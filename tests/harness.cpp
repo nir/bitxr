@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/dcs_binding.h"
 #include "../src/ptt_shared.h"
 
 using Microsoft::WRL::ComPtr;
@@ -358,6 +359,8 @@ int main(int argc, char** argv) {
     // BITXR_HARNESS_PTT: push-to-talk, without sending real keys.
     SetEnvironmentVariableA("BITXR_PTT_NAME", "Local\\BitXR_ptt_harness");
     SetEnvironmentVariableA("BITXR_PTT_NOKEY", "1");
+    const std::string dcsDir = outDir + "\\dcs";  // its log and bindings
+    SetEnvironmentVariableA("BITXR_DCS_DIR", dcsDir.c_str());
     if (getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
         writeIni(0);
         SetEnvironmentVariableA("BITXR_CONFIG", timingIni.c_str());
@@ -1469,6 +1472,42 @@ int main(int argc, char** argv) {
         CHECK(XR_SUCCEEDED(xrSuggestInteractionProfileBindings(instance, &ps)), "suggest failed");
         CHECK(g_fakeBindings.size() == std::size(sb), "the app's bindings were changed");
 
+        auto put = [&](const std::string& file, const std::string& text, const char* mode = "wb") {
+            for (size_t i = dcsDir.size(); i != std::string::npos; i = file.find('\\', i + 1))
+                CreateDirectoryA(file.substr(0, i).c_str(), nullptr);
+            FILE* f = fopen(file.c_str(), mode);
+            CHECK(f, "can't write %s", file.c_str());
+            if (f) fputs(text.c_str(), f), fclose(f);
+        };
+        // A bindings folder as DCS writes it; push-to-talk on 'key' with 'held' first.
+        auto bind = [&](const std::string& aircraft, const std::string& key, const std::string& held) {
+            const std::string d = dcsDir + "\\Config\\Input\\" + aircraft;
+            put(d + "\\modifiers.lua",
+                "local modifiers = {\n\t[\"LAlt\"] = {\n\t\t[\"device\"] = \"Keyboard\",\n\t\t[\"key\"] = \"LAlt\",\n"
+                "\t\t[\"switch\"] = false,\n\t},\n\t[\"Left: Button Y\"] = {\n\t\t[\"device\"] = \"Oculus Touch\",\n"
+                "\t\t[\"key\"] = \"JOY_BTN5\",\n\t\t[\"switch\"] = false,\n\t},\n}\nreturn modifiers");
+            std::string combo = "{\n[\"key\"] = \"" + key + "\",\n";
+            if (!held.empty()) combo += "[\"reformers\"] = {\n[1] = \"" + held + "\",\n},\n";
+            put(d + "\\joystick\\Oculus Touch.diff.lua",
+                "local diff = {\n[\"axisDiffs\"] = {\n[\"a2001cdnil\"] = {\n[\"changed\"] = {\n[1] = {\n[\"filter\"] = {\n"
+                "[\"curvature\"] = {\n[1] = -0.15,\n},\n[\"invert\"] = false,\n},\n[\"key\"] = \"JOY_Y\",\n},\n},\n"
+                "[\"name\"] = \"Pitch \\\"}\",\n},\n},\n[\"keyDiffs\"] = {\n"
+                "[\"d179pnilunilcdnilvdnilvpnilvunil\"] = {\n[\"added\"] = {\n[1] = {\n[\"key\"] = \"JOY_BTN4\",\n},\n},\n"
+                "[\"name\"] = \"Other\",\n},\n" +
+                    (key.empty() ? "" : "[\"d1731pnilu1731cdnilvd1vpnilvu0\"] = {\n[\"added\"] = {\n[1] = " + combo +
+                                            "},\n[2] = " + combo + "},\n},\n[\"name\"] = \"COMM Push to talk (VOIP)\",\n},\n") +
+                    "},\n}\nreturn diff");
+        };
+        auto dcsLog = [&](const std::string& line, const char* mode = "ab") {
+            put(dcsDir + "\\Logs\\dcs.log", "2026-12-13 07:33:09.304 INFO    " + line + "\r\n", mode);
+            Sleep(700);  // the layer looks twice a second
+        };
+        bind("FW-190A8", "JOY_BTN17", "Left: Button Y");
+        bind("FW-190D9", "", "");
+        bind("P-51D", "JOY_BTN17", "Left: Button Y");
+        bind("SpitfireLFMkIX", "JOY_BTN8", "Left: Button Y");
+        dcsLog("APP (Main): MissionSpawn:spawnLocalPlayer 1,FW-190A8", "wb");
+
         auto sync = [&](std::vector<std::string> down) {
             g_pressed = down;
             XrActiveActionSet as{(XrActionSet)(uintptr_t)0xAC5};
@@ -1481,18 +1520,20 @@ int main(int argc, char** argv) {
         CHECK(!map, "events are shared although push-to-talk is off");
         sync({Y, RS});  // off: nothing happens
         sync({});
-        auto live = [&](bool on) {
-            writeIni(0, 0, false, on ? "[ptt]\nenabled=1\n" : "");
-            Sleep(800);  // the layer's ini watcher settles
+        auto live = [&](bool on, const char* key = "Space", std::vector<std::string> hold = {}) {
+            const std::string section = std::string("[ptt]\nenabled=1\nkey=") + key + "\n";
+            writeIni(0, 0, false, on ? section.c_str() : "");
+            for (int i = 0; i < 40; i++) hold.empty() ? Sleep(20) : sync(hold);  // the layer's ini watcher settles
             XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
             xrEndFrame(session, &fei);
+            Sleep(100);
         };
         live(true);
         map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\BitXR_ptt_harness");
         CHECK(map, "no shared events");
         if (map) {
             auto* sh = (const bitxr::PttShared*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(bitxr::PttShared));
-            uint32_t seen = sh->eventCount;
+            uint32_t seen = 0;
             // What happened since the last call, "|" between events.
             auto news = [&] {
                 std::string s;
@@ -1505,6 +1546,8 @@ int main(int argc, char** argv) {
         CHECK(got == what, "events: got \"%s\", expected \"%s\"", got.c_str(), what);   \
         CHECK((sh->keyDown != 0) == keyDownNow, "key down is %u", sh->keyDown);         \
     } while (0)
+            EXPECT("Push-to-talk on|FW-190A8: Left Y + Right stick click", false);
+            CHECK(sh->bindingState == bitxr::DcsBinding::kBound && !strcmp(sh->aircraft, "FW-190A8"), "wrong aircraft shown");
             sync({});
             EXPECT("", false);
             CHECK(sh->controls == 4, "%u controls found", sh->controls);
@@ -1551,6 +1594,66 @@ int main(int argc, char** argv) {
             sync({Y, RS});
             CHECK(sh->keyDown, "key not down again");
             news();
+            // Another key while talking: the old one is let go, the next press holds the new one.
+            live(true, "right ctrl", {Y, RS});
+            EXPECT("Space released", false);
+            sync({});
+            sync({Y});
+            news();
+            sync({Y, RS});
+            EXPECT("Right stick click pressed  (holding Left Y + Right stick click)|Right Ctrl held down", true);
+            CHECK(!strcmp(sh->key, "Right Ctrl"), "shows key %s", sh->key);
+            sync({});
+            news();
+
+            // Other aircraft, live.
+            auto talks = [&] {
+                sync({});
+                sync({Y});
+                sync({Y, RS});
+                const bool down = sh->keyDown != 0;
+                sync({});
+                news();
+                return down;
+            };
+            dcsLog("APP (Main): MissionSpawn:spawnLocalPlayer 2,FW-190D9");
+            EXPECT("FW-190D9: not bound on the controllers", false);
+            CHECK(!talks(), "talks without a binding");
+            bind("FW-190D9", "JOY_BTN12", "");  // bound in flight: the throttle's trigger alone
+            Sleep(700);
+            EXPECT("FW-190D9: Left trigger", false);
+            CHECK(!talks(), "talks with the old buttons");
+            bind("FW-190D9", "JOY_BTN11", "");
+            Sleep(700);
+            EXPECT("FW-190D9: Right trigger", false);
+            sync({RT});
+            EXPECT("Right trigger pressed|Right Ctrl held down", true);
+            sync({});
+            news();
+            bind("FW-190D9", "JOY_BTN11", "LAlt");  // a keyboard modifier can't be read
+            Sleep(700);
+            EXPECT("FW-190D9: not bound on the controllers", false);
+            dcsLog("APP (Main): MissionSpawn:spawnLocalPlayer 3,P-51D-30-NA");
+            EXPECT("P-51D-30-NA: left to SRS, which hears this aircraft itself", false);
+            CHECK(!talks(), "talks in the P-51");
+            dcsLog("APP (Main): MissionSpawn:spawnLocalPlayer 4,SpitfireLFMkIXCW");
+            EXPECT("SpitfireLFMkIXCW: Left Y + Right stick click", false);
+            CHECK(talks(), "doesn't talk in the Spitfire");
+            sync({Y});
+            sync({Y, RS});
+            news();
+            dcsLog("Dispatcher (Main): Stop");  // the mission ends while talking
+            {
+                const std::string got = news();
+                CHECK(got.find("Not in an aircraft") != std::string::npos, "no mission end: %s", got.c_str());
+                CHECK(!sh->keyDown, "key still down after the mission");
+            }
+            CHECK(!talks(), "talks outside an aircraft");
+            dcsLog("APP (Main): MissionSpawn:spawnLocalPlayer 5,FW-190A8");
+            sync({Y});
+            sync({Y, RS});
+            news();
+
             live(false);
             Sleep(50);
             CHECK(!sh->keyDown, "key still down after switching off");
