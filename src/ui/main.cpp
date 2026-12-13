@@ -1543,6 +1543,7 @@ void pagePacing(App& a, float width) {
         }
     }
     endCard(card);
+    if (!layerOn) layerNotice(a);  // not for upscaling: pacing works with it
 }
 
 // ------------------------------------------------------------------ push-to-talk
