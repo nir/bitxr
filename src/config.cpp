@@ -151,8 +151,8 @@ Config loadConfig() {
     cfg.adaptive = readString(file, L"adaptive", "1", L"effects") != "0";
     // Percent of the frame budget.
     cfg.adaptiveOn =
-        std::clamp((float)atof(readString(file, L"adaptive_load_high", "96", L"effects").c_str()), 30.0f, 200.0f) / 100;
-    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "94", L"effects").c_str()) / 100,
+        std::clamp((float)atof(readString(file, L"adaptive_load_high", "94", L"effects").c_str()), 30.0f, 200.0f) / 100;
+    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "92", L"effects").c_str()) / 100,
                                  0.2f, cfg.adaptiveOn);
     cfg.adaptiveQuietSec =
         std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);

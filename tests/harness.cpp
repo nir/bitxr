@@ -1850,7 +1850,7 @@ int main(int argc, char** argv) {
         std::atomic<int> drawMs{4};
         std::atomic<int> workMs{2};             // the waiting thread's own work in each frame
         std::atomic<int> hitMs{0}, hitEvery{0};  // now and then it calls xrWaitFrame that much later
-        std::atomic<int> starts{0}, unevenStarts{0};
+        std::atomic<int> starts{0}, unevenStarts{0}, unevenShown{0};
         std::atomic<int64_t> waitedNs{0};  // in xrWaitFrame
         std::atomic<int> waits{0};
         std::thread render([&] {
@@ -1900,6 +1900,7 @@ int main(int argc, char** argv) {
                 if (prev) {
                     if (fs.predictedDisplayTime <= prev) back++;
                     minStep = std::min<int64_t>(minStep, fs.predictedDisplayTime - prev);
+                    if (std::llabs(fs.predictedDisplayTime - prev - g_periodNs) > 2000000) unevenShown++;
                 }
                 prev = fs.predictedDisplayTime;
                 Sleep(workMs);
@@ -1968,11 +1969,13 @@ int main(int argc, char** argv) {
             CHECK(std::fabs(avg - w) < 0.6, "loop: waited %.2f ms, not %.0f", avg, w);
         }
         // The wait absorbs late calls: frames still start on the beat.
+        double shownPct = 0;
         auto uneven = [&](int ms, const char* what) {
-            starts = unevenStarts = 0;
+            starts = unevenStarts = unevenShown = 0;
             runFor(ms, what, 60);
             const double pct = 100.0 * unevenStarts / std::max<int>(1, starts);
-            printf("loop     %.1f%% uneven starts\n", pct);
+            shownPct = 100.0 * unevenShown / std::max<int>(1, starts);
+            printf("loop     %.1f%% uneven starts, %.1f%% uneven display times\n", pct, shownPct);
             return pct;
         };
         hitMs = 4;
@@ -1984,6 +1987,7 @@ int main(int argc, char** argv) {
         runFor(2500, "late calls, settles", 60);
         const double with = uneven(4000, "every 10th call 4 ms late, 7 ms");
         CHECK(without > 5 && with < 2, "loop: late calls aren't absorbed (%.1f%% uneven, %.1f%% without a wait)", with, without);
+        CHECK(shownPct < 2, "loop: the app's display times follow its late calls (%.1f%%)", shownPct);
         hitMs = 11;  // later than the wait: the beat must come back
         hitEvery = 150;
         runFor(6000, "now and then 11 ms late, 7 ms", 60);

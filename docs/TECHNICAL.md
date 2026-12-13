@@ -356,7 +356,7 @@ SSAO and water are in `[effects]` (all live):
 | `mid_rate`, `far_rate`, `edge_rate` | `1x2`, `2x2`, `4x4` | The foveated effects' rates in the mask's rings, apart from the geometry passes' (same values as in `[mask.binocular]`). |
 | `show_border` | `0` | Blue lines in the headset where foveated SSAO and water get coarser, orange while stepped down and grey while adaptive has SSAO off. Works with `vrs=0` too. |
 | `adaptive` | `1` | Step the soft mask one rate coarser while the GPU is busy. |
-| `adaptive_load_high`, `adaptive_load_low` | `96`, `94` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |
+| `adaptive_load_high`, `adaptive_load_low` | `94`, `92` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |
 | `adaptive_quiet_sec` | `1` | How long load plus saving must stay low (from a second after the switch) before stepping back; doubles (up to 30 s) on quick repeats. |
 | `adaptive_ssao_off` | `1` | Stage 2: skip SSAO too when stepping down isn't enough; back once there's room for it, as above. |
 

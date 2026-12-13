@@ -179,7 +179,13 @@ private:
     float m_levels[kLevels] = {};
     int m_levelN = 0, m_levelAt = 0;
     double m_spareAvg = 5;   // time in hand at xrEndFrame, over the last 8 frames or so
-    bool m_noTime = false;   // that ran out: no wait until it is back
+    int m_sinceMiss = 1000;  // frames since the last missed refresh
+    bool m_noTime = false;   // refreshes are being missed: no wait until a second after that stops
+    // Moving the beat later only helps if the app's calls don't just move with it.
+    double m_tryFrom = 0, m_tryMs = 0;  // the usual wait before trying, and how far the beat was moved since
+    int m_tryHold = 0;                  // frames left before judging that
+    double m_tryUndo = 0;               // ms to move the beat back
+    int m_tryLater = 0;                 // frames until the next try
     // For the log: calls that came more than 1 ms later than usual.
     int m_beats = 0, m_lateCalls = 0, m_broken = 0, m_lateRow = 0, m_lateRuns = 0, m_lateRunFrames = 0;
     double m_lateSum = 0, m_lateMax = 0, m_levelSum = 0;

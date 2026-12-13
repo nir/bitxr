@@ -161,8 +161,8 @@ show_border=0
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
 ; show_border draws its lines orange while stepped down (grey with SSAO off).
 adaptive=1
-adaptive_load_high=96
-adaptive_load_low=94
+adaptive_load_high=94
+adaptive_load_low=92
 adaptive_quiet_sec=1
 ; 1 = adaptive stage 2: when stepping down isn't enough, SSAO is skipped too
 ; (as with ssao_off). It watches from 1 s after stepping down; if the load,
