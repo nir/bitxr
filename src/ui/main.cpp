@@ -1354,10 +1354,11 @@ void pagePtt(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Push-to-talk");
     ImGui::PopFont();
-    softText("SRS can't see VR controllers. BitXR presses a keyboard key for it while you hold push-to-talk.");
+    softText("SRS (SimpleRadio Standalone) is a free app for talking to other players by radio, used on many DCS servers. You "
+             "hold a push-to-talk button to speak, but SRS can't see VR controllers, so BitXR presses a keyboard key for it.");
     divider(inner);
     if (switchRow("##ptt", "Talk with your VR controllers",
-                  "Hold the buttons you bound to COMM Push to talk (VOIP) in DCS.", c.ptt, inner, layerOn)) {
+                  "Turn this on if you fly with VR controllers and use SRS. Otherwise, leave it off.", c.ptt, inner, layerOn)) {
         c.ptt = !c.ptt;
         writeIni(a);
         a.status = !c.ptt  ? "Push-to-talk is off."
@@ -1389,12 +1390,12 @@ void pagePtt(App& a, float width) {
             !c.ptt    ? "Switch on push-to-talk to see your aircraft here."
             : !live   ? (a.dcs ? "Waiting for DCS to start VR." : "Start DCS to see your aircraft here.")
             : !flying ? "You're not in an aircraft."
-            : bound   ? std::string("COMM Push to talk (VOIP): ") + binding
-                      : "COMM Push to talk (VOIP) isn't bound on your controllers.";
-        const char* hint = !flying  ? "BitXR remembers your choice for each aircraft."
-                           : !bound ? "Bind it in DCS's controls and it shows up here."
-                           : onHere ? "Switch this off if SRS already hears you here without BitXR."
-                                    : "Switch this on if SRS doesn't hear you in this aircraft.";
+            : bound   ? std::string("To talk, hold ") + binding + ", your DCS binding for COMM Push to talk (VOIP)."
+                      : "No talk button yet. In DCS's controls, bind COMM Push to talk (VOIP) to your VR controllers.";
+        const char* hint = !flying  ? "SRS already works in some aircraft, so each one has its own switch."
+                           : !bound ? "It shows up here once you bind it."
+                           : onHere ? "Switch this off if SRS already works in this aircraft without BitXR."
+                                    : "Switch this on if others can't hear you on SRS in this aircraft.";
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - S(52) - S(24));
         ImGui::PushFont(g_bodyBold);
@@ -1426,9 +1427,9 @@ void pagePtt(App& a, float width) {
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - bw - kw - gap - S(24));
         ImGui::PushFont(g_bodyBold);
-        ImGui::TextUnformatted("Key to press");
+        ImGui::TextUnformatted("Key BitXR presses");
         ImGui::PopFont();
-        softText("Use the same push-to-talk key in SRS. Pick one that does nothing in DCS.");
+        softText("In SRS, set push-to-talk to this same key. Pick one you don't use in DCS.");
         ImGui::PopTextWrapPos();
         ImVec2 after = ImGui::GetCursorScreenPos();
         const float kh = ImGui::GetFrameHeight();
@@ -1454,6 +1455,7 @@ void pagePtt(App& a, float width) {
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted("Controller buttons");
     ImGui::PopFont();
+    ImGui::SameLine(0, S(16));
     const std::string now = !c.ptt                     ? "Switch on push-to-talk to see what you press."
                             : !live                    ? "Start DCS in VR to see what you press."
                             : !reading                 ? "DCS isn't reading your controllers right now."
