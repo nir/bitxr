@@ -1462,12 +1462,14 @@ void pagePtt(App& a, float width) {
         const bool bound = state == DcsBinding::kBound;
         const std::string title = std::string("Current aircraft: ") + (flying ? aircraft : "none");
         const std::string what =
-            !c.ptt    ? "Turn on push-to-talk above, then come back here once you're in the cockpit."
-            : !flying ? "Come back here once you're in the cockpit if you want to enable BitXR push-to-talk for that specific aircraft."
+            !flying ? std::string(c.ptt ? "Come back here once you're in the cockpit of your aircraft if you want to enable "
+                                          "PTT for that specific aircraft."
+                                        : "Turn on push-to-talk above, then come back here once you're in the cockpit of "
+                                          "your aircraft.") +
+                          " SRS's own setting works in some aircraft, so BitXR has a switch for each one."
             : bound ? std::string("Your talk button: ") + binding
                       : "\"COMM Push to talk (VOIP)\" isn't bound to a VR controller in this aircraft.";
-        const char* hint = !flying  ? "SRS's own setting works in some aircraft, so BitXR has a switch for each one."
-                           : !bound ? "Bind it in DCS and it will show up here."
+        const char* hint = !bound   ? "Bind it in DCS and it will show up here."
                            : onHere ? "Turn this off if SRS's own setting already works in this aircraft."
                                     : "Turn this on if SRS's own setting doesn't work in this aircraft.";
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1480,7 +1482,7 @@ void pagePtt(App& a, float width) {
                                                                                                 : kInk));
         ImGui::TextUnformatted(what.c_str());
         ImGui::PopStyleColor();
-        softText(hint);
+        if (flying) softText(hint);
         ImGui::PopTextWrapPos();
         const ImVec2 after = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(ImVec2(p.x + inner - S(52), p.y + S(2)));
