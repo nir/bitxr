@@ -1380,12 +1380,24 @@ void pagePacing(App& a, float width) {
         writeIni(a);
         a.status = c.pacingMaxWaitAuto ? "BitXR picks the wait." : "The wait is the one you set.";
     }
-    if (sliderRow(a, "Wait at most", "", "##pacingmaxwait", &c.pacingMaxWaitMs, 0.0f, 10.0f, "%.1f ms", inner,
-                  layerOn && c.pacingReturnNow && !c.pacingMaxWaitAuto)) {
+    if (c.pacingReturnNow && c.pacingMaxWaitAuto) {
+        // The slider follows the wait BitXR picked, from the live stats in shared memory.
+        PacingShared live{};
+        const bool have = c.pacingOn && c.pacingLive && readPacing(a, live) && live.maxWaitMs >= 0;
+        float shown = have ? live.maxWaitMs : 0.0f;
+        sliderRow(a, "Wait now (automatic)", "", "##pacingautowait", &shown, 0.0f, 10.0f, have ? "%.1f ms" : "-", inner,
+                  false);
+        softText(have ? "The wait BitXR uses right now, updated while DCS runs."
+                 : c.pacingOn && c.pacingLive
+                     ? "Shows the wait BitXR picks once a flight is running."
+                     : "To see the wait here, turn on \"Measure frame pacing\" and \"Show live stats\".");
+    } else if (sliderRow(a, "Wait at most", "", "##pacingmaxwait", &c.pacingMaxWaitMs, 0.0f, 10.0f, "%.1f ms", inner,
+                         layerOn && c.pacingReturnNow)) {
         c.pacingMaxWaitMs = std::round(c.pacingMaxWaitMs * 2) / 2;
         a.pending = true;
     }
-    softText("0 starts each frame right away. DCS never waits longer than the headset needs.");
+    if (!(c.pacingReturnNow && c.pacingMaxWaitAuto))
+        softText("0 starts each frame right away. DCS never waits longer than the headset needs.");
     divider(inner);
     if (switchRow("##pacingrec", "Record every frame",
                   "Every frame's timings to a pacing-<date>.csv file in the BitXR folder, for finding stutters "
