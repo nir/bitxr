@@ -36,9 +36,91 @@ void WaitShift::setImmediate(bool on) {
     if (m_immediate.exchange(on) != on) logf("pacing: return from xrWaitFrame immediately: %s", on ? "on" : "off");
 }
 
+void WaitShift::setMaxWait(float ms, bool automatic) {
+    if (!std::isfinite(ms)) ms = 0;
+    ms = std::clamp(ms, 0.0f, 10.0f);
+    const bool changed = m_maxWait.exchange(ms) != ms, autoChanged = m_auto.exchange(automatic) != automatic;
+    if (autoChanged && automatic) m_autoWait = 0;  // from no wait up
+    if (autoChanged || (changed && !automatic))
+        logf("pacing: longest wait in xrWaitFrame: %s", automatic ? "auto" : (std::to_string(ms).substr(0, 4) + " ms").c_str());
+}
+
+float WaitShift::maxWaitNow() const {
+    if (!immediate()) return -1;
+    return m_auto.load(std::memory_order_relaxed) ? m_autoWait.load(std::memory_order_relaxed)
+                                                  : m_maxWait.load(std::memory_order_relaxed);
+}
+
+// One frame handed in. spareMs: how long its xrEndFrame waited for the runtime,
+// or minus how much later than the runtime it came.
+void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t now) {
+    const int64_t lastEnd = m_autoLastEnd, lastDisplay = m_autoLastDisplay;
+    m_autoLastEnd = now;
+    m_autoLastDisplay = display;
+    if (!immediate() || !m_auto || !lastEnd || double(now - lastEnd) > 0.1 * double(m_freq)) {
+        // Off, or the app stopped for a while (loading, a menu): that says nothing about the wait.
+        m_spareN = m_lateEnds = m_missed = m_uneven = 0;
+        return;
+    }
+    const double period = double(m_last.predictedDisplayPeriod);
+    if (double(display - lastDisplay) > 1.75 * period) m_missed++;
+    if (spareMs < 0) m_lateEnds++;
+    const int64_t r1 = m_releaseQpc[k % 16], r0 = m_releaseQpc[(k - 1) % 16];
+    if (r0 && r1 && std::fabs(double(r1 - r0) * 1000.0 / double(m_freq) - period / 1e6) > 1.0) m_uneven++;
+    m_spare[m_spareN++] = float(spareMs);
+    // The full 2 s, or at once when it clearly goes wrong.
+    if (m_spareN == kAutoFrames || m_lateEnds + 4 * m_missed >= 8) autoStep(now);
+}
+
+void WaitShift::autoStep(int64_t now) {
+    const int n = m_spareN;
+    std::sort(m_spare, m_spare + n);
+    const double low = m_spare[n / 20];  // all but the slowest 5% had at least this
+    const float old = m_autoWait;
+    double w = old;
+    const char* why = nullptr;
+    const bool uneven = n == kAutoFrames && m_uneven * 20 > n;
+    if (m_missed || low < 0 || uneven) {
+        why = m_missed ? "missed refresh" : low < 0 ? "frames came too late" : "uneven start rhythm";
+        w -= std::max(1.0, uneven && low >= 0 ? 1.0 : kAutoSpareMs - low);
+        m_autoHold = m_autoHoldNext;  // 10 s before it tries more again, longer each time
+        m_autoHoldNext = std::min(m_autoHoldNext * 2, 30);
+        m_autoClean = 0;
+    } else {
+        if (++m_autoClean >= 30) {  // a clean minute
+            m_autoHoldNext = std::max(5, m_autoHoldNext / 2);
+            m_autoClean = 0;
+        }
+        if (low < kAutoSpareMs) {
+            w -= kAutoSpareMs - low;
+            m_autoHold = std::max(m_autoHold, 1);
+            why = "little time in hand";
+        } else if (m_autoHold > 0) {
+            m_autoHold--;
+        } else if (low > kAutoSpareMs + 0.5) {
+            w += std::min(0.5, (low - kAutoSpareMs) / 2);
+        }
+    }
+    w = std::clamp(w, 0.0, 10.0);
+    m_autoWait = float(w);
+    // Every drop of half a millisecond or more, else every 10 s.
+    if ((why && old - w >= 0.5) || now - m_autoLogged > 10 * m_freq) {
+        logf("pacing: auto wait %.1f ms (was %.1f%s%s); over %d frames: time in hand at xrEndFrame %.1f ms median, "
+             "%.1f ms for the slowest 5%%; %d too late, %d missed refreshes, %d uneven starts",
+             w, old, why ? ": " : "", why ? why : "", n, m_spare[n / 2], low, m_lateEnds, m_missed, m_uneven);
+        m_autoLogged = now;
+    }
+    m_spareN = m_lateEnds = m_missed = m_uneven = 0;
+}
+
 std::string WaitShift::mode() const {
-    if (immediate()) return "return immediately";
-    char b[32];
+    char b[48];
+    if (immediate()) {
+        const float w = maxWaitNow();
+        if (w <= 0 && !m_auto) return "return immediately";
+        snprintf(b, sizeof(b), "wait at most %.1f ms%s", w, m_auto ? " (auto)" : "");
+        return b;
+    }
     snprintf(b, sizeof(b), "wait shift %+.1f ms", ms());
     return b;
 }
@@ -99,6 +181,7 @@ void WaitShift::worker() {
         m_tokState = st;
         m_tokRes = res;
         m_tok = kDone;
+        m_doneQpc = t;
         if (XR_SUCCEEDED(res)) {
             m_last = st;
             m_lastRelease = t;
@@ -138,6 +221,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     const uint64_t k = ++m_waitSeq;
     m_early[k % 16] = 0;
     m_given[k % 16] = {};
+    m_releaseQpc[k % 16] = 0;
     m_callQpc[k % 16] = called;
 
     if (!earlier && k > m_endSent + 2 && isEarly(k - 1)) {
@@ -200,6 +284,13 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         // It has all it needs for that, so this can't lock up.
         if (k > m_endSent + 2)
             m_cv.wait_for(lock, std::chrono::seconds(1), [&] { return m_tok != kRunning; });
+        const float limit = maxWaitNow();
+        if (limit > 0) {  // or until the runtime lets this very frame go
+            const int64_t until = called + int64_t(double(limit) * double(m_freq) / 1000.0);
+            lock.unlock();
+            napUntil(until, k);
+            lock.lock();
+        }
     } else if (!earlier && mine) {
         // Leaving a minus shift, with nothing left that the runtime could need.
         m_cv.wait(lock, [&] { return m_tok != kRunning; });
@@ -234,6 +325,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
 
     const int64_t t = qpcNow();
     *releaseQpc = t;
+    m_releaseQpc[k % 16] = t;
     if (m_tok == kDone && m_tokFrame == k) {  // the runtime has answered for this frame
         if (XR_FAILED(m_tokRes)) {
             const XrResult res = m_tokRes;
@@ -298,8 +390,8 @@ WaitShift::End WaitShift::beforeEnd(BeginFn next, const std::function<void()>& b
     }
     e.early = true;
     if (m_tok == kNone) startWait(k);
+    const int64_t t0 = qpcNow();
     if (m_tok == kRunning) {
-        const int64_t t0 = qpcNow();
         lock.unlock();
         if (beforeBlocking) beforeBlocking();
         lock.lock();
@@ -334,6 +426,7 @@ WaitShift::End WaitShift::beforeEnd(BeginFn next, const std::function<void()>& b
         if (XR_FAILED(res)) e.res = res;
     }
     e.display = m_tokState.predictedDisplayTime;
+    autoFrame(k, double(m_doneQpc - t0) * 1000.0 / double(m_freq), e.display, qpcNow());
     const Given& g = m_given[k % 16];
     m_handed++;
     if (g.display && std::llabs(g.display - e.display) > 1000000) m_off++;
@@ -362,6 +455,7 @@ void WaitShift::drain() {
     m_held = false;
     m_direct = false;
     m_haveLast = false;
+    m_autoLastEnd = 0;
     m_beginSeq = m_endSeq = m_endSent = m_waitSeq;
 }
 

@@ -138,6 +138,7 @@ std::atomic<int> g_rtBegins{0}, g_rtWaits{0};
 bool g_rtStuck = false;  // a fake xrWaitFrame waited 3 s for the last xrBeginFrame
 // BITXR_HARNESS_LOOP: the fake runtime checks the order of the frame calls.
 std::atomic<bool> g_loop{false};
+std::atomic<bool> g_rtSteady{false};  // no display times a few ms off
 std::atomic<int> g_rtInWait{0}, g_rtEnds{0}, g_rtOrder{0}, g_rtWrongTime{0}, g_rtHang{0};
 std::atomic<int64_t> g_rtDisplay[4096];  // by frame number: the display time given
 XrResult XRAPI_CALL rt_BeginFrame(XrSession, const XrFrameBeginInfo*) {
@@ -171,7 +172,7 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
             // Like VD: the refresh after next, and now and then a few ms off.
             const int64_t tick = 1000000000000 + (steady_clock::now() - t0) / period * g_periodNs + 4 * g_periodNs;
             const int f = g_rtWaits + 1;
-            st->predictedDisplayTime = tick + (f % 7 == 0 ? 6500000 : f % 11 == 0 ? -6500000 : 0);
+            st->predictedDisplayTime = tick + (g_rtSteady ? 0 : f % 7 == 0 ? 6500000 : f % 11 == 0 ? -6500000 : 0);
             st->predictedDisplayPeriod = g_periodNs;
             st->shouldRender = XR_TRUE;
             g_rtDisplay[f % 4096] = st->predictedDisplayTime;
@@ -610,7 +611,7 @@ int main(int argc, char** argv) {
         if (HANDLE m = OpenFileMappingW(FILE_MAP_READ, FALSE, bitxr::kPacingShmName)) {
             if (auto* v = (const bitxr::PacingShared*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(bitxr::PacingShared))) {
                 memcpy(&p, (const void*)v, sizeof(p));
-                got = !(p.seq & 1) && p.version == 1;
+                got = !(p.seq & 1) && p.version == 2;
                 UnmapViewOfFile(v);
             }
             CloseHandle(m);
@@ -1847,6 +1848,8 @@ int main(int argc, char** argv) {
         // Frames the app may have let go and not handed in yet: 1 as DCS, 2 = further ahead.
         std::atomic<int> ahead{1};
         std::atomic<int> drawMs{4};
+        std::atomic<int64_t> waitedNs{0};  // in xrWaitFrame
+        std::atomic<int> waits{0};
         std::thread render([&] {
             for (;;) {
                 int64_t display;
@@ -1878,10 +1881,13 @@ int main(int argc, char** argv) {
                 }
                 XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
                 XrFrameState fs{XR_TYPE_FRAME_STATE};
+                const auto w0 = std::chrono::steady_clock::now();
                 if (XR_FAILED(xrWaitFrame(session, &fwi, &fs))) {
                     failed++;
                     continue;
                 }
+                waitedNs += std::chrono::nanoseconds(std::chrono::steady_clock::now() - w0).count();
+                waits++;
                 if (prev) {
                     if (fs.predictedDisplayTime <= prev) back++;
                     minStep = std::min<int64_t>(minStep, fs.predictedDisplayTime - prev);
@@ -1931,6 +1937,43 @@ int main(int argc, char** argv) {
                 snprintf(what, sizeof(what), "off again, %d ahead, %d ms", a, d);
                 runFor(1000, what);
             }
+        // A longest wait: set by hand, then picked by BitXR.
+        ahead = 1;
+        g_rtSteady = true;
+        auto avgWait = [&](int ms, const char* what, double least) {
+            waitedNs = 0;
+            waits = 0;
+            runFor(ms, what, least);
+            const double avg = waits ? waitedNs / 1e6 / waits : 0;
+            printf("loop     waited %.2f ms on average\n", avg);
+            return avg;
+        };
+        set("return_immediately", 1);
+        drawMs = 4;
+        for (double w : {0.0, 1.0, 3.0, 6.0}) {
+            set("max_wait_ms", w);
+            runFor(500, "max wait settles", 0);
+            char what[64];
+            snprintf(what, sizeof(what), "wait at most %.0f ms", w);
+            const double avg = avgWait(2000, what, 68);
+            CHECK(std::fabs(avg - w) < 0.6, "loop: waited %.2f ms, not %.0f", avg, w);
+        }
+        set("max_wait_ms", 0);
+        set("max_wait_auto", 1);
+        runFor(24000, "auto wait grows, 4 ms", 65);
+        CHECK(avgWait(2000, "auto wait, 4 ms", 68) > 2, "loop: the auto wait didn't grow");
+        drawMs = 12;
+        runFor(14000, "auto wait shrinks, 12 ms", 65);
+        CHECK(avgWait(2000, "auto wait, 12 ms", 65) < 1, "loop: the auto wait didn't shrink");
+        drawMs = 4;
+        runFor(16000, "auto wait grows again, 4 ms", 65);
+        CHECK(avgWait(1000, "auto wait again, 4 ms", 68) > 1, "loop: the auto wait didn't grow again");
+        drawMs = 16;  // every frame too late
+        runFor(4000, "auto wait, frames too late", 30);
+        CHECK(avgWait(1000, "auto wait, too late", 30) < 0.5, "loop: the auto wait didn't go when frames came late");
+        set("max_wait_auto", 0);
+        set("return_immediately", 0);
+        g_rtSteady = false;
         const double steps[][2] = {{-2.5, -2.5}, {-0.5, -2.5}, {0, -2.5}, {-10, 0}, {0, 0},  {-10, 10}, {10, -10}, {-10, -10},
                                    {3, 5},       {-2.5, 2.5},  {0, 0},    {0, 5},   {0, -5}, {-5, -5},  {0, 0}};
         for (int a = 1; a <= 2; a++)
@@ -1953,9 +1996,12 @@ int main(int argc, char** argv) {
             set("wait_shift_ms", rand() % 2 ? -(rand() % 21) / 2.0 : 0);
             set("display_shift_ms", (rand() % 41 - 20) / 2.0);
             set("return_immediately", rand() % 2);
+            set("max_wait_ms", rand() % 11);
+            set("max_wait_auto", rand() % 2);
             Sleep(250);
         }
         set("return_immediately", 0);
+        set("max_wait_ms", 0);
         runFor(1000, "after fast switching");
         printf("loop: %d frames, %d order errors, %d wrong display times, %d times not forward, smallest step %.2f ms, "
                "%d failed calls\n",

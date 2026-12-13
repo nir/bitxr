@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "log.h"
+#include "wait_shift.h"
 
 namespace bitxr {
 
@@ -371,7 +372,8 @@ void Pacing::summarize(uint64_t now, bool log, bool publish) {
         out[1] = pct(v, lowIsBad ? 0.05 : 0.95);
     };
     PacingShared p = {};
-    p.version = 1;
+    p.version = 2;
+    p.maxWaitMs = WaitShift::get().maxWaitNow();
     p.updatedMs = now;
     p.refreshHz = m_period > 0 ? float(1e9 / double(m_period)) : 0.0f;
     p.frames = (uint32_t)m_samples.size();

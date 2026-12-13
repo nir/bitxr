@@ -29,6 +29,14 @@
 // earlier, but the app's xrWaitFrame returns at once, with no guess of when the
 // runtime would return. Only an app that already has two frames open waits, for
 // the runtime to let the first of them go.
+//   With [pacing] max_wait_ms the app's xrWaitFrame returns that long after the
+// app called it, or as soon as the runtime lets the frame go: less latency, and
+// less time in hand for a slow frame.
+//   With [pacing] max_wait_auto=1 BitXR picks that wait (autoFrame). The time in
+// hand is how long the app's xrEndFrame had to wait for the runtime. While that
+// stays above kAutoSpareMs in all but the slowest 5% of frames the wait grows
+// slowly; it shrinks at once when frames come too late, when a refresh is
+// missed, or when the app's frames no longer start in a steady rhythm.
 //
 // 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
 // shift that takes a frame or so: until the runtime has everything it needs to
@@ -56,6 +64,9 @@ public:
     void setMs(float ms);  // clamped to -10..10
     float ms() const { return m_ms.load(std::memory_order_relaxed); }
     void setImmediate(bool on);
+    void setMaxWait(float ms, bool automatic);  // with setImmediate; ms clamped to 0..10
+    // The longest wait now in force, for the settings app; < 0: no limit (the runtime decides).
+    float maxWaitNow() const;
 
     // In place of the runtime's xrWaitFrame. *releaseQpc: when the app was let
     // go. *guessed: the display time is BitXR's, not the runtime's.
@@ -90,10 +101,15 @@ private:
     bool immediate() const { return m_immediate.load(std::memory_order_relaxed); }
     bool earlyMode() const { return immediate() || ms() < 0; }  // don't wait for the runtime in xrWaitFrame
     std::string mode() const;  // for the log
+    void autoFrame(uint64_t frame, double spareMs, int64_t display, int64_t now);  // m_mutex held
+    void autoStep(int64_t now);                                                     // m_mutex held
     bool isEarly(uint64_t frame) const { return m_early[frame % 16] == frame; }
 
     std::atomic<float> m_ms{0};
     std::atomic<bool> m_immediate{false};
+    std::atomic<float> m_maxWait{0};   // set by hand
+    std::atomic<bool> m_auto{false};
+    std::atomic<float> m_autoWait{0};  // picked by autoStep
     int64_t m_freq = 0;
 
     std::mutex m_mutex;
@@ -133,6 +149,16 @@ private:
         int64_t qpc = 0, display = 0;
     };
     Given m_given[16];
+
+    // autoFrame: the frames since the last step (about 2 s).
+    static constexpr int kAutoFrames = 144;
+    static constexpr double kAutoSpareMs = 2.0;
+    float m_spare[kAutoFrames] = {};
+    int m_spareN = 0, m_lateEnds = 0, m_missed = 0, m_uneven = 0;
+    int m_autoHold = 0, m_autoHoldNext = 5, m_autoClean = 0;  // in steps
+    int64_t m_autoLastEnd = 0, m_autoLastDisplay = 0, m_autoLogged = 0;
+    int64_t m_doneQpc = 0;         // when the worker's last xrWaitFrame returned
+    int64_t m_releaseQpc[16] = {};  // by frame number % 16: when the app was let go
 
     // 10 s window.
     int64_t m_windowStart = 0;

@@ -104,6 +104,10 @@ struct Config {
     // Experiment (wait_shift.h): the app's xrWaitFrame returns at once, and
     // xrEndFrame waits for the runtime instead.
     bool pacingReturnNow = false;
+    // With return_immediately: xrWaitFrame returns at most this many ms after
+    // the app called it, sooner if the runtime is ready. 0 = at once. 0..10.
+    float pacingMaxWaitMs = 0;
+    bool pacingMaxWaitAuto = false;  // BitXR picks that wait
     // The two shifts below are no longer in the settings app; they count only
     // with [pacing] shifts=1, so values it left in the ini do nothing.
     // Experiment (wait_shift.h): xrWaitFrame returns this many ms later (> 0)

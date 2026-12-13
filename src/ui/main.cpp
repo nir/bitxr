@@ -668,6 +668,10 @@ void writeIni(App& a) {
     if (c.pacingTrace != disk.pacingTrace) writeKey(L"pacing", L"trace", c.pacingTrace ? "1" : "0");
     if (c.pacingReturnNow != disk.pacingReturnNow)
         writeKey(L"pacing", L"return_immediately", c.pacingReturnNow ? "1" : "0");
+    if (std::fabs(c.pacingMaxWaitMs - disk.pacingMaxWaitMs) > 1e-4f)
+        writeKey(L"pacing", L"max_wait_ms", fmt("%.1f", c.pacingMaxWaitMs));
+    if (c.pacingMaxWaitAuto != disk.pacingMaxWaitAuto)
+        writeKey(L"pacing", L"max_wait_auto", c.pacingMaxWaitAuto ? "1" : "0");
     if (c.ptt != disk.ptt) writePttKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
     if (c.pttKey != disk.pttKey) writePttKey(L"ptt", L"key", c.pttKey.c_str());
     for (auto& [name, on] : c.pttAircraft) {
@@ -1333,7 +1337,7 @@ bool readPacing(App& a, PacingShared& out) {
         MemoryBarrier();
         memcpy(&out, (const void*)a.pacingView, sizeof(out));
         MemoryBarrier();
-        if (a.pacingView->seq == s0) return out.version == 1 && GetTickCount64() - out.updatedMs < 2000;
+        if (a.pacingView->seq == s0) return out.version == 2 && GetTickCount64() - out.updatedMs < 2000;
     }
     return false;
 }
@@ -1363,7 +1367,25 @@ void pagePacing(App& a, float width) {
                   c.pacingReturnNow, inner, layerOn)) {
         c.pacingReturnNow = !c.pacingReturnNow;
         writeIni(a);
-        a.status = c.pacingReturnNow ? "DCS starts each frame right away." : "DCS waits for the headset as usual.";
+        a.status = c.pacingReturnNow ? "DCS no longer waits for the headset's go-ahead." : "DCS waits for the headset as usual.";
+    }
+    if (c.pacingReturnNow) {
+        divider(inner);
+        if (switchRow("##pacingauto", "Find the best wait automatically",
+                      "Starting right away is smoothest, but adds about 12 ms of delay between your controls and the "
+                      "picture. A short wait takes some of that back. With this on, BitXR makes the wait longer while "
+                      "frames are ready in good time, and shorter as soon as they get late or uneven.",
+                      c.pacingMaxWaitAuto, inner, layerOn)) {
+            c.pacingMaxWaitAuto = !c.pacingMaxWaitAuto;
+            writeIni(a);
+            a.status = c.pacingMaxWaitAuto ? "BitXR picks the wait." : "The wait is the one you set.";
+        }
+        if (sliderRow(a, "Wait at most", "", "##pacingmaxwait", &c.pacingMaxWaitMs, 0.0f, 10.0f, "%.1f ms", inner,
+                      layerOn && !c.pacingMaxWaitAuto)) {
+            c.pacingMaxWaitMs = std::round(c.pacingMaxWaitMs * 2) / 2;
+            a.pending = true;
+        }
+        softText("0 starts each frame right away. DCS never waits longer than the headset needs.");
     }
     divider(inner);
     if (switchRow("##pacingrec", "Record every frame",
@@ -1440,6 +1462,13 @@ void pagePacing(App& a, float width) {
                 if (std::isfinite(p.dropFps)) snprintf(b, sizeof(b), "%.1f", p.dropFps);
                 else snprintf(b, sizeof(b), "-");
                 ImGui::TextUnformatted(b);
+                ImGui::PopStyleColor();
+            }
+            if (p.maxWaitMs >= 0) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInk));
+                ImGui::TextUnformatted(c.pacingMaxWaitAuto ? "Longest wait now (automatic)" : "Longest wait now");
+                ImGui::SameLine(c1);
+                ImGui::Text("%.1f ms", p.maxWaitMs);
                 ImGui::PopStyleColor();
             }
             row("Wait in xrWaitFrame", p.waitMs, p.dropMs[0]);

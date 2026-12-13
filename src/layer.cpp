@@ -394,6 +394,7 @@ void applyLiveConfig(const Config& n) {
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     WaitShift::get().setMs(c.pacingWaitShiftMs);
     WaitShift::get().setImmediate(c.pacingReturnNow);
+    WaitShift::get().setMaxWait(c.pacingMaxWaitMs, c.pacingMaxWaitAuto);
     DisplayShift::get().setMs(c.pacingDisplayShiftMs);
     calls::setTrace(c.pacingTrace);
     ptt::configure(c.ptt, c.pttKey, c.pttAircraft);
@@ -934,6 +935,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
     WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);
     WaitShift::get().setImmediate(g.cfg.pacingReturnNow);
+    WaitShift::get().setMaxWait(g.cfg.pacingMaxWaitMs, g.cfg.pacingMaxWaitAuto);
     DisplayShift::get().setMs(g.cfg.pacingDisplayShiftMs);
     calls::init([] { return WaitShift::get().describe(); });
     calls::setTrace(g.cfg.pacingTrace);

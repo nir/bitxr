@@ -9,11 +9,11 @@
 
 namespace bitxr {
 
-constexpr wchar_t kPacingShmName[] = L"Local\\BitXR.Pacing.v1";
+constexpr wchar_t kPacingShmName[] = L"Local\\BitXR.Pacing.v2";
 
 struct PacingShared {
     volatile uint32_t seq;
-    uint32_t version;              // 1
+    uint32_t version;              // 2
     uint64_t updatedMs;            // GetTickCount64 at the last update
     float refreshHz;               // from the runtime's predicted display period
     float fps;                     // frames released per second, last ~10 s
@@ -42,6 +42,7 @@ struct PacingShared {
     // the window and since measuring started.
     uint32_t oddWin[4];            // repeated display time, display time not this frame's, view time off, uneven hand-in
     uint64_t oddTotal[4];
+    float maxWaitMs;               // longest wait in xrWaitFrame now in force; < 0: no limit (wait_shift.h)
 };
 
 }  // namespace bitxr
