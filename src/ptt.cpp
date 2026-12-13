@@ -63,7 +63,7 @@ std::vector<Control> g_controls;
 std::vector<std::string> g_held;  // in the order they were pressed
 DcsBinding g_binding;               // the aircraft and its push-to-talk
 std::map<std::string, bool> g_aircraft;  // on or off for each
-std::string g_comboButton;          // the button the key is held for; empty = none
+std::vector<std::string> g_talking;  // the buttons the key is held for: one for each binding in use
 uint64_t g_nextProfileCheck = 0;
 uint64_t g_syncs = 0;
 
@@ -206,8 +206,8 @@ void publishHeld() {
 
 void releaseAll() {  // g_mutex held
     for (auto& c : g_controls) c.down = false;
-    if (!g_comboButton.empty()) {
-        g_comboButton.clear();
+    if (!g_talking.empty()) {
+        g_talking.clear();
         wantKey(false);
     }
     g_held.clear();
@@ -221,8 +221,8 @@ bool onHere() {  // g_mutex held
 }
 
 void endCombo() {  // g_mutex held
-    if (g_comboButton.empty()) return;
-    g_comboButton.clear();
+    if (g_talking.empty()) return;
+    g_talking.clear();
     wantKey(false);
 }
 
@@ -486,19 +486,21 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
     }
 
     // Starts when a combo's last button goes down with the others held; then
-    // that button alone keeps the key down.
+    // that button alone keeps the key down. With several bindings, the key is up
+    // once no binding's button is held.
     auto has = [](const std::vector<std::string>& v, const std::string& name) {
         return std::find(v.begin(), v.end(), name) != v.end();
     };
-    if (!has(g_held, g_comboButton)) endCombo();
+    const bool wasTalking = !g_talking.empty();
+    std::erase_if(g_talking, [&](const std::string& b) { return !has(g_held, b); });
     for (const ButtonCombo& c : g_binding.combos) {
-        if (!g_comboButton.empty() || !onHere()) break;
+        if (!onHere()) break;
         if (has(newlyDown, c.button) &&
             std::all_of(c.modifiers.begin(), c.modifiers.end(), [&](auto& m) { return has(g_held, m); })) {
-            g_comboButton = c.button;
-            wantKey(true);
+            if (!has(g_talking, c.button)) g_talking.push_back(c.button);
         }
     }
+    if (g_talking.empty() == wasTalking) wantKey(!wasTalking);
 }
 
 }  // namespace bitxr::ptt

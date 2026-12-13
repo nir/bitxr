@@ -337,6 +337,7 @@ int main(int argc, char** argv) {
     // BITXR_HARNESS_TIMING: the layer reads a harness-written ini, which the
     // timing test switches to vrs_trace=3 and back while frames run.
     const std::string timingIni = outDir + "\\timing.ini";
+    DeleteFileA((timingIni + ".ptt").c_str());  // the last run's push-to-talk settings
     // BITXR_HARNESS_DOWNSAMPLE: same ini with downsample=1; the test also
     // switches dump_frame on once.
     const bool downMode = getenv("BITXR_HARNESS_DOWNSAMPLE") != nullptr;
@@ -1480,7 +1481,8 @@ int main(int argc, char** argv) {
             if (f) fputs(text.c_str(), f), fclose(f);
         };
         // A bindings folder as DCS writes it; push-to-talk on 'key' with 'held' first.
-        auto bind = [&](const std::string& aircraft, const std::string& key, const std::string& held) {
+        auto bind = [&](const std::string& aircraft, const std::string& key, const std::string& held,
+                        const std::string& second = "") {
             const std::string d = dcsDir + "\\Config\\Input\\" + aircraft;
             put(d + "\\modifiers.lua",
                 "local modifiers = {\n\t[\"LAlt\"] = {\n\t\t[\"device\"] = \"Keyboard\",\n\t\t[\"key\"] = \"LAlt\",\n"
@@ -1495,7 +1497,8 @@ int main(int argc, char** argv) {
                 "[\"d179pnilunilcdnilvdnilvpnilvunil\"] = {\n[\"added\"] = {\n[1] = {\n[\"key\"] = \"JOY_BTN4\",\n},\n},\n"
                 "[\"name\"] = \"Other\",\n},\n" +
                     (key.empty() ? "" : "[\"d1731pnilu1731cdnilvd1vpnilvu0\"] = {\n[\"added\"] = {\n[1] = " + combo +
-                                            "},\n[2] = " + combo + "},\n},\n[\"name\"] = \"COMM Push to talk (VOIP)\",\n},\n") +
+                                            "},\n[2] = " +
+                                            (second.empty() ? combo : "{\n[\"key\"] = \"" + second + "\",\n") + "},\n},\n[\"name\"] = \"COMM Push to talk (VOIP)\",\n},\n") +
                     "},\n}\nreturn diff");
         };
         auto dcsLog = [&](const std::string& line, const char* mode = "ab") {
@@ -1633,6 +1636,21 @@ int main(int argc, char** argv) {
             EXPECT("Right trigger pressed|Right Ctrl held down", true);
             sync({});
             news();
+            bind("FW-190D9", "JOY_BTN5", "", "JOY_BTN2");  // two bindings: either one talks
+            Sleep(1300);
+            EXPECT("FW-190D9: Left Y, or Right trigger", false);
+            sync({Y});
+            EXPECT("Left Y pressed|Right Ctrl held down", true);
+            sync({});
+            EXPECT("Left Y released|Right Ctrl released", false);
+            sync({RT});
+            EXPECT("Right trigger pressed|Right Ctrl held down", true);
+            sync({Y, RT});  // both, then one after the other is let go
+            EXPECT("Left Y pressed  (holding Right trigger + Left Y)", true);
+            sync({Y});
+            EXPECT("Right trigger released  (still holding Left Y)", true);
+            sync({});
+            EXPECT("Left Y released|Right Ctrl released", false);
             bind("FW-190D9", "JOY_BTN11", "LAlt");  // a keyboard modifier can't be read
             Sleep(1300);
             EXPECT("FW-190D9: not bound on the controllers", false);
