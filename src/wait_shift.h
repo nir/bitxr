@@ -7,9 +7,12 @@
 //
 // Earlier (< 0): the app's xrWaitFrame never waits for the runtime. It returns
 // at (the runtime's last release + one period per frame since + shift). The
-// display time it returns is the runtime's last one + one period per frame
-// since. The runtime's own calls run in an order that can't lock up, the one
-// OpenXR Toolkit's turbo mode uses:
+// display time it returns is the runtime's last one + the time between the
+// app's xrWaitFrame call for that frame and this one, as in OpenXR Toolkit's
+// turbo mode: it follows the app's own rhythm, not the headset's. (If the
+// runtime has answered for this very frame, it is the runtime's.)
+// The runtime's own calls run in an order that can't lock up, the one OpenXR
+// Toolkit's turbo mode uses:
 //   - the runtime's xrWaitFrame for a frame starts, on a worker thread, only
 //     once the frame before it has been handed in (xrBeginFrame and xrEndFrame
 //     both sent), so the runtime never waits for anything the app still has to
@@ -77,7 +80,6 @@ private:
     void worker();
     void startWait(uint64_t frame);                         // m_mutex held, m_tok == kNone
     void napUntil(int64_t deadline, uint64_t untilFrame);   // or until the runtime lets that frame go
-    void guess(int64_t now, uint64_t frame, int64_t* steps);  // m_mutex held
     void maybeLog(int64_t now);                             // m_mutex held
     bool isEarly(uint64_t frame) const { return m_early[frame % 16] == frame; }
 
@@ -114,6 +116,7 @@ private:
     XrFrameState m_last{XR_TYPE_FRAME_STATE};
     int64_t m_lastRelease = 0;
     uint64_t m_lastFrame = 0;
+    int64_t m_callQpc[16] = {};  // by frame number % 16: when the app called xrWaitFrame
 
     // When each frame was let go and with which display time, for the summary.
     struct Given {

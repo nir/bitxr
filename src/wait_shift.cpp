@@ -105,15 +105,6 @@ void WaitShift::worker() {
     }
 }
 
-// Refreshes from the runtime's last display time to the one for `frame`: one
-// per frame, or more if the time that passed says the app fell behind.
-void WaitShift::guess(int64_t now, uint64_t frame, int64_t* steps) {
-    const double period = double(m_last.predictedDisplayPeriod) * double(m_freq) / 1e9;
-    const int64_t byFrame = frame > m_lastFrame ? int64_t(frame - m_lastFrame) : 1;
-    const int64_t byTime = period > 0 ? int64_t(std::floor(double(now - m_lastRelease) / period)) : 1;
-    *steps = std::max<int64_t>({1, byFrame, byTime});
-}
-
 XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* info, XrFrameState* state,
                          int64_t* releaseQpc, bool* guessed) {
     *guessed = false;
@@ -122,6 +113,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         *releaseQpc = qpcNow();
         return res;
     }
+    const int64_t called = qpcNow();
     const float shift = ms();
     std::unique_lock lock(m_mutex);
     if (!m_freq) {
@@ -134,6 +126,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     const uint64_t k = ++m_waitSeq;
     m_early[k % 16] = 0;
     m_given[k % 16] = {};
+    m_callQpc[k % 16] = called;
 
     const bool handedIn = m_endSent + 1 >= k;  // every frame before this one
     if (handedIn && m_tok == kDone && XR_FAILED(m_tokRes)) m_tok = kNone;  // ask the runtime again, directly
@@ -229,9 +222,12 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         state->predictedDisplayPeriod = m_tokState.predictedDisplayPeriod;
         state->shouldRender = m_tokState.shouldRender;
     } else {
-        int64_t steps = 1;
-        guess(t, k, &steps);
-        state->predictedDisplayTime = m_last.predictedDisplayTime + steps * m_last.predictedDisplayPeriod;
+        // The runtime's last display time + the time between the app's calls for
+        // that frame and this one (one interval, or two if the app is further ahead).
+        const int64_t from = k > m_lastFrame && k - m_lastFrame < 16 ? m_callQpc[m_lastFrame % 16] : 0;
+        const int64_t interval =
+            from ? int64_t(double(called - from) * 1e9 / double(m_freq)) : m_last.predictedDisplayPeriod;
+        state->predictedDisplayTime = m_last.predictedDisplayTime + interval;
         state->predictedDisplayPeriod = m_last.predictedDisplayPeriod;
         state->shouldRender = m_last.shouldRender;
         *guessed = true;

@@ -1364,8 +1364,8 @@ void pagePacing(App& a, float width) {
         a.pending = true;
     }
     softText("Test only. Lets DCS start each frame this much later (+) or earlier (-) than the headset tells it to. "
-             "Earlier: DCS gets VD's previous display time plus one refresh, and waits for VD at the end of the frame "
-             "instead of at the start. 0 is normal. Works without measuring.");
+             "Earlier: DCS gets VD's previous display time plus the time since its last call, and waits for VD at the end "
+             "of the frame instead of at the start. 0 is normal. Works without measuring.");
     ImGui::Dummy(ImVec2(0, S(8)));
     if (sliderRow(a, "Display shift", "", "##displayshift", &c.pacingDisplayShiftMs, -10.0f, 10.0f, "%+.1f ms",
                   inner, layerOn)) {
