@@ -243,7 +243,7 @@ void bindingWorker() {
         lock.unlock();
         if (watcher.poll()) applyBinding(watcher.current());
         lock.lock();
-        g_bindingCv.wait_for(lock, std::chrono::milliseconds(500), [] { return !g_bindingOn; });
+        g_bindingCv.wait_for(lock, std::chrono::seconds(1), [] { return !g_bindingOn; });
     }
 }
 

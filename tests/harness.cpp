@@ -1500,7 +1500,7 @@ int main(int argc, char** argv) {
         };
         auto dcsLog = [&](const std::string& line, const char* mode = "ab") {
             put(dcsDir + "\\Logs\\dcs.log", "2026-12-13 07:33:09.304 INFO    " + line + "\r\n", mode);
-            Sleep(700);  // the layer looks twice a second
+            Sleep(1300);  // the layer looks once a second
         };
         bind("FW-190A8", "JOY_BTN17", "Left: Button Y");
         bind("FW-190D9", "", "");
@@ -1620,18 +1620,18 @@ int main(int argc, char** argv) {
             EXPECT("FW-190D9: not bound on the controllers", false);
             CHECK(!talks(), "talks without a binding");
             bind("FW-190D9", "JOY_BTN12", "");  // bound in flight: the throttle's trigger alone
-            Sleep(700);
+            Sleep(1300);
             EXPECT("FW-190D9: Left trigger", false);
             CHECK(!talks(), "talks with the old buttons");
             bind("FW-190D9", "JOY_BTN11", "");
-            Sleep(700);
+            Sleep(1300);
             EXPECT("FW-190D9: Right trigger", false);
             sync({RT});
             EXPECT("Right trigger pressed|Right Ctrl held down", true);
             sync({});
             news();
             bind("FW-190D9", "JOY_BTN11", "LAlt");  // a keyboard modifier can't be read
-            Sleep(700);
+            Sleep(1300);
             EXPECT("FW-190D9: not bound on the controllers", false);
             dcsLog("APP (Main): MissionSpawn:spawnLocalPlayer 3,P-51D-30-NA");
             EXPECT("P-51D-30-NA: left to SRS, which hears this aircraft itself", false);
