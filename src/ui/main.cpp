@@ -1463,7 +1463,7 @@ void pagePtt(App& a, float width) {
         const std::string title = std::string("Current aircraft: ") + (flying ? aircraft : "none");
         const std::string what =
             !c.ptt    ? "Turn on push-to-talk above, then come back here once you're in the cockpit."
-            : !flying ? "Come back here once you're in the cockpit if you want to enable BitXR push-to-talk for that aircraft."
+            : !flying ? "Come back here once you're in the cockpit if you want to enable BitXR push-to-talk for that specific aircraft."
             : bound ? std::string("Your talk button: ") + binding
                       : "\"COMM Push to talk (VOIP)\" isn't bound to a VR controller in this aircraft.";
         const char* hint = !flying  ? "SRS's own setting works in some aircraft, so BitXR has a switch for each one."
