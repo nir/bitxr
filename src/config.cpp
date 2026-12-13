@@ -157,6 +157,7 @@ Config loadConfig() {
     cfg.adaptiveQuietSec =
         std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);
     cfg.adaptiveSsaoOff = readString(file, L"adaptive_ssao_off", "1", L"effects") != "0";
+    cfg.pacingDebug = readString(file, L"debug", "0", L"pacing") != "0";
     cfg.pacingOn = readString(file, L"on", "0", L"pacing") != "0";
     cfg.pacingLive = readString(file, L"live", "0", L"pacing") != "0";
     cfg.pacingRecord = readString(file, L"record", "0", L"pacing") != "0";

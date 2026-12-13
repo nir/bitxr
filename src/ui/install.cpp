@@ -372,12 +372,14 @@ std::string installLayer() {
 
     // The settings file: for now every install replaces it with the example's new defaults (an old file
     // keeps old defaults written out), keeping the old one as bitxr.ini.bak.
-    // Push-to-talk's own file is left alone.
+    // Push-to-talk's own file is left alone, and [pacing] debug=1 is carried over.
     const std::wstring iniPath = configPath();
     if (!ini.empty() && makeDirs(parentDir(iniPath))) {
         if (GetFileAttributesW(iniPath.c_str()) != INVALID_FILE_ATTRIBUTES)
             CopyFileW(iniPath.c_str(), (iniPath + L".bak").c_str(), FALSE);
+        const bool pacingDebug = GetPrivateProfileIntW(L"pacing", L"debug", 0, iniPath.c_str()) != 0;
         writeFile(iniPath, ini);
+        if (pacingDebug) WritePrivateProfileStringW(L"pacing", L"debug", L"1", iniPath.c_str());
     }
 
     // This app, so the Start menu and Apps & features have one to start.

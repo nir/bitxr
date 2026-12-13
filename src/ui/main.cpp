@@ -1359,7 +1359,41 @@ float readAutoWait() {
     return t < at + 2000 ? view->waitMs : -1.0f;
 }
 
+// What most people need: what it's for, and one switch for return_immediately
+// with the automatic wait. [pacing] debug=1 shows pagePacingDebug instead.
 void pagePacing(App& a, float width) {
+    Config& c = a.cfg;
+    CardScope card = beginCard(width);
+    float inner = width - 2 * padX();
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Pacing");
+    ImGui::PopFont();
+    softText("For when DCS stutters in the headset even though the frame rate is steady.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    softText("Normally DCS waits for your headset's software, such as Virtual Desktop, to say when to start each "
+             "frame. That signal can come unevenly, and you may see it as small stutters. With this on, BitXR starts "
+             "the frames at an even pace instead, and keeps adjusting while you fly to keep the delay short.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    softText("It doesn't raise the frame rate. If your graphics card can't keep up with the headset, you will still "
+             "see stutters: lower your DCS settings or the resolution.");
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    divider(inner);
+    if (switchRow("##pacingsmooth", "Smooth frame pacing",
+                  "Turn it on if you see stutters at a steady frame rate. You can switch it while DCS runs, to compare. "
+                  "Leave it off if you see no difference.",
+                  c.pacingReturnNow, inner, layerOn)) {
+        c.pacingReturnNow = !c.pacingReturnNow;
+        if (c.pacingReturnNow) c.pacingMaxWaitAuto = true;
+        writeIni(a);
+        a.status = c.pacingReturnNow ? "Smooth frame pacing is on." : "Smooth frame pacing is off.";
+    }
+    divider(inner);
+    softText("Don't combine it with turbo mode in VectorXR or OpenXR Toolkit. They change the same thing.");
+    endCard(card);
+    if (!layerOn) layerNotice(a);  // not for upscaling: pacing works with it
+}
+
+void pagePacingDebug(App& a, float width) {
     Config& c = a.cfg;
     CardScope card = beginCard(width);
     float inner = width - 2 * padX();
@@ -1843,7 +1877,7 @@ void drawFrame(App& a) {
     else if (a.page == Page::kPtt)
         pagePtt(a, w);
     else if (a.page == Page::kPacing)
-        pagePacing(a, w);
+        a.cfg.pacingDebug ? pagePacingDebug(a, w) : pagePacing(a, w);
     else
         pageAbout(a, w);
     ImGui::EndChild();

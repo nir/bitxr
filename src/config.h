@@ -97,6 +97,7 @@ struct Config {
     // (release from xrWaitFrame, xrEndFrame, GPU done, missed refreshes) and
     // log a summary every 10 s. live: also publish the numbers in shared memory
     // for the settings app's Pacing page.
+    bool pacingDebug = false;  // the app's Pacing page shows every switch, not just the one
     bool pacingOn = false;
     bool pacingLive = false;
     bool pacingRecord = false;  // every frame to pacing-*.csv next to the log

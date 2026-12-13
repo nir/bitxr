@@ -175,10 +175,14 @@ adaptive_quiet_sec=1
 adaptive_ssao_off=1
 
 ; -------------------------------------------------------------- frame pacing
-; Experimental. The switches are on the app's Pacing page. The three values
-; below are only for its "Find the best wait automatically", and are live: save
-; this file while DCS runs and they count from then on.
+; Experimental. The app's Pacing page has one switch for it, "Smooth frame
+; pacing". The values below are live: save this file while DCS runs and they
+; count from then on.
 [pacing]
+; 1 = the Pacing page shows every switch instead: measuring, recording, and a
+; wait set by hand. BitXR.exe's Install and Update keep this one.
+debug=0
+; The next three are for the wait BitXR picks by itself.
 ; When frames start unevenly, the wait falls to this percent of itself. Lower is
 ; safer, but adds more delay after each fall. 10 to 99.
 auto_fall_percent=90

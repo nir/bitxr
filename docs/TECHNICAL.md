@@ -212,7 +212,8 @@ your user account:
 - `%LOCALAPPDATA%\BitXR\layer\bitxr.dll` and `bitxr.json`, the layer;
 - `%LOCALAPPDATA%\BitXR\BitXR.exe`, a copy of the app;
 - `%LOCALAPPDATA%\BitXR\bitxr.ini`, from `bitxr.ini.example`, replacing an
-  existing one (kept as `bitxr.ini.bak`);
+  existing one (kept as `bitxr.ini.bak`), except that `[pacing] debug=1`
+  (every switch on the Pacing page) is carried over;
 - the manifest under `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`
   (enabled), replacing any other BitXR registration there;
 - a `BitXR` Start menu shortcut and an Apps & features entry.
