@@ -1462,9 +1462,10 @@ void pagePtt(App& a, float width) {
         const bool bound = state == DcsBinding::kBound;
         const std::string title = std::string("Current aircraft: ") + (flying ? aircraft : "none");
         const std::string what =
-            !flying ? "Your aircraft shows up here once push-to-talk is on and you're in the cockpit."
+            !c.ptt    ? "Turn on push-to-talk above, then come back here once you're in the cockpit."
+            : !flying ? "Come back here once you're in the cockpit if you want to enable BitXR push-to-talk for that aircraft."
             : bound ? std::string("Your talk button: ") + binding
-                    : "\"COMM Push to talk (VOIP)\" isn't bound to a VR controller in this aircraft.";
+                      : "\"COMM Push to talk (VOIP)\" isn't bound to a VR controller in this aircraft.";
         const char* hint = !flying  ? "SRS's own setting works in some aircraft, so BitXR has a switch for each one."
                            : !bound ? "Bind it in DCS and it will show up here."
                            : onHere ? "Turn this off if SRS's own setting already works in this aircraft."
