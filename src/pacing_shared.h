@@ -45,4 +45,13 @@ struct PacingShared {
     float maxWaitMs;               // longest wait in xrWaitFrame now in force; < 0: no limit (wait_shift.h)
 };
 
+// The wait BitXR picks ([pacing] max_wait_auto, wait_shift.h), for the settings
+// app's slider. Always published while that is on; each field is written whole.
+constexpr wchar_t kAutoWaitShmName[] = L"Local\\BitXR.AutoWait.v1";
+
+struct AutoWaitShared {
+    volatile uint64_t updatedMs;  // GetTickCount64, every frame
+    volatile float waitMs;
+};
+
 }  // namespace bitxr

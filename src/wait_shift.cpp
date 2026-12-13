@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "log.h"
+#include "pacing_shared.h"
 
 namespace bitxr {
 
@@ -40,7 +41,18 @@ void WaitShift::setMaxWait(float ms, bool automatic) {
     if (!std::isfinite(ms)) ms = 0;
     ms = std::clamp(ms, 0.0f, 10.0f);
     const bool changed = m_maxWait.exchange(ms) != ms, autoChanged = m_auto.exchange(automatic) != automatic;
-    if (autoChanged && automatic) m_autoWait = 0;  // from no wait up
+    if (autoChanged && automatic) {  // start over, from no wait up
+        std::lock_guard lock(m_mutex);
+        m_autoWait = 0;
+        m_autoHold = 0;
+        m_autoHoldNext = 5;
+        m_autoClean = 0;
+        m_autoLastEnd = 0;
+        if (!m_shm)  // kept until the process ends
+            if (HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(AutoWaitShared),
+                                              kAutoWaitShmName))
+                m_shm = static_cast<AutoWaitShared*>(MapViewOfFile(h, FILE_MAP_WRITE, 0, 0, sizeof(AutoWaitShared)));
+    }
     if (autoChanged || (changed && !automatic))
         logf("pacing: longest wait in xrWaitFrame: %s", automatic ? "auto" : (std::to_string(ms).substr(0, 4) + " ms").c_str());
 }
@@ -57,6 +69,10 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
     const int64_t lastEnd = m_autoLastEnd, lastDisplay = m_autoLastDisplay;
     m_autoLastEnd = now;
     m_autoLastDisplay = display;
+    if (m_shm && immediate() && m_auto) {
+        m_shm->waitMs = m_autoWait;
+        m_shm->updatedMs = GetTickCount64();
+    }
     if (!immediate() || !m_auto || !lastEnd || double(now - lastEnd) > 0.1 * double(m_freq)) {
         // Off, or the app stopped for a while (loading, a menu): that says nothing about the wait.
         m_spareN = m_lateEnds = m_missed = m_uneven = 0;
@@ -83,8 +99,12 @@ void WaitShift::autoStep(int64_t now) {
     if (m_missed || low < 0 || uneven) {
         why = m_missed ? "missed refresh" : low < 0 ? "frames came too late" : "uneven start rhythm";
         w -= std::max(1.0, uneven && low >= 0 ? 1.0 : kAutoSpareMs - low);
-        m_autoHold = m_autoHoldNext;  // 10 s before it tries more again, longer each time
-        m_autoHoldNext = std::min(m_autoHoldNext * 2, 30);
+        if (old > 0) {
+            m_autoHold = m_autoHoldNext;  // 10 s before it tries more again, longer each time
+            m_autoHoldNext = std::min(m_autoHoldNext * 2, 30);
+        } else {
+            m_autoHold = 1;  // with no wait at all, the wait wasn't the cause
+        }
         m_autoClean = 0;
     } else {
         if (++m_autoClean >= 30) {  // a clean minute
@@ -92,13 +112,13 @@ void WaitShift::autoStep(int64_t now) {
             m_autoClean = 0;
         }
         if (low < kAutoSpareMs) {
-            w -= kAutoSpareMs - low;
+            w -= 0.5 + kAutoSpareMs - low;
             m_autoHold = std::max(m_autoHold, 1);
             why = "little time in hand";
         } else if (m_autoHold > 0) {
             m_autoHold--;
         } else if (low > kAutoSpareMs + 0.5) {
-            w += std::min(0.5, (low - kAutoSpareMs) / 2);
+            w += std::min(low > kAutoSpareMs + 3 ? 1.0 : 0.5, (low - kAutoSpareMs) / 2);
         }
     }
     w = std::clamp(w, 0.0, 10.0);

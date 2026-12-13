@@ -55,6 +55,8 @@
 
 namespace bitxr {
 
+struct AutoWaitShared;
+
 class WaitShift {
 public:
     using WaitFn = XrResult(XRAPI_PTR*)(XrSession, const XrFrameWaitInfo*, XrFrameState*);
@@ -150,6 +152,7 @@ private:
     };
     Given m_given[16];
 
+    AutoWaitShared* m_shm = nullptr;  // pacing_shared.h
     // autoFrame: the frames since the last step (about 2 s).
     static constexpr int kAutoFrames = 144;
     static constexpr double kAutoSpareMs = 2.0;

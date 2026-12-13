@@ -1965,8 +1965,25 @@ int main(int argc, char** argv) {
         drawMs = 12;
         runFor(14000, "auto wait shrinks, 12 ms", 65);
         CHECK(avgWait(2000, "auto wait, 12 ms", 65) < 1, "loop: the auto wait didn't shrink");
+        {
+            // The settings app's slider: the same wait, in shared memory.
+            float shown = -1;
+            if (HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, bitxr::kAutoWaitShmName)) {
+                if (auto* v = (const bitxr::AutoWaitShared*)MapViewOfFile(h, FILE_MAP_READ, 0, 0, sizeof(bitxr::AutoWaitShared))) {
+                    if (GetTickCount64() < v->updatedMs + 1000) shown = v->waitMs;
+                    UnmapViewOfFile(v);
+                }
+                CloseHandle(h);
+            }
+            CHECK(shown >= 0 && shown < 1, "loop: the auto wait isn't published (%.1f)", shown);
+        }
+        // Late frames with no wait at all (as while a flight loads) must not keep Auto at 0 afterwards.
+        drawMs = 16;
+        runFor(8000, "late with no wait", 30);
         drawMs = 4;
-        runFor(16000, "auto wait grows again, 4 ms", 65);
+        runFor(8000, "auto wait grows after late frames", 65);
+        CHECK(avgWait(1000, "auto wait soon after", 68) > 1, "loop: the auto wait stayed at 0 after late frames");
+        runFor(8000, "auto wait grows again, 4 ms", 65);
         CHECK(avgWait(1000, "auto wait again, 4 ms", 68) > 1, "loop: the auto wait didn't grow again");
         drawMs = 16;  // every frame too late
         runFor(4000, "auto wait, frames too late", 30);

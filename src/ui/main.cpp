@@ -1342,6 +1342,23 @@ bool readPacing(App& a, PacingShared& out) {
     return false;
 }
 
+// The wait BitXR picks by itself, while frames come; < 0: unknown.
+float readAutoWait() {
+    static const AutoWaitShared* view = nullptr;
+    static double tried = -10;
+    if (!view) {
+        if (now() - tried < 1.0) return -1;
+        tried = now();
+        HANDLE m = OpenFileMappingW(FILE_MAP_READ, FALSE, kAutoWaitShmName);
+        if (!m) return -1;
+        view = static_cast<const AutoWaitShared*>(MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(AutoWaitShared)));
+        CloseHandle(m);  // the view keeps the block alive
+        if (!view) return -1;
+    }
+    const uint64_t at = view->updatedMs, t = GetTickCount64();
+    return t < at + 2000 ? view->waitMs : -1.0f;
+}
+
 void pagePacing(App& a, float width) {
     Config& c = a.cfg;
     CardScope card = beginCard(width);
@@ -1381,16 +1398,14 @@ void pagePacing(App& a, float width) {
         a.status = c.pacingMaxWaitAuto ? "BitXR picks the wait." : "The wait is the one you set.";
     }
     if (c.pacingReturnNow && c.pacingMaxWaitAuto) {
-        // The slider follows the wait BitXR picked, from the live stats in shared memory.
-        PacingShared live{};
-        const bool have = c.pacingOn && c.pacingLive && readPacing(a, live) && live.maxWaitMs >= 0;
-        float shown = have ? live.maxWaitMs : 0.0f;
+        // The slider follows the wait BitXR picked.
+        const float autoWait = readAutoWait();
+        const bool have = autoWait >= 0;
+        float shown = have ? autoWait : 0.0f;
         sliderRow(a, "Wait now (automatic)", "", "##pacingautowait", &shown, 0.0f, 10.0f, have ? "%.1f ms" : "-", inner,
                   false);
         softText(have ? "The wait BitXR uses right now, updated while DCS runs."
-                 : c.pacingOn && c.pacingLive
-                     ? "Shows the wait BitXR picks once a flight is running."
-                     : "To see the wait here, turn on \"Measure frame pacing\" and \"Show live stats\".");
+                      : "Shows the wait BitXR picks once DCS is running in VR.");
     } else if (sliderRow(a, "Wait at most", "", "##pacingmaxwait", &c.pacingMaxWaitMs, 0.0f, 10.0f, "%.1f ms", inner,
                          layerOn && c.pacingReturnNow)) {
         c.pacingMaxWaitMs = std::round(c.pacingMaxWaitMs * 2) / 2;
@@ -2182,7 +2197,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         // Pacing page with live stats: 4 times).
         const DWORD idleMs = app.pending                                               ? 16
                              : app.page == Page::kPtt && app.cfg.ptt && app.pttAlive   ? 33
-                             : app.page == Page::kPacing && app.cfg.pacingLive         ? 250
+                             : app.page == Page::kPacing && (app.cfg.pacingLive || app.cfg.pacingMaxWaitAuto)         ? 250
                                                                                        : 500;
         if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE, idleMs, QS_ALLINPUT);
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
