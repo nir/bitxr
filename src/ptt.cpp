@@ -150,7 +150,7 @@ void keyWorker() {
         down = g_keyWanted;
         if (down) key = g_key;
         lock.unlock();
-        if (stalled) event("The game stopped reading the controllers");
+        if (stalled) event("DCS stopped reading the controllers");
         sendKey(*key, down);
         lock.lock();
     }
@@ -458,7 +458,7 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
     if (g_syncs++ == 0) logf("ptt: first controller read, %u action set(s)", info->countActiveActionSets);
     if (result == XR_SESSION_NOT_FOCUSED) {  // e.g. the headset's menu is open
         if (!g_held.empty()) {
-            event("Released: the headset took the controllers");
+            event("Released: DCS lost the controllers to the headset");
             releaseAll();
         }
         return;

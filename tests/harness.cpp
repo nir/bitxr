@@ -1582,7 +1582,7 @@ int main(int argc, char** argv) {
             news();
             CHECK(sh->keyDown, "key not down before the app hangs");
             Sleep(900);  // the app hangs
-            EXPECT("The game stopped reading the controllers|Space released", false);
+            EXPECT("DCS stopped reading the controllers|Space released", false);
             sync({});
             news();
             sync({Y, RS});
@@ -1590,7 +1590,7 @@ int main(int argc, char** argv) {
             CHECK(sh->keyDown, "key not down before losing focus");
             g_focused = false;
             sync({Y, RS});
-            EXPECT("Released: the headset took the controllers|Space released", false);
+            EXPECT("Released: DCS lost the controllers to the headset|Space released", false);
             g_focused = true;
             sync({Y, RS});
             CHECK(sh->keyDown, "key not down again");

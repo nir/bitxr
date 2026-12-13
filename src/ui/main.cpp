@@ -1343,21 +1343,6 @@ bool keyPicker(const char* id, std::string& key, ImVec2 at, float width, bool en
     return changed;
 }
 
-// "Aircraft      FW-190A8": a soft label and its value, wrapped.
-void labelRow(const char* label, const char* value, ImU32 colour, bool bold, float labelW, float width) {
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddText(p, kInkSoft, label);
-    ImGui::SetCursorScreenPos(ImVec2(p.x + labelW, p.y));
-    ImGui::PushTextWrapPos(p.x + width - ImGui::GetWindowPos().x);
-    ImGui::PushFont(bold ? g_bodyBold : g_body);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(colour));
-    ImGui::TextUnformatted(value);
-    ImGui::PopStyleColor();
-    ImGui::PopFont();
-    ImGui::PopTextWrapPos();
-    ImGui::SetCursorScreenPos(ImVec2(p.x, ImGui::GetCursorScreenPos().y));
-}
-
 void pagePtt(App& a, float width) {
     Config& c = a.cfg;
     float inner = width - 2 * padX();
@@ -1369,10 +1354,10 @@ void pagePtt(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Push-to-talk");
     ImGui::PopFont();
-    softText("For SRS, which can't see VR controllers: holds down a keyboard key while you hold push-to-talk.");
+    softText("SRS can't see VR controllers. BitXR presses a keyboard key for it while you hold push-to-talk.");
     divider(inner);
-    if (switchRow("##ptt", "Push-to-talk from VR controllers",
-                  "Uses your DCS binding, in the aircraft you switch on below.", c.ptt, inner, layerOn)) {
+    if (switchRow("##ptt", "Talk with your VR controllers",
+                  "Hold the buttons you bound to COMM Push to talk (VOIP) in DCS.", c.ptt, inner, layerOn)) {
         c.ptt = !c.ptt;
         writeIni(a);
         a.status = !c.ptt  ? "Push-to-talk is off."
@@ -1380,7 +1365,6 @@ void pagePtt(App& a, float width) {
                            : "Push-to-talk is on. Start DCS to use it.";
     }
     divider(inner);
-    const float labelW = S(230);
     {
         // The aircraft flown now and its binding, with a switch remembered for each aircraft.
         char aircraft[sizeof(PttShared::aircraft)] = "", profile[sizeof(PttShared::profile)] = "",
@@ -1399,26 +1383,32 @@ void pagePtt(App& a, float width) {
         const bool flying = state != DcsBinding::kNoAircraft;
         auto entry = c.pttAircraft.find(profile);
         const bool onHere = flying && entry != c.pttAircraft.end() && entry->second;
+        const bool bound = state == DcsBinding::kBound;
+        const std::string title = flying ? std::string("Talk in the ") + aircraft : "Talk in this aircraft";
+        const std::string what =
+            !c.ptt    ? "Switch on push-to-talk to see your aircraft here."
+            : !live   ? (a.dcs ? "Waiting for DCS to start VR." : "Start DCS to see your aircraft here.")
+            : !flying ? "You're not in an aircraft."
+            : bound   ? std::string("COMM Push to talk (VOIP): ") + binding
+                      : "COMM Push to talk (VOIP) isn't bound on your controllers.";
+        const char* hint = !flying  ? "BitXR remembers your choice for each aircraft."
+                           : !bound ? "Bind it in DCS's controls and it shows up here."
+                           : onHere ? "Switch this off if SRS already hears you here without BitXR."
+                                    : "Switch this on if SRS doesn't hear you in this aircraft.";
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float textW = inner - S(52) - S(24);
-        labelRow("Aircraft",
-                 flying   ? aircraft
-                 : !c.ptt ? "Turn push-to-talk on to see it here"
-                 : live   ? "Not in an aircraft"
-                 : a.dcs  ? "Waiting for DCS to start VR"
-                          : "DCS isn't running",
-                 flying ? kInk : kInkSoft, flying, labelW, textW);
-        labelRow("COMM Push to talk (VOIP)",
-                 !flying                       ? "-"
-                 : state == DcsBinding::kBound ? binding
-                                               : "Not bound on your controllers in DCS",
-                 !flying                                     ? kInkSoft
-                 : state == DcsBinding::kNotBound && onHere  ? kOrange
-                 : onHere                                    ? kInk
-                                                             : kInkSoft,
-                 onHere && state == DcsBinding::kBound, labelW, textW);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - S(52) - S(24));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted(title.c_str());
+        ImGui::PopFont();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(!flying           ? kInkSoft
+                                                                             : !bound && onHere ? kOrange
+                                                                                                : kInk));
+        ImGui::TextUnformatted(what.c_str());
+        ImGui::PopStyleColor();
+        softText(hint);
+        ImGui::PopTextWrapPos();
         const ImVec2 after = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(p.x + inner - S(52), p.y + (after.y - ImGui::GetStyle().ItemSpacing.y - p.y - S(28)) * 0.5f));
+        ImGui::SetCursorScreenPos(ImVec2(p.x + inner - S(52), p.y + S(2)));
         if (toggle("##pttaircraft", onHere, layerOn && flying)) {
             c.pttAircraft[profile] = !onHere;
             writeIni(a);
@@ -1436,9 +1426,9 @@ void pagePtt(App& a, float width) {
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - bw - kw - gap - S(24));
         ImGui::PushFont(g_bodyBold);
-        ImGui::TextUnformatted("Keyboard key");
+        ImGui::TextUnformatted("Key to press");
         ImGui::PopFont();
-        softText("Set the same key in SRS. DCS gets it too: pick an unused one.");
+        softText("Use the same push-to-talk key in SRS. Pick one that does nothing in DCS.");
         ImGui::PopTextWrapPos();
         ImVec2 after = ImGui::GetCursorScreenPos();
         const float kh = ImGui::GetFrameHeight();
@@ -1449,7 +1439,7 @@ void pagePtt(App& a, float width) {
               pressed ? kPeach : kGrey, pressed ? rgb(255, 255, 255) : kGreyText, bw);
         if (keyPicker("##pttkey", c.pttKey, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
             writeIni(a);
-            a.status = "Set " + c.pttKey + " as push-to-talk in SRS too.";
+            a.status = "Set push-to-talk in SRS to " + c.pttKey + " as well.";
         }
         ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(4) + kh)));
         ImGui::Dummy(ImVec2(0, 0));
@@ -1461,16 +1451,21 @@ void pagePtt(App& a, float width) {
     const bool reading = live && GetTickCount64() - s->lastSyncMs < 1000;
     char held[sizeof(PttShared::held)] = "";
     if (reading) memcpy(held, (const void*)s->held, sizeof(held) - 1);
-    labelRow("Controller buttons",
-             held[0]                      ? held
-             : reading && !s->controls    ? "None found yet. Wake up your controllers."
-             : reading                    ? "None held"
-             : live                       ? "DCS isn't reading the controllers right now"
-                                          : "-",
-             held[0] ? kInk : kInkSoft, held[0] != 0, labelW, inner);
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("Controller buttons");
+    ImGui::PopFont();
+    const std::string now = !c.ptt                     ? "Switch on push-to-talk to see what you press."
+                            : !live                    ? "Start DCS in VR to see what you press."
+                            : !reading                 ? "DCS isn't reading your controllers right now."
+                            : !s->controls             ? "No controllers found. Pick them up to wake them."
+                            : held[0]                  ? std::string("Holding ") + held
+                                                       : "Nothing held. Press a button to check that it arrives.";
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(held[0] ? kInk : kInkSoft));
+    ImGui::TextUnformatted(now.c_str());
+    ImGui::PopStyleColor();
     const uint32_t count = live ? s->eventCount : 0;
     const float rowH = ImGui::GetTextLineHeightWithSpacing();
-    const uint32_t rows = 5;
+    const uint32_t rows = 3;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (uint32_t i = 0; i < rows; i++) {
         ImVec2 p = ImGui::GetCursorScreenPos();
