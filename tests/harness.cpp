@@ -1848,6 +1848,9 @@ int main(int argc, char** argv) {
         // Frames the app may have let go and not handed in yet: 1 as DCS, 2 = further ahead.
         std::atomic<int> ahead{1};
         std::atomic<int> drawMs{4};
+        std::atomic<int> workMs{2};             // the waiting thread's own work in each frame
+        std::atomic<int> hitMs{0}, hitEvery{0};  // now and then it calls xrWaitFrame that much later
+        std::atomic<int> starts{0}, unevenStarts{0};
         std::atomic<int64_t> waitedNs{0};  // in xrWaitFrame
         std::atomic<int> waits{0};
         std::thread render([&] {
@@ -1873,12 +1876,14 @@ int main(int argc, char** argv) {
         });
         std::atomic<bool> quit{false};
         std::thread mainThread([&] {
-            int64_t prev = 0;
+            int64_t prev = 0, lastStart = 0;
+            int frame = 0;
             while (!quit) {
                 {
                     std::unique_lock lock(m);
                     cv.wait(lock, [&] { return (int)queue.size() <= ahead; });
                 }
+                if (const int every = hitEvery; every && ++frame % every == 0) Sleep(hitMs);
                 XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
                 XrFrameState fs{XR_TYPE_FRAME_STATE};
                 const auto w0 = std::chrono::steady_clock::now();
@@ -1888,12 +1893,16 @@ int main(int argc, char** argv) {
                 }
                 waitedNs += std::chrono::nanoseconds(std::chrono::steady_clock::now() - w0).count();
                 waits++;
+                const int64_t start = std::chrono::steady_clock::now().time_since_epoch().count();
+                starts++;
+                if (lastStart && std::llabs(start - lastStart - g_periodNs) > 1500000) unevenStarts++;
+                lastStart = start;
                 if (prev) {
                     if (fs.predictedDisplayTime <= prev) back++;
                     minStep = std::min<int64_t>(minStep, fs.predictedDisplayTime - prev);
                 }
                 prev = fs.predictedDisplayTime;
-                Sleep(2);
+                Sleep(workMs);
                 std::lock_guard lock(m);
                 queue.push_back(prev);
                 cv.notify_all();
@@ -1952,16 +1961,45 @@ int main(int argc, char** argv) {
         drawMs = 4;
         for (double w : {0.0, 1.0, 3.0, 6.0}) {
             set("max_wait_ms", w);
-            runFor(500, "max wait settles", 0);
+            runFor(2500, "wait settles", 60);
             char what[64];
-            snprintf(what, sizeof(what), "wait at most %.0f ms", w);
+            snprintf(what, sizeof(what), "wait %.0f ms", w);
             const double avg = avgWait(2000, what, 68);
             CHECK(std::fabs(avg - w) < 0.6, "loop: waited %.2f ms, not %.0f", avg, w);
         }
+        // The wait absorbs late calls: frames still start on the beat.
+        auto uneven = [&](int ms, const char* what) {
+            starts = unevenStarts = 0;
+            runFor(ms, what, 60);
+            const double pct = 100.0 * unevenStarts / std::max<int>(1, starts);
+            printf("loop     %.1f%% uneven starts\n", pct);
+            return pct;
+        };
+        hitMs = 4;
+        hitEvery = 10;
+        set("max_wait_ms", 0);
+        runFor(1000, "late calls, settles", 60);
+        const double without = uneven(4000, "every 10th call 4 ms late, no wait");
+        set("max_wait_ms", 7);
+        runFor(2500, "late calls, settles", 60);
+        const double with = uneven(4000, "every 10th call 4 ms late, 7 ms");
+        CHECK(without > 5 && with < 2, "loop: late calls aren't absorbed (%.1f%% uneven, %.1f%% without a wait)", with, without);
+        hitMs = 11;  // later than the wait: the beat must come back
+        hitEvery = 150;
+        runFor(6000, "now and then 11 ms late, 7 ms", 60);
+        hitEvery = 0;
+        runFor(2000, "late calls over", 65);
+        const double backTo = avgWait(1500, "7 ms again", 68);
+        CHECK(std::fabs(backTo - 7) < 0.8, "loop: the wait didn't come back (%.2f ms, not 7)", backTo);
+        // More wait than the app's own work leaves room for: the frame rate must hold.
+        set("max_wait_ms", 10);
+        workMs = 7;
+        avgWait(12000, "10 ms asked for, 7 ms of work", 68);
+        workMs = 2;
         set("max_wait_ms", 0);
         set("max_wait_auto", 1);
-        runFor(24000, "auto wait grows, 4 ms", 65);
-        CHECK(avgWait(2000, "auto wait, 4 ms", 68) > 2, "loop: the auto wait didn't grow");
+        runFor(12000, "auto wait grows, 4 ms", 65);
+        CHECK(avgWait(2000, "auto wait, 4 ms", 68) > 5, "loop: the auto wait didn't grow");
         drawMs = 12;
         runFor(14000, "auto wait, 12 ms", 65);
         {
@@ -1987,6 +2025,9 @@ int main(int argc, char** argv) {
         drawMs = 16;  // every frame too late
         runFor(4000, "auto wait, frames too late", 30);
         CHECK(avgWait(1000, "auto wait, too late", 30) < 0.5, "loop: the auto wait didn't go when frames came late");
+        drawMs = 4;  // and back at once, with no climb from the bottom
+        runFor(4000, "auto wait, in time again", 60);
+        CHECK(avgWait(1000, "auto wait, in time again", 68) > 5, "loop: the auto wait didn't come back after an overload");
         set("max_wait_auto", 0);
         set("return_immediately", 0);
         g_rtSteady = false;

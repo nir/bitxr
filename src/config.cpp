@@ -164,6 +164,12 @@ Config loadConfig() {
     cfg.pacingReturnNow = readString(file, L"return_immediately", "0", L"pacing") != "0";
     cfg.pacingMaxWaitMs = std::clamp((float)atof(readString(file, L"max_wait_ms", "0", L"pacing").c_str()), 0.0f, 10.0f);
     cfg.pacingMaxWaitAuto = readString(file, L"max_wait_auto", "0", L"pacing") != "0";
+    cfg.pacingAutoFall =
+        std::clamp((float)atof(readString(file, L"auto_fall_percent", "90", L"pacing").c_str()), 10.0f, 99.0f) / 100;
+    cfg.pacingAutoClimbMs =
+        std::clamp((float)atof(readString(file, L"auto_climb_ms", "0.5", L"pacing").c_str()), 0.05f, 5.0f);
+    cfg.pacingAutoRetrySec =
+        std::clamp((float)atof(readString(file, L"auto_retry_sec", "60", L"pacing").c_str()), 2.0f, 3600.0f);
     if (readString(file, L"shifts", "0", L"pacing") != "0") {
         cfg.pacingWaitShiftMs =
             std::clamp((float)atof(readString(file, L"wait_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);

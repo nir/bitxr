@@ -41,14 +41,9 @@ void WaitShift::setMaxWait(float ms, bool automatic) {
     if (!std::isfinite(ms)) ms = 0;
     ms = std::clamp(ms, 0.0f, 10.0f);
     const bool changed = m_maxWait.exchange(ms) != ms, autoChanged = m_auto.exchange(automatic) != automatic;
-    if (autoChanged && automatic) {  // start over, from no wait up
+    if (autoChanged && automatic) {  // start over
         std::lock_guard lock(m_mutex);
-        m_autoWait = 0;
-        m_autoHold = 0;
-        m_autoHoldNext = 3;
-        m_autoBad = false;
-        m_autoClean = 0;
-        m_autoLastEnd = 0;
+        autoReset();
         if (!m_shm)  // kept until the process ends
             if (HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(AutoWaitShared),
                                               kAutoWaitShmName))
@@ -56,6 +51,24 @@ void WaitShift::setMaxWait(float ms, bool automatic) {
     }
     if (autoChanged || (changed && !automatic))
         logf("pacing: longest wait in xrWaitFrame: %s", automatic ? "auto" : (std::to_string(ms).substr(0, 4) + " ms").c_str());
+}
+
+void WaitShift::setAuto(float fall, float climbMs, float retrySec) {
+    const bool a = m_fall.exchange(fall) != fall, b = m_climb.exchange(climbMs) != climbMs,
+               c = m_retrySec.exchange(retrySec) != retrySec;
+    if (a || b || c)
+        logf("pacing: auto wait falls to %.0f%%, climbs %.2f ms every 2 s, tries more after %.0f s", fall * 100, climbMs,
+             retrySec);
+}
+
+void WaitShift::autoReset() {
+    m_autoWait = 5;
+    m_settled = m_settledBefore = 5;
+    m_limit = m_limitBefore = 0;
+    m_badRow = m_goodRow = 0;
+    m_dip = m_probing = false;
+    m_retryTimes = 1;
+    m_autoLastEnd = 0;
 }
 
 float WaitShift::maxWaitNow() const {
@@ -71,12 +84,12 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
     m_autoLastEnd = now;
     m_autoLastDisplay = display;
     if (m_shm && immediate() && m_auto) {
-        m_shm->waitMs = m_autoWait;
+        m_shm->waitMs = m_beat ? std::clamp(float(level()), 0.0f, 10.0f) : 0.0f;  // what DCS really waits
         m_shm->updatedMs = GetTickCount64();
     }
     if (!immediate() || !m_auto || !lastEnd || double(now - lastEnd) > 0.1 * double(m_freq)) {
         // Off, or the app stopped for a while (loading, a menu): that says nothing about the wait.
-        m_spareN = m_lateEnds = m_missed = m_uneven = m_led = 0;
+        m_spareN = m_lateEnds = m_missed = m_uneven = m_led = m_short = 0;
         return;
     }
     const double period = double(m_last.predictedDisplayPeriod);
@@ -85,66 +98,208 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
     const int64_t r1 = m_releaseQpc[k % 16], r0 = m_releaseQpc[(k - 1) % 16];
     if (r0 && r1 && std::fabs(double(r1 - r0) * 1000.0 / double(m_freq) - period / 1e6) > 1.0) m_uneven++;
     if (m_runtimeLed[k % 16]) m_led++;
+    if (m_noTime) m_short++;
     m_spare[m_spareN++] = float(spareMs);
-    // The full 2 s, or at once when refreshes are missed.
-    if (m_spareN == kAutoFrames || m_missed >= 2) autoStep(now);
+    if (m_spareN == kAutoFrames) autoStep(now);
 }
 
-// What counts is how the frames start and whether a refresh is missed. An
-// xrEndFrame a few ms after the runtime was ready does no harm by itself: the
-// frame is still shown some 40 ms later (seen in DCS with VD). But frames that
-// come late most of the time mean the GPU or the app is nearly at its limit.
-// Then any wait, even 1 ms, makes the starts uneven, and no wait mostly doesn't
-// (DCS: GPU above 92% of the frame). So trouble that isn't slight, or that goes
-// on, ends the wait at once instead of step by step.
+// One check, about every 2 s. What counts is how evenly the frames start and
+// whether a refresh is missed. An xrEndFrame a few ms after the runtime was
+// ready does no harm by itself: the frame is still shown some 40 ms later (seen
+// in DCS with VD).
+//   One bad check can be chance: in DCS about 8 in 100 are bad with no wait at
+// all. Two in a row mean trouble. The first two falls are small and are
+// remembered as the limit. If the trouble goes on, the wait is halved until it
+// stops, and comes straight back afterwards. If it goes on with next to no wait,
+// the wait wasn't the cause, and the limit is the one from before.
 void WaitShift::autoStep(int64_t now) {
     const int n = m_spareN;
     std::sort(m_spare, m_spare + n);
-    const double typical = m_spare[n / 2];
     const float old = m_autoWait;
+    const double fall = m_fall, climb = m_climb, usual = m_beat ? level() : 0;
     double w = old;
+    const char* what = "steady";
     const char* why = nullptr;
     if (m_missed) why = "missed refresh";
     else if (m_uneven * 100 > 3 * n) why = "uneven start rhythm";
-    else if (m_led * 20 > n) why = "the runtime was ready before the wait was over";  // its rhythm, not a steady one
-    if (why) {
-        if (old > 0) {
-            w = m_missed >= 2 || m_uneven * 10 > n || m_autoBad ? 0 : old / 2;
-            // A while before it tries more again: longer if this happens often.
-            m_autoHold = m_autoHoldNext;
-            m_autoHoldNext = std::min(m_autoHoldNext * 2, 15);
-        } else {
-            m_autoHold = 1;  // with no wait at all, the wait wasn't the cause
+    else if (m_led * 20 > n) why = "the runtime was ready before the wait was over";
+    if (m_short * 4 > n) {
+        // No time in hand (the GPU is nearly full): beat() has taken the wait
+        // away already, so this says nothing about the wait.
+        what = "no time in hand, no wait for now";
+    } else if (why) {
+        m_goodRow = 0;
+        m_badRow++;
+        what = "bad check";
+        if (m_badRow == 2 && !m_dip) {
+            m_settledBefore = m_settled;
+            m_limitBefore = m_limit;
         }
-        m_autoBad = true;
-        m_autoClean = 0;
+        if (m_dip || m_badRow >= 4) {
+            if (old < 1) {
+                m_settled = m_settledBefore;
+                m_limit = m_limitBefore;
+                w = 0;
+                what = "trouble without a wait too";
+            } else {
+                w = old / 2;
+                what = "trouble goes on";
+            }
+            m_dip = true;
+        } else if (m_badRow >= 2) {
+            m_limit = old;
+            // Trying more failed: back to what worked. Else a little less.
+            w = m_probing && m_badRow == 2 ? std::min(m_settled, old * fall) : old * fall;
+            m_retryTimes = m_probing ? std::min(m_retryTimes * 2, 8.0) : m_retryTimes;
+            m_settled = w;
+            m_limitAt = now;
+            m_probing = false;
+            what = "fell";
+        }
     } else {
-        m_autoBad = false;
-        if (++m_autoClean >= 15) {  // 30 s without trouble
-            m_autoHoldNext = std::max(3, m_autoHoldNext / 2);
-            m_autoClean = 0;
-        }
-        if (typical < 0 && old > 0) {
-            w -= 1.0;
-            why = "most frames came late";
-        } else if (m_autoHold > 0) {
-            m_autoHold--;
-        } else if (typical > 1) {
-            w += typical > 3 ? 1.0 : 0.5;
+        m_badRow = 0;
+        m_goodRow++;
+        if (m_dip) {
+            if (m_goodRow >= 2) {
+                w = m_settled;
+                m_dip = false;
+                what = "back after trouble";
+            }
+        } else if (m_limit > 0 && !m_probing &&
+                   double(now - m_limitAt) < m_retrySec * m_retryTimes * double(m_freq)) {
+            what = "settled";
+        } else if (usual < old - 1) {
+            what = "can't wait longer";  // DCS's own work fills the rest of the frame
+        } else if (old < 10) {
+            m_probing = m_limit > 0;
+            w = old + climb;
+            what = "climbs";
+            if (m_probing && old > m_limit) {  // more than the old limit, and fine
+                m_limit = 0;
+                m_probing = false;
+                m_retryTimes = 1;
+            }
+            if (!m_probing) m_settled = std::min(w, 10.0);
+        } else {
+            m_settled = old;
+            m_limit = 0;
+            m_probing = false;
         }
     }
     w = std::clamp(w, 0.0, 10.0);
     m_autoWait = float(w);
-    // Every drop, else every 10 s.
-    if (w < old || now - m_autoLogged > 10 * m_freq) {
-        logf("pacing: auto wait %.1f ms (was %.1f%s%s); over %d frames: %d uneven starts, %d missed refreshes, the "
-             "runtime ready first %d times; time in hand at xrEndFrame %.1f ms median, %.1f ms for the slowest 5%%, %d "
-             "too late",
-             w, old, why ? ": " : "", why ? why : "", n, m_uneven, m_missed, m_led, m_spare[n / 2], m_spare[n / 20],
-             m_lateEnds);
+    // Every bad check and fall, else every 10 s.
+    if (why || w < old || now - m_autoLogged > 10 * m_freq) {
+        logf("pacing: auto wait %.1f ms (was %.1f, really %.1f; %s%s%s; limit %.1f); over %d frames: %d uneven starts, %d "
+             "missed refreshes, the runtime ready first %d times; time in hand at xrEndFrame %.1f ms median, %.1f ms for "
+             "the slowest 5%%, %d too late",
+             w, old, usual, what, why ? ": " : "", why ? why : "", m_limit, n, m_uneven, m_missed, m_led, m_spare[n / 2],
+             m_spare[n / 20], m_lateEnds);
         m_autoLogged = now;
     }
-    m_spareN = m_lateEnds = m_missed = m_uneven = m_led = 0;
+    m_spareN = m_lateEnds = m_missed = m_uneven = m_led = m_short = 0;
+}
+
+double WaitShift::level() const {
+    if (!m_levelN) return 0;
+    float v[kLevels];
+    std::copy(m_levels, m_levels + m_levelN, v);
+    std::nth_element(v, v + m_levelN / 2, v + m_levelN);
+    return v[m_levelN / 2];
+}
+
+// The app called xrWaitFrame: when to let it go. Frames start one refresh apart,
+// on the beat. The time from the call to the beat is a buffer: late calls use it
+// up, and it is full again as soon as calls are back on time.
+//   The beat is moved by at most 0.1 ms a frame (0.2 ms earlier), too little to
+// see, until the usual (median) wait is the one asked for. That also keeps it in
+// step with the headset, whose rhythm the app's calls follow. The app's calls can
+// also follow the beat instead, if its work fills the frame; then the time in
+// hand at xrEndFrame says where the headset is: the beat never moves later with
+// less than 1 ms of it, and moves earlier with none, until there is no wait left.
+int64_t WaitShift::beat(int64_t called) {
+    const double perMs = double(m_freq) / 1000.0, want = maxWaitNow();
+    const int64_t period = int64_t(double(m_last.predictedDisplayPeriod) * double(m_freq) / 1e9);
+    if (m_spareAvg < 0) m_noTime = true;
+    else if (m_spareAvg > 1) m_noTime = false;
+    auto shiftLevels = [&](double ms) {
+        for (int i = 0; i < m_levelN; i++) m_levels[i] += float(ms);
+    };
+    auto add = [&](double ms) {
+        m_levels[m_levelAt] = float(ms);
+        m_levelAt = (m_levelAt + 1) % kLevels;
+        m_levelN = std::min(m_levelN + 1, kLevels);
+        m_beats++;
+        m_levelSum += ms;
+    };
+    if (!m_beat || called - m_beat > 3 * period || m_beat - called > period) {
+        // Start with no wait, and build it up from here.
+        m_levelN = m_levelAt = m_lateRow = 0;
+        m_beat = 0;
+        if (want <= 0 || m_noTime || period <= 0) return called;
+        m_beat = called;
+        add(0);
+        return called;
+    }
+    const double target = m_noTime ? 0 : want;
+    double usual = level();
+    if (target <= 0 && usual <= 0.1) {
+        m_beat = 0;
+        return called;
+    }
+    int64_t next = m_beat + period;
+    double slide = 0;
+    if (usual < target - 0.05 && m_spareAvg > 1) slide = std::min(0.1, target - usual);
+    if (usual > target + 0.05) slide = -std::min(0.2, usual - target);
+    next += int64_t(slide * perMs);
+    shiftLevels(slide);
+    usual += slide;
+
+    double left = double(next - called) / perMs;  // until the beat
+    const double late = usual - left;
+    if (late > 1) {
+        m_lateCalls++;
+        m_lateRow++;
+        m_lateSum += late;
+        m_lateMax = std::max(m_lateMax, late);
+    } else if (m_lateRow) {
+        m_lateRuns++;
+        m_lateRunFrames += m_lateRow;
+        m_lateRow = 0;
+    }
+    if (left < 0) {
+        m_broken++;
+        // Later than the beat. If the next beat is no further off than usual, the
+        // app has skipped a whole refresh: wait for that one. Else start now, and
+        // the beat goes on from here.
+        double toNext = left;
+        int64_t at = next;
+        while (toNext < 0) {
+            toNext += double(period) / perMs;
+            at += period;
+        }
+        if (m_noTime) {
+            // Falling behind for good: no wait, and the buffer empties.
+            next = called;
+            left = 0;
+        } else if (toNext <= usual + 1) {
+            next = at;
+            left = toNext;
+        } else {
+            shiftLevels(-left);
+            next = called;
+            left = 0;
+        }
+    }
+    const double most = std::max(want, usual) + 3;  // a call far too early
+    if (left > most) {
+        shiftLevels(most - left);
+        left = most;
+        next = called + int64_t(most * perMs);
+    }
+    m_beat = next;
+    add(left);
+    return next;
 }
 
 std::string WaitShift::mode() const {
@@ -152,7 +307,7 @@ std::string WaitShift::mode() const {
     if (immediate()) {
         const float w = maxWaitNow();
         if (w <= 0 && !m_auto) return "return immediately";
-        snprintf(b, sizeof(b), "wait at most %.1f ms%s", w, m_auto ? " (auto)" : "");
+        snprintf(b, sizeof(b), "wait %.1f ms%s", w, m_auto ? " (auto)" : "");
         return b;
     }
     snprintf(b, sizeof(b), "wait shift %+.1f ms", ms());
@@ -258,6 +413,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     m_releaseQpc[k % 16] = 0;
     m_runtimeLed[k % 16] = false;
     m_callQpc[k % 16] = called;
+    if (!now0) m_beat = 0;
 
     if (!earlier && k > m_endSent + 2 && isEarly(k - 1)) {
         // Back to normal with the app two or more frames ahead: let it hand them
@@ -319,9 +475,8 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         // It has all it needs for that, so this can't lock up.
         if (k > m_endSent + 2)
             m_cv.wait_for(lock, std::chrono::seconds(1), [&] { return m_tok != kRunning; });
-        const float limit = maxWaitNow();
-        if (limit > 0) {  // or until the runtime lets this very frame go
-            const int64_t until = called + int64_t(double(limit) * double(m_freq) / 1000.0);
+        const int64_t until = beat(called);
+        if (until > called) {  // or until the runtime lets this very frame go
             lock.unlock();
             napUntil(until, k);
             lock.lock();
@@ -462,7 +617,9 @@ WaitShift::End WaitShift::beforeEnd(BeginFn next, const std::function<void()>& b
         if (XR_FAILED(res)) e.res = res;
     }
     e.display = m_tokState.predictedDisplayTime;
-    autoFrame(k, double(m_doneQpc - t0) * 1000.0 / double(m_freq), e.display, qpcNow());
+    const double spare = double(m_doneQpc - t0) * 1000.0 / double(m_freq);
+    m_spareAvg += (std::clamp(spare, -10.0, 10.0) - m_spareAvg) / 8;  // one very late frame counts no more than 10 ms
+    autoFrame(k, spare, e.display, qpcNow());
     const Given& g = m_given[k % 16];
     m_handed++;
     if (g.display && std::llabs(g.display - e.display) > 1000000) m_off++;
@@ -492,6 +649,9 @@ void WaitShift::drain() {
     m_direct = false;
     m_haveLast = false;
     m_autoLastEnd = 0;
+    m_beat = 0;
+    m_spareAvg = 5;
+    m_noTime = false;
     m_beginSeq = m_endSeq = m_endSent = m_waitSeq;
 }
 
@@ -522,10 +682,17 @@ void WaitShift::maybeLog(int64_t now) {
                  "held %d times; xrEndFrame waited for the runtime %d times, %.1f ms on average; %d not handed in",
                  mode().c_str(), m_earlyN, m_headMs / m_earlyN, m_off, m_handed, m_heldN, m_endWaits,
                  m_endWaits ? m_endWaitMs / m_endWaits : 0.0, m_drops);
+        if (m_beats)
+            logf("pacing: steady beat these 10 s: %d frames, %.1f ms wait on average; %d calls came more than 1 ms late "
+                 "(%.1f ms on average, %.1f at most); %d came after the beat; back on time after %.1f frames on average",
+                 m_beats, m_levelSum / m_beats, m_lateCalls, m_lateCalls ? m_lateSum / m_lateCalls : 0.0, m_lateMax,
+                 m_broken, m_lateRuns ? double(m_lateRunFrames) / m_lateRuns : 0.0);
     }
     m_windowStart = now;
     m_frames = m_late = m_earlyN = m_heldN = m_endWaits = m_off = m_handed = m_drops = 0;
     m_lateMs = m_endWaitMs = m_headMs = 0;
+    m_beats = m_lateCalls = m_broken = m_lateRuns = m_lateRunFrames = 0;
+    m_lateSum = m_lateMax = m_levelSum = 0;
 }
 
 }  // namespace bitxr

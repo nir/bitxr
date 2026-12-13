@@ -173,6 +173,22 @@ adaptive_quiet_sec=1
 ; the settings app's badge shows SSAO OFF. Needs ssao_foveate=1, ssao_off=0.
 adaptive_ssao_off=1
 
+; -------------------------------------------------------------- frame pacing
+; Experimental. The switches are on the app's Pacing page. The three values
+; below are only for its "Find the best wait automatically", and are live: save
+; this file while DCS runs and they count from then on.
+[pacing]
+; When frames start unevenly, the wait falls to this percent of itself. Lower is
+; safer, but adds more delay after each fall. 10 to 99.
+auto_fall_percent=90
+; How much longer the wait gets every 2 seconds while all is well, in ms. More
+; finds the best wait sooner, but overshoots more. 0.05 to 5.
+auto_climb_ms=0.5
+; After a fall the wait stays put for this many seconds before it tries a longer
+; one again. If that fails too, it waits twice as long before the next try (up to
+; 8 times this). 2 to 3600.
+auto_retry_sec=60
+
 ; -------------------------------------------------------------- push-to-talk
 ; For SRS, which can't see VR controllers. Its settings are NOT read from this
 ; file but from push-to-talk.ini next to it, which installs leave alone. The app

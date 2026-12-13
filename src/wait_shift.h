@@ -29,14 +29,14 @@
 // earlier, but the app's xrWaitFrame returns at once, with no guess of when the
 // runtime would return. Only an app that already has two frames open waits, for
 // the runtime to let the first of them go.
-//   With [pacing] max_wait_ms the app's xrWaitFrame returns that long after the
-// app called it, or as soon as the runtime lets the frame go: less latency, and
-// less time in hand for a slow frame.
-//   With [pacing] max_wait_auto=1 BitXR picks that wait (autoStep): it grows by
-// 0.5 or 1 ms every 2 s while the app's frames start in a steady rhythm, no
-// refresh is missed and frames have time in hand. It halves, or ends, as soon
-// as that stops, or when the runtime is often ready before the wait is over
-// (then the app starts in the runtime's uneven rhythm).
+//   With [pacing] max_wait_ms the app's xrWaitFrame waits about that long: less
+// latency, and less time in hand for a slow frame. It doesn't wait a fixed time
+// after each call but for a steady beat, one refresh after the last one (beat()).
+// So the wait is a buffer: a call that comes 3 ms late waits 3 ms less, and the
+// frame still starts on the beat. It ends early if the runtime lets the frame go.
+//   With [pacing] max_wait_auto=1 BitXR picks that wait (autoStep): it climbs
+// until frames start unevenly in two checks in a row, falls a little, remembers
+// that limit, and tries more again only after a while.
 //
 // 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
 // shift that takes a frame or so: until the runtime has everything it needs to
@@ -67,6 +67,9 @@ public:
     float ms() const { return m_ms.load(std::memory_order_relaxed); }
     void setImmediate(bool on);
     void setMaxWait(float ms, bool automatic);  // with setImmediate; ms clamped to 0..10
+    // For the automatic wait: falls to this share of itself, climbs this many ms
+    // every 2 s, and tries more than the last limit after this many seconds.
+    void setAuto(float fall, float climbMs, float retrySec);
     // The longest wait now in force, for the settings app; < 0: no limit (the runtime decides).
     float maxWaitNow() const;
 
@@ -105,6 +108,9 @@ private:
     std::string mode() const;  // for the log
     void autoFrame(uint64_t frame, double spareMs, int64_t display, int64_t now);  // m_mutex held
     void autoStep(int64_t now);                                                     // m_mutex held
+    void autoReset();                                                               // m_mutex held
+    int64_t beat(int64_t called);  // when to let the app go (QPC); m_mutex held
+    double level() const;          // the usual wait until the beat, ms; m_mutex held
     bool isEarly(uint64_t frame) const { return m_early[frame % 16] == frame; }
 
     std::atomic<float> m_ms{0};
@@ -112,6 +118,7 @@ private:
     std::atomic<float> m_maxWait{0};   // set by hand
     std::atomic<bool> m_auto{false};
     std::atomic<float> m_autoWait{0};  // picked by autoStep
+    std::atomic<float> m_fall{0.9f}, m_climb{0.5f}, m_retrySec{60};
     int64_t m_freq = 0;
 
     std::mutex m_mutex;
@@ -156,9 +163,26 @@ private:
     // autoFrame: the frames since the last step (about 2 s).
     static constexpr int kAutoFrames = 144;
     float m_spare[kAutoFrames] = {};
-    int m_spareN = 0, m_lateEnds = 0, m_missed = 0, m_uneven = 0, m_led = 0;
-    int m_autoHold = 0, m_autoHoldNext = 3, m_autoClean = 0;  // in steps
-    bool m_autoBad = false;  // the last step found trouble
+    int m_spareN = 0, m_lateEnds = 0, m_missed = 0, m_uneven = 0, m_led = 0, m_short = 0;
+    int m_badRow = 0, m_goodRow = 0;         // steps in a row with and without trouble
+    double m_settled = 0;                    // the wait to come back to after a dip
+    double m_limit = 0;                      // the wait that was too long last time; 0 = none known
+    double m_settledBefore = 0, m_limitBefore = 0;  // before the trouble now going on
+    bool m_dip = false, m_probing = false;   // below m_settled for now; trying more than it
+    int64_t m_limitAt = 0;                   // when the limit was last found
+    double m_retryTimes = 1;                 // doubles each time trying more fails
+
+    // beat(): when the last frame was due to start, and how long before its beat
+    // each of the last calls came (as if the beat had always been where it is now).
+    static constexpr int kLevels = 36;
+    int64_t m_beat = 0;  // 0: no beat, frames start at once
+    float m_levels[kLevels] = {};
+    int m_levelN = 0, m_levelAt = 0;
+    double m_spareAvg = 5;   // time in hand at xrEndFrame, over the last 8 frames or so
+    bool m_noTime = false;   // that ran out: no wait until it is back
+    // For the log: calls that came more than 1 ms later than usual.
+    int m_beats = 0, m_lateCalls = 0, m_broken = 0, m_lateRow = 0, m_lateRuns = 0, m_lateRunFrames = 0;
+    double m_lateSum = 0, m_lateMax = 0, m_levelSum = 0;
     int64_t m_autoLastEnd = 0, m_autoLastDisplay = 0, m_autoLogged = 0;
     int64_t m_doneQpc = 0;         // when the worker's last xrWaitFrame returned
     int64_t m_releaseQpc[16] = {};  // by frame number % 16: when the app was let go
