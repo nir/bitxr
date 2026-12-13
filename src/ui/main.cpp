@@ -665,6 +665,7 @@ void writeIni(App& a) {
     if (c.pacingOn != disk.pacingOn) writeKey(L"pacing", L"on", c.pacingOn ? "1" : "0");
     if (c.pacingLive != disk.pacingLive) writeKey(L"pacing", L"live", c.pacingLive ? "1" : "0");
     if (c.pacingRecord != disk.pacingRecord) writeKey(L"pacing", L"record", c.pacingRecord ? "1" : "0");
+    if (c.pacingTrace != disk.pacingTrace) writeKey(L"pacing", L"trace", c.pacingTrace ? "1" : "0");
     if (std::fabs(c.pacingWaitShiftMs - disk.pacingWaitShiftMs) > 1e-4f)
         writeKey(L"pacing", L"wait_shift_ms", fmt("%.1f", c.pacingWaitShiftMs));
     if (std::fabs(c.pacingDisplayShiftMs - disk.pacingDisplayShiftMs) > 1e-4f)
@@ -1363,8 +1364,8 @@ void pagePacing(App& a, float width) {
         a.pending = true;
     }
     softText("Test only. Lets DCS start each frame this much later (+) or earlier (-) than the headset tells it to. "
-             "Earlier: DCS gets the display time it would most likely get. 0 is normal. Works without measuring; "
-             "the log notes what it did every 10 seconds.");
+             "Earlier: DCS gets VD's previous display time plus one refresh, and waits for VD at the end of the frame "
+             "instead of at the start. 0 is normal. Works without measuring.");
     ImGui::Dummy(ImVec2(0, S(8)));
     if (sliderRow(a, "Display shift", "", "##displayshift", &c.pacingDisplayShiftMs, -10.0f, 10.0f, "%+.1f ms",
                   inner, layerOn)) {
@@ -1383,6 +1384,16 @@ void pagePacing(App& a, float width) {
         c.pacingRecord = !c.pacingRecord;
         writeIni(a);
         a.status = c.pacingRecord ? "Recording every frame." : "Recording stopped.";
+    }
+    divider(inner);
+    if (switchRow("##pacingtrace", "Trace DCS's OpenXR calls",
+                  "Every call DCS makes to the headset's software, with its thread and how long it took, to a "
+                  "trace-<date>.csv file in the BitXR folder: 300 frames right away, then 300 every 30 seconds. A "
+                  "summary goes to the log.",
+                  c.pacingTrace, inner, layerOn)) {
+        c.pacingTrace = !c.pacingTrace;
+        writeIni(a);
+        a.status = c.pacingTrace ? "Tracing DCS's OpenXR calls." : "Tracing stopped.";
     }
     divider(inner);
     if (switchRow("##pacinglive", "Show live stats",

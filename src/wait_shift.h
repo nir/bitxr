@@ -5,17 +5,26 @@
 // Later (> 0): after the runtime releases the app, hold it that much longer.
 // The display time stays the runtime's.
 //
-// Earlier (< 0): the runtime's xrWaitFrame runs on a worker thread, and the
-// app is let go at (the runtime's previous release + one period + shift), or
-// as soon as the runtime releases, whichever comes first. A frame let go early
-// gets the display time the runtime is expected to give (the previous one plus
-// one period). OpenXR needs the runtime's xrWaitFrame done before its
-// xrBeginFrame, so if it isn't yet, the app's xrBeginFrame returns at once and
-// is handed to the runtime at xrEndFrame, which waits for the runtime's
-// xrWaitFrame if it must; then the runtime gets xrBeginFrame and xrEndFrame in
-// order, with the runtime's own display time.
+// Earlier (< 0): the app's xrWaitFrame never waits for the runtime. It returns
+// at (the runtime's last release + one period per frame since + shift). The
+// display time it returns is the runtime's last one + one period per frame
+// since. The runtime's own calls run in an order that can't lock up, the one
+// OpenXR Toolkit's turbo mode uses:
+//   - the runtime's xrWaitFrame for a frame starts, on a worker thread, only
+//     once the frame before it has been handed in (xrBeginFrame and xrEndFrame
+//     both sent), so the runtime never waits for anything the app still has to
+//     do;
+//   - the app's xrBeginFrame goes on to the runtime if that wait is done, else
+//     it is held until the app's xrEndFrame;
+//   - the app's xrEndFrame waits for the runtime's xrWaitFrame (at most a
+//     second: then the frame is dropped and the app carries on), and hands the
+//     frame in with the runtime's own display time.
+// So the app waits at the end of its frame instead of at the start, and can't
+// run faster than the runtime lets frames through.
 //
-// 0: xrWaitFrame goes straight to the runtime, as without this.
+// 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
+// shift that takes a frame or so: until the runtime has everything it needs to
+// return, frames are still let go without waiting for it.
 //
 // A summary goes to the log every 10 seconds while the shift isn't 0.
 
@@ -24,8 +33,9 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
-#include <thread>
+#include <string>
 
 namespace bitxr {
 
@@ -38,26 +48,38 @@ public:
     void setMs(float ms);  // clamped to -10..10
     float ms() const { return m_ms.load(std::memory_order_relaxed); }
 
-    // In place of the runtime's xrWaitFrame. *releaseQpc: when the app was let go.
+    // In place of the runtime's xrWaitFrame. *releaseQpc: when the app was let
+    // go. *guessed: the display time is BitXR's, not the runtime's.
     XrResult wait(WaitFn next, XrSession session, const XrFrameWaitInfo* info, XrFrameState* state,
-                  int64_t* releaseQpc);
-    // In place of the runtime's xrBeginFrame: held back if this frame's
-    // runtime xrWaitFrame still runs on the worker.
+                  int64_t* releaseQpc, bool* guessed);
+    // In place of the runtime's xrBeginFrame.
     XrResult begin(BeginFn next, XrSession session, const XrFrameBeginInfo* info);
-    // Before the runtime's xrEndFrame: a held-back xrBeginFrame goes to the
-    // runtime now, after waiting for its xrWaitFrame.
-    XrResult beforeEnd(BeginFn next);
-    // The display time to hand the runtime at xrEndFrame for the app's one.
-    int64_t displayFor(int64_t appDisplay);
-    // Waits for the worker; before xrDestroySession.
+
+    struct End {
+        bool early = false;      // the frame went through the worker: use `display`
+        bool drop = false;       // the runtime didn't let the frame through in time: don't hand it in
+        int64_t display = 0;     // the runtime's display time for it
+        XrResult res = XR_SUCCESS;  // a failure the app must get instead of xrEndFrame's result
+    };
+    // Is the frame now being handed in one that went through the worker?
+    bool endingEarlyFrame();
+    // Before the runtime's xrEndFrame. beforeBlocking runs if this has to wait.
+    End beforeEnd(BeginFn next, const std::function<void()>& beforeBlocking);
+    // After the runtime's xrEndFrame (or instead of it, for a dropped frame).
+    void afterEnd();
+    // Waits for the worker (at most 2 s) and starts over; when the session ends.
     void drain();
+    // One line for the freeze report.
+    std::string describe();
 
 private:
     WaitShift() = default;
     void worker();
-    void napUntil(int64_t deadline, bool untilDone);  // untilDone: stop once the worker is done
-    void maybeLog(int64_t now);  // m_mutex held
-    XrResult sendDeferred(BeginFn next);  // next null: the one begin() got
+    void startWait(uint64_t frame);                         // m_mutex held, m_tok == kNone
+    void napUntil(int64_t deadline, uint64_t untilFrame);   // or until the runtime lets that frame go
+    void guess(int64_t now, uint64_t frame, int64_t* steps);  // m_mutex held
+    void maybeLog(int64_t now);                             // m_mutex held
+    bool isEarly(uint64_t frame) const { return m_early[frame % 16] == frame; }
 
     std::atomic<float> m_ms{0};
     int64_t m_freq = 0;
@@ -66,51 +88,43 @@ private:
     std::condition_variable m_cv;
     bool m_started = false;  // the worker thread
 
-    // The job for the worker: one runtime xrWaitFrame at a time.
+    // The app's frames, counted from 1: let go, begun, ended, and handed in.
+    uint64_t m_waitSeq = 0, m_beginSeq = 0, m_endSeq = 0, m_endSent = 0;
+    uint64_t m_early[16] = {};  // the frames that go through the worker, by number % 16
+
+    // The one runtime frame the worker has open: none, its xrWaitFrame running,
+    // or done and not handed in yet.
+    enum Tok { kNone, kRunning, kDone };
+    Tok m_tok = kNone;
+    uint64_t m_tokFrame = 0;
+    XrFrameState m_tokState{XR_TYPE_FRAME_STATE};
+    XrResult m_tokRes = XR_SUCCESS;
+    bool m_tokBegun = false;                  // its xrBeginFrame went to the runtime
+    std::atomic<uint64_t> m_doneFrame{0};     // the last frame whose wait is done
     bool m_job = false;
-    std::atomic<bool> m_busy{false};
     WaitFn m_next = nullptr;
     XrSession m_session = XR_NULL_HANDLE;
-    XrFrameWaitInfo m_info{XR_TYPE_FRAME_WAIT_INFO};
-    bool m_hasInfo = false;
-    XrFrameState m_state{XR_TYPE_FRAME_STATE};
-    XrResult m_res = XR_SUCCESS;
-    uint64_t m_jobSeq = 0;
+    bool m_direct = false;  // the worker's xrWaitFrame failed: let the app see the runtime's own answer
 
-    // Frames the app was let go, and frames whose runtime xrWaitFrame is done
-    // (counted the same way: frame k's runtime xrBeginFrame needs done >= k).
-    uint64_t m_waitSeq = 0, m_doneSeq = 0, m_beginSeq = 0;
-    XrResult m_beginRes[8] = {};  // by seq % 8: result for a frame let go early
+    // The app's xrBeginFrame held until its xrEndFrame.
+    bool m_held = false;
 
-    // The runtime's last release, for the next early release.
-    int64_t m_lastRelease = 0;
-    XrFrameState m_last{XR_TYPE_FRAME_STATE};
+    // The runtime's last release.
     bool m_haveLast = false;
+    XrFrameState m_last{XR_TYPE_FRAME_STATE};
+    int64_t m_lastRelease = 0;
+    uint64_t m_lastFrame = 0;
 
-    // A frame let go early, waiting for its runtime display time.
-    bool m_pending = false;
-    int64_t m_pendingDisplay = 0, m_pendingRelease = 0;
-    // An xrBeginFrame held back until xrEndFrame.
-    bool m_deferred = false;
-    uint64_t m_deferredSeq = 0;
-    XrSession m_deferredSession = XR_NULL_HANDLE;
-    XrFrameBeginInfo m_deferredInfo{XR_TYPE_FRAME_BEGIN_INFO};
-    bool m_deferredHasInfo = false;
-    BeginFn m_beginNext = nullptr;
-    XrResult m_sentRes = XR_SUCCESS;  // the held-back xrBeginFrame's result, once sent
-    std::mutex m_sendMutex;
-
-    struct Pair {
-        int64_t app = 0, runtime = 0;
+    // When each frame was let go and with which display time, for the summary.
+    struct Given {
+        int64_t qpc = 0, display = 0;
     };
-    Pair m_pairs[8];
-    int m_pairNext = 0;
+    Given m_given[16];
 
     // 10 s window.
     int64_t m_windowStart = 0;
-    int m_frames = 0, m_early = 0, m_runtimeFirst = 0, m_mismatch = 0, m_late = 0, m_deferredBegins = 0, m_endWaits = 0,
-        m_failed = 0;
-    double m_earlyMs = 0, m_lateMs = 0, m_endWaitMs = 0;
+    int m_frames = 0, m_late = 0, m_earlyN = 0, m_heldN = 0, m_endWaits = 0, m_off = 0, m_handed = 0, m_drops = 0;
+    double m_lateMs = 0, m_endWaitMs = 0, m_headMs = 0;
 };
 
 }  // namespace bitxr

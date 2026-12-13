@@ -22,7 +22,9 @@ void DisplayShift::setMs(float ms) {
     ms = std::clamp(ms, -10.0f, 10.0f);
     std::lock_guard lock(m_mutex);
     if (ms == m_ms) return;
-    m_ms = ms;
+    m_ms = ms + 0.0f;  // + 0: no "-0.0"
+    m_prevTick = INT64_MIN;
+    m_settle = 16;
     if (ms == 0)
         logf("pacing: display shift off; learning VD's clock again");
     else if (m_ready)
@@ -61,7 +63,28 @@ void DisplayShift::fit() {
     m_ready = true;
 }
 
-int64_t DisplayShift::onWait(int64_t vd, int64_t periodNs) {
+// The time DCS gets: at least half a refresh after the last one. The next frame
+// aims at its own refresh again, so one moved time doesn't shift the rest.
+int64_t DisplayShift::forward(int64_t vd, int64_t given) {
+    if (m_prevGiven && given < m_prevGiven + int64_t(m_vdPeriod / 2)) {
+        given = m_prevGiven + int64_t(m_vdPeriod / 2);
+        m_moved++;
+    }
+    m_prevGiven = given;
+    m_pairs[m_pairNext] = {given, vd};
+    m_pairNext = (m_pairNext + 1) % 8;
+    return given;
+}
+
+void DisplayShift::reset() {
+    std::lock_guard lock(m_mutex);
+    m_prevGiven = 0;
+    m_prevTick = INT64_MIN;
+    m_settle = 0;
+    for (Pair& p : m_pairs) p = {};
+}
+
+int64_t DisplayShift::onWait(int64_t vd, int64_t periodNs, bool guessed) {
     std::lock_guard lock(m_mutex);
     if (periodNs <= 0 || !vd) return vd;
     m_vdPeriod = double(periodNs);
@@ -69,6 +92,10 @@ int64_t DisplayShift::onWait(int64_t vd, int64_t periodNs) {
 
     if (m_ms == 0) {
         // Learning: refresh number from the clock if there is one, else from VD.
+        if (guessed) {
+            m_settle = 16;
+            return forward(vd, vd);
+        }
         const double per = m_ready ? m_period : m_vdPeriod;
         const int64_t base = m_ready ? m_base : m_origin;
         const int64_t n = std::llround(double(vd - base) / per);
@@ -81,6 +108,11 @@ int64_t DisplayShift::onWait(int64_t vd, int64_t periodNs) {
             m_sinceFit = 0;
             fit();
         }
+        if (m_settle > 0) {
+            m_settle--;
+            return forward(vd, vd);
+        }
+        m_prevGiven = vd;  // VD's own times, untouched
         return vd;
     }
 
@@ -89,7 +121,12 @@ int64_t DisplayShift::onWait(int64_t vd, int64_t periodNs) {
     int64_t given;
     m_frames++;
     if (m_ready) {
-        const int64_t n = std::llround(double(vd - m_base) / m_period);
+        // The refresh after the last frame's, unless VD's time says clearly otherwise
+        // (rounding alone flips between two refreshes when VD is halfway).
+        int64_t n = m_prevTick + 1;
+        if (m_prevTick == INT64_MIN || std::fabs(double(vd - m_base) - double(n) * m_period) > 0.75 * m_period)
+            n = std::llround(double(vd - m_base) / m_period);
+        m_prevTick = n;
         const int64_t tick = m_base + int64_t(std::llround(double(n) * m_period));
         const float off = float(double(vd - tick) / 1e6);  // VD vs the clock, ms
         m_offs.push_back(off);
@@ -100,8 +137,7 @@ int64_t DisplayShift::onWait(int64_t vd, int64_t periodNs) {
         m_notReady++;
         given = vd + shift;
     }
-    m_pairs[m_pairNext] = {given, vd};
-    m_pairNext = (m_pairNext + 1) % 8;
+    given = forward(vd, given);
 
     if (!m_windowStart) m_windowStart = vd;
     if (vd - m_windowStart >= 10000000000LL) {
@@ -113,10 +149,10 @@ int64_t DisplayShift::onWait(int64_t vd, int64_t periodNs) {
             med = a[a.size() / 2];
         }
         logf("pacing: display shift %+.1f ms these 10 s: %d frames; VD's own display time off the clock by more than "
-             "1 ms in %d, more than 2 ms in %d (median %.2f ms off)%s",
-             m_ms, m_frames, m_off1, m_off2, med, m_notReady ? "; clock not learned for some frames" : "");
+             "1 ms in %d, more than 2 ms in %d (median %.2f ms off); %d moved to keep going forward%s",
+             m_ms, m_frames, m_off1, m_off2, med, m_moved, m_notReady ? "; clock not learned for some frames" : "");
         m_windowStart = vd;
-        m_frames = m_off1 = m_off2 = m_notReady = 0;
+        m_frames = m_off1 = m_off2 = m_notReady = m_moved = 0;
         m_offs.clear();
     }
     return given;
@@ -124,8 +160,10 @@ int64_t DisplayShift::onWait(int64_t vd, int64_t periodNs) {
 
 int64_t DisplayShift::original(int64_t given) {
     std::lock_guard lock(m_mutex);
-    for (const Pair& p : m_pairs)
+    for (int i = 1; i <= 8; i++) {  // newest first
+        const Pair& p = m_pairs[(m_pairNext + 8 - i) % 8];
         if (p.given == given && p.vd) return p.vd;
+    }
     return given;
 }
 

@@ -290,6 +290,10 @@ void Pacing::onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr, int6
     if (publish) m_lastPublish = now;
 }
 
+void Pacing::setVdTime(int64_t vdXr) {
+    if (m_on && !m_pending.empty()) m_pending.back().vdXr = vdXr;
+}
+
 void Pacing::collect(ID3D11DeviceContext* imm) {
     const uint64_t now = nowMs();
     for (auto& f : m_pending) f.age++;

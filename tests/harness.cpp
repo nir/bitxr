@@ -11,6 +11,8 @@
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 
 #define XR_NO_PROTOTYPES
 #define XR_USE_PLATFORM_WIN32
@@ -23,8 +25,11 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
-#include <thread>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -131,8 +136,13 @@ XrResult XRAPI_CALL rt_WaitSwapchainImage(XrSwapchain, const XrSwapchainImageWai
 XrResult XRAPI_CALL rt_ReleaseSwapchainImage(XrSwapchain, const XrSwapchainImageReleaseInfo*) { return XR_SUCCESS; }
 std::atomic<int> g_rtBegins{0}, g_rtWaits{0};
 bool g_rtStuck = false;  // a fake xrWaitFrame waited 3 s for the last xrBeginFrame
+// BITXR_HARNESS_LOOP: the fake runtime checks the order of the frame calls.
+std::atomic<bool> g_loop{false};
+std::atomic<int> g_rtInWait{0}, g_rtEnds{0}, g_rtOrder{0}, g_rtWrongTime{0}, g_rtHang{0};
+std::atomic<int64_t> g_rtDisplay[4096];  // by frame number: the display time given
 XrResult XRAPI_CALL rt_BeginFrame(XrSession, const XrFrameBeginInfo*) {
     g_rtBegins++;
+    if (g_loop && (g_rtBegins > g_rtWaits || g_rtBegins != g_rtEnds + 1)) g_rtOrder++;
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* st) {
@@ -144,18 +154,32 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
     // boundary (for [pacing] wait_shift_ms, whose early release needs a wait
     // that takes time).
     static const bool realtime = getenv("BITXR_HARNESS_REALTIME") != nullptr;
-    if (realtime) {
+    if (realtime || g_loop) {
         using namespace std::chrono;
+        if (g_loop && ++g_rtInWait > 1) g_rtOrder++;
+        if (g_loop && g_rtHang) std::this_thread::sleep_for(milliseconds(g_rtHang.exchange(0)));
         // As OpenXR requires: no new frame before the last one's xrBeginFrame.
         const auto give = steady_clock::now() + seconds(3);
         while (g_rtWaits > 0 && g_rtBegins < g_rtWaits && steady_clock::now() < give)
             std::this_thread::sleep_for(microseconds(200));
         if (g_rtWaits > 0 && g_rtBegins < g_rtWaits) g_rtStuck = true;
-        g_rtWaits++;
         static const auto t0 = steady_clock::now();
         const auto period = nanoseconds(g_periodNs);
         auto next = t0 + period * ((steady_clock::now() - t0) / period + 1);
         std::this_thread::sleep_until(next);
+        if (g_loop) {
+            // Like VD: the refresh after next, and now and then a few ms off.
+            const int64_t tick = 1000000000000 + (steady_clock::now() - t0) / period * g_periodNs + 4 * g_periodNs;
+            const int f = g_rtWaits + 1;
+            st->predictedDisplayTime = tick + (f % 7 == 0 ? 6500000 : f % 11 == 0 ? -6500000 : 0);
+            st->predictedDisplayPeriod = g_periodNs;
+            st->shouldRender = XR_TRUE;
+            g_rtDisplay[f % 4096] = st->predictedDisplayTime;
+            g_rtInWait--;
+            g_rtWaits++;
+            return XR_SUCCESS;
+        }
+        g_rtWaits++;
     }
     display += g_periodNs * (++n % 50 == 0 ? 2 : 1);
     st->predictedDisplayTime = display;
@@ -173,7 +197,13 @@ XrResult XRAPI_CALL rt_LocateViews(XrSession, const XrViewLocateInfo*, XrViewSta
     views[1].fov = {-0.80f, 0.95f, 0.85f, -0.90f};
     return XR_SUCCESS;
 }
+XrResult XRAPI_CALL rt_EndSession(XrSession) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
+    if (g_loop) {
+        const int f = ++g_rtEnds;
+        if (g_rtBegins != f) g_rtOrder++;
+        if (info->displayTime != g_rtDisplay[f % 4096]) g_rtWrongTime++;
+    }
     g_lastEnd = *info;
     g_lastProj.clear();
     g_lastViews.clear();
@@ -262,7 +292,7 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(EnumerateViewConfigurationViews) RT(CreateSession) RT(DestroySession) RT(DestroyInstance)
     RT(CreateSwapchain) RT(DestroySwapchain) RT(EnumerateSwapchainImages) RT(AcquireSwapchainImage)
     RT(WaitSwapchainImage) RT(ReleaseSwapchainImage) RT(EndFrame) RT(GetInstanceProcAddr)
-    RT(BeginFrame) RT(LocateViews) RT(WaitFrame)
+    RT(BeginFrame) RT(LocateViews) RT(WaitFrame) RT(EndSession)
     RT(StringToPath) RT(PathToString) RT(CreateAction) RT(DestroyAction) RT(DestroyActionSet)
     RT(SuggestInteractionProfileBindings) RT(SyncActions) RT(GetCurrentInteractionProfile)
     RT(GetActionStateBoolean) RT(GetActionStateFloat)
@@ -1791,6 +1821,156 @@ int main(int argc, char** argv) {
             printf("ptt: %u events\n", sh->eventCount);
 #undef EXPECT
         }
+    }
+
+    // BITXR_HARNESS_LOOP=<ini>: DCS's frame loop, on two threads like DCS (one
+    // waits for frames, the other draws them and hands them in), in real time,
+    // while the [pacing] shifts in that ini jump around. Nothing may lock up,
+    // the runtime must get its calls in order with its own display times, and
+    // the app's display times must move forward. Ends with a runtime that hangs.
+    if (const char* loopIni = getenv("BITXR_HARNESS_LOOP")) {
+        timeBeginPeriod(1);  // sleeps of 1 ms, not 15.6
+        {  // Windows 11 takes that back from a program without a visible window, unless asked not to.
+            PROCESS_POWER_THROTTLING_STATE ps{PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                                              PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
+            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &ps, sizeof(ps));
+        }
+        g_periodNs = 13888889;
+        g_rtBegins = g_rtWaits = g_rtEnds = 0;
+        g_loop = true;
+        std::mutex m;
+        std::condition_variable cv;
+        std::deque<int64_t> queue;
+        bool stop = false;
+        std::atomic<int> ended{0}, back{0}, failed{0};
+        std::atomic<int64_t> minStep{INT64_MAX};
+        // Frames the app may have let go and not handed in yet: 1 as DCS, 2 = further ahead.
+        std::atomic<int> ahead{1};
+        std::atomic<int> drawMs{4};
+        std::thread render([&] {
+            for (;;) {
+                int64_t display;
+                {
+                    std::unique_lock lock(m);
+                    cv.wait(lock, [&] { return stop || !queue.empty(); });
+                    if (queue.empty()) return;
+                    display = queue.front();
+                }
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                if (XR_FAILED(xrBeginFrame(session, &fbi))) failed++;
+                Sleep(drawMs);
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                fei.displayTime = display;
+                if (XR_FAILED(xrEndFrame(session, &fei))) failed++;
+                ended++;
+                std::lock_guard lock(m);
+                queue.pop_front();
+                cv.notify_all();
+            }
+        });
+        std::atomic<bool> quit{false};
+        std::thread mainThread([&] {
+            int64_t prev = 0;
+            while (!quit) {
+                {
+                    std::unique_lock lock(m);
+                    cv.wait(lock, [&] { return (int)queue.size() <= ahead; });
+                }
+                XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
+                XrFrameState fs{XR_TYPE_FRAME_STATE};
+                if (XR_FAILED(xrWaitFrame(session, &fwi, &fs))) {
+                    failed++;
+                    continue;
+                }
+                if (prev) {
+                    if (fs.predictedDisplayTime <= prev) back++;
+                    minStep = std::min<int64_t>(minStep, fs.predictedDisplayTime - prev);
+                }
+                prev = fs.predictedDisplayTime;
+                Sleep(2);
+                std::lock_guard lock(m);
+                queue.push_back(prev);
+                cv.notify_all();
+            }
+        });
+        auto set = [&](const char* key, double v) {
+            char b[16];
+            snprintf(b, sizeof(b), "%.1f", v);
+            WritePrivateProfileStringA("pacing", key, b, loopIni);
+        };
+        auto runFor = [&](int ms, const char* what, double least = 50) {  // frames must keep coming
+            const int from = ended;
+            int seen = from, quiet = 0;
+            for (int t = 0; t < ms; t += 50) {
+                Sleep(50);
+                quiet = ended == seen ? quiet + 50 : 0;
+                seen = ended;
+                if (quiet >= 900) {
+                    CHECK(false, "loop: frames stopped (%s)", what);
+                    printf("FAIL: locked up; giving up\n");
+                    fflush(stdout);
+                    TerminateProcess(GetCurrentProcess(), 3);
+                }
+            }
+            const double fps = (ended - from) * 1000.0 / ms;
+            printf("loop %-34s %.1f fps\n", what, fps);
+            CHECK(fps < 78, "loop: faster than the headset (%s)", what);
+            CHECK(fps > least, "loop: too slow (%s)", what);
+        };
+        runFor(7000, "0 / 0 (clock learns)");
+        const double steps[][2] = {{-2.5, -2.5}, {-0.5, -2.5}, {0, -2.5}, {-10, 0}, {0, 0},  {-10, 10}, {10, -10}, {-10, -10},
+                                   {3, 5},       {-2.5, 2.5},  {0, 0},    {0, 5},   {0, -5}, {-5, -5},  {0, 0}};
+        for (int a = 1; a <= 2; a++)
+            for (int d : {4, 12}) {
+                ahead = a;
+                drawMs = d;
+                for (auto& s : steps) {
+                    set("wait_shift_ms", s[0]);
+                    set("display_shift_ms", s[1]);
+                    char what[64];
+                    snprintf(what, sizeof(what), "%+.1f / %+.1f, %d ahead, %d ms", s[0], s[1], a, d);
+                    runFor(1500, what, s[0] >= 10 ? 40 : 50);  // held 10 ms of every 13.9: some frames miss
+                }
+            }
+        // Fast switching.
+        ahead = 1;
+        drawMs = 4;
+        srand(1);
+        for (int i = 0; i < 60; i++) {
+            set("wait_shift_ms", rand() % 2 ? -(rand() % 21) / 2.0 : 0);
+            set("display_shift_ms", (rand() % 41 - 20) / 2.0);
+            Sleep(250);
+        }
+        runFor(1000, "after fast switching");
+        printf("loop: %d frames, %d order errors, %d wrong display times, %d times not forward, smallest step %.2f ms, "
+               "%d failed calls\n",
+               (int)ended, (int)g_rtOrder, (int)g_rtWrongTime, (int)back, minStep / 1e6, (int)failed);
+        CHECK(!g_rtOrder, "loop: the runtime got its calls out of order");
+        CHECK(!g_rtWrongTime, "loop: the runtime got display times that aren't its own");
+        CHECK(!back, "loop: display times went back or repeated");
+        CHECK(!failed, "loop: calls failed");
+        // The runtime hangs for 3.5 s: frames must come back, and the log must say where it was stuck.
+        for (double shift : {0.0, -2.5}) {
+            set("wait_shift_ms", shift);
+            set("display_shift_ms", 0);
+            runFor(1500, "before a runtime hang");
+            g_rtHang = 3500;
+            Sleep(5000);
+            runFor(1500, "after a runtime hang");
+        }
+        CHECK(!g_rtOrder, "loop: out of order after the hang");
+        quit = true;
+        mainThread.join();
+        {
+            std::lock_guard lock(m);
+            stop = true;
+            cv.notify_all();
+        }
+        render.join();
+        PFN_xrEndSession xrEndSession = nullptr;
+        gipa(instance, "xrEndSession", (PFN_xrVoidFunction*)&xrEndSession);
+        xrEndSession(session);
+        g_loop = false;
     }
 
     for (int i = 0; i < numSc; i++) xrDestroySwapchain(sc[i]);

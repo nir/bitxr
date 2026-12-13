@@ -34,6 +34,8 @@ public:
     void setDevice(ID3D11Device* dev);
     void onWait(int64_t callQpc, int64_t releaseQpc, int64_t displayXr, int64_t periodNs);
     void onBegin(ID3D11DeviceContext* imm, int64_t qpc);
+    // The display time VD gave the frame just ended, when only known after onEnd.
+    void setVdTime(int64_t vdXr);
     void onEnd(ID3D11DeviceContext* imm, int64_t qpc, int64_t submitXr, int64_t vdXr);  // vdXr: VD's own
     void onLocate(int64_t displayXr);  // xrLocateViews' display time
     void reset();

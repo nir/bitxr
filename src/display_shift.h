@@ -12,6 +12,10 @@
 // display time, plus D. At xrEndFrame VD gets its own display time back for
 // that frame. So DCS draws for clockwork + D, and VD is told its own time.
 //
+// The times DCS gets always move forward, by at least half a refresh: never the
+// same one twice and never back, also when VD's time falls halfway between two
+// refreshes of the clock or a slider moves.
+//
 // A summary goes to the log every 10 seconds while the shift isn't 0: how far
 // VD's own display times were from the clock.
 
@@ -27,13 +31,18 @@ public:
     void setMs(float ms);  // clamped to -10..10
 
     // After xrWaitFrame: VD's display time (or BitXR's guess of it) in,
-    // the one to give DCS out.
-    int64_t onWait(int64_t vdDisplay, int64_t periodNs);
+    // the one to give DCS out. guessed: the time in is BitXR's guess
+    // (wait_shift.h), which the clock doesn't learn from.
+    int64_t onWait(int64_t vdDisplay, int64_t periodNs, bool guessed);
     // At xrEndFrame: the display time DCS handed in -> the one VD gave.
     int64_t original(int64_t given);
 
+    // A new session: times may start over.
+    void reset();
+
 private:
     DisplayShift() = default;
+    int64_t forward(int64_t vd, int64_t given);  // m_mutex held
     void fit();  // m_mutex held
 
     std::mutex m_mutex;
@@ -57,6 +66,10 @@ private:
     };
     Pair m_pairs[8];
     int m_pairNext = 0;
+    int64_t m_prevGiven = 0;
+    int64_t m_prevTick = INT64_MIN;  // the last frame's refresh number while shifted
+    int m_settle = 0;                // frames left to keep moving forward after the last change
+    int m_moved = 0;                 // of these 10 s: times moved to keep going forward
 
     // 10 s window while shifted.
     int64_t m_windowStart = 0;

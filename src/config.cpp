@@ -160,6 +160,7 @@ Config loadConfig() {
     cfg.pacingOn = readString(file, L"on", "0", L"pacing") != "0";
     cfg.pacingLive = readString(file, L"live", "0", L"pacing") != "0";
     cfg.pacingRecord = readString(file, L"record", "0", L"pacing") != "0";
+    cfg.pacingTrace = readString(file, L"trace", "0", L"pacing") != "0";
     cfg.pacingWaitShiftMs =
         std::clamp((float)atof(readString(file, L"wait_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);
     cfg.pacingDisplayShiftMs =
@@ -218,8 +219,8 @@ Config loadConfig() {
          cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
          toString(cfg.fxEdgeRate), cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);
-    logf("config: pacing on=%d live=%d record=%d wait_shift_ms=%.1f display_shift_ms=%.1f", cfg.pacingOn, cfg.pacingLive,
-         cfg.pacingRecord, cfg.pacingWaitShiftMs, cfg.pacingDisplayShiftMs);
+    logf("config: pacing on=%d live=%d record=%d trace=%d wait_shift_ms=%.1f display_shift_ms=%.1f", cfg.pacingOn,
+         cfg.pacingLive, cfg.pacingRecord, cfg.pacingTrace, cfg.pacingWaitShiftMs, cfg.pacingDisplayShiftMs);
     std::string pttOn;
     for (auto& [name, on] : cfg.pttAircraft)
         if (on) pttOn += " " + name;

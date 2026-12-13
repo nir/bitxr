@@ -32,6 +32,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "call_trace.h"
 #include "config.h"
 #include "dump.h"
 #include "gpu.h"
@@ -74,6 +75,7 @@ struct Next {
     PFN_xrDestroyActionSet DestroyActionSet = nullptr;
     PFN_xrSuggestInteractionProfileBindings SuggestInteractionProfileBindings = nullptr;
     PFN_xrSyncActions SyncActions = nullptr;
+    PFN_xrEndSession EndSession = nullptr;
 };
 
 // ---------------------------------------------------------------- state
@@ -234,9 +236,20 @@ XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
         Vrs::get().shutdown();
         Pacing::get().setDevice(nullptr);
     }
+    calls::sessionOver();
     WaitShift::get().drain();
+    DisplayShift::get().reset();
     logf("session %p destroyed", (void*)session);
     return g.next.DestroySession(session);
+}
+
+// The app's frame loop is over: no frame of it may reach into the next one.
+XrResult XRAPI_CALL hook_xrEndSession(XrSession session) {
+    calls::sessionOver();
+    XrResult res = g.next.EndSession(session);
+    WaitShift::get().drain();
+    DisplayShift::get().reset();
+    return res;
 }
 
 bool isTrackable(const XrSwapchainCreateInfo* ci) {
@@ -381,6 +394,7 @@ void applyLiveConfig(const Config& n) {
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     WaitShift::get().setMs(c.pacingWaitShiftMs);
     DisplayShift::get().setMs(c.pacingDisplayShiftMs);
+    calls::setTrace(c.pacingTrace);
     ptt::configure(c.ptt, c.pttKey, c.pttAircraft);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
@@ -401,8 +415,8 @@ void applyLiveConfig(const Config& n) {
 }
 
 XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo* info) {
-    // [pacing] wait_shift_ms < 0: held back until xrEndFrame while this frame's
-    // runtime xrWaitFrame still runs.
+    // [pacing] wait_shift_ms < 0: held until xrEndFrame if the runtime hasn't let
+    // this frame go yet.
     XrResult res = WaitShift::get().begin(g.next.BeginFrame, session, info);
     if (XR_SUCCEEDED(res)) {
         LARGE_INTEGER t;
@@ -434,10 +448,11 @@ XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* i
     LARGE_INTEGER t0;
     QueryPerformanceCounter(&t0);
     int64_t release = 0;
-    XrResult res = WaitShift::get().wait(g.next.WaitFrame, session, info, state, &release);
+    bool guessed = false;
+    XrResult res = WaitShift::get().wait(g.next.WaitFrame, session, info, state, &release, &guessed);
     if (XR_SUCCEEDED(res) && state)  // [pacing] display_shift_ms: clockwork + shift instead of VD's time
         state->predictedDisplayTime =
-            DisplayShift::get().onWait(state->predictedDisplayTime, state->predictedDisplayPeriod);
+            DisplayShift::get().onWait(state->predictedDisplayTime, state->predictedDisplayPeriod, guessed);
     if (XR_SUCCEEDED(res) && state) {
         std::lock_guard lock(g.mutex);
         if (Pacing::get().on())
@@ -665,8 +680,11 @@ bool downsampleFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out, bo
 // the projection views.
 XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) {
     // The display time VD gave this frame, if BitXR handed DCS another one
-    // ([pacing] display_shift_ms, or wait_shift_ms < 0).
-    const int64_t vdDisplay = WaitShift::get().displayFor(DisplayShift::get().original(frameEndInfo->displayTime));
+    // ([pacing] display_shift_ms). With wait_shift_ms < 0 it is known only once
+    // VD has let the frame go, below.
+    int64_t vdDisplay = DisplayShift::get().original(frameEndInfo->displayTime);
+    const bool early = WaitShift::get().endingEarlyFrame();
+    ID3D11DeviceContext* context = nullptr;
     FrameRewrite rewrite;
     bool rewritten = false;
     {
@@ -676,11 +694,11 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             applyLiveConfig(g.watcher.take());
         }
         auto sit = g.sessions.find(session);
+        if (sit != g.sessions.end() && sit->second->ok) context = sit->second->gpu.context();
         if (Pacing::get().on()) {
             LARGE_INTEGER t;
             QueryPerformanceCounter(&t);
-            Pacing::get().onEnd(sit != g.sessions.end() && sit->second->ok ? sit->second->gpu.context() : nullptr,
-                                t.QuadPart, frameEndInfo->displayTime, vdDisplay);
+            Pacing::get().onEnd(context, t.QuadPart, frameEndInfo->displayTime, early ? 0 : vdDisplay);
         }
         if (sit != g.sessions.end() && sit->second->ok) {
             Session& s = *sit->second;
@@ -739,15 +757,24 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             }
         }
     }
-    // [pacing] wait_shift_ms < 0: a frame let go early hands in the runtime's own display time.
-    const XrFrameEndInfo* out = rewritten ? &rewrite.info : frameEndInfo;
-    if (XrResult b = WaitShift::get().beforeEnd(g.next.BeginFrame); XR_FAILED(b)) return b;
-    if (vdDisplay != out->displayTime) {
-        XrFrameEndInfo fixed = *out;
-        fixed.displayTime = vdDisplay;
-        return g.next.EndFrame(session, &fixed);
+    // [pacing] wait_shift_ms < 0: waits here for VD to let the frame go (with the
+    // GPU already at work on it), and hands it in with VD's own display time.
+    XrFrameEndInfo out = rewritten ? rewrite.info : *frameEndInfo;
+    WaitShift::End end = WaitShift::get().beforeEnd(g.next.BeginFrame, [&] {
+        if (context) context->Flush();
+    });
+    XrResult res = end.res;
+    if (end.early && end.display) {
+        vdDisplay = end.display;
+        std::lock_guard lock(g.mutex);
+        Pacing::get().setVdTime(vdDisplay);
     }
-    return g.next.EndFrame(session, out);
+    if (!end.drop && XR_SUCCEEDED(res)) {
+        out.displayTime = vdDisplay;
+        res = g.next.EndFrame(session, &out);
+    }
+    WaitShift::get().afterEnd();
+    return res;
 }
 
 // Push-to-talk (ptt.h) only watches these five: what the app asks for goes to the
@@ -800,10 +827,10 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
     XrResult res = g.next.GetInstanceProcAddr(instance, name, function);
     if (XR_FAILED(res) || !g.active) return res;
 
-#define BITXR_HOOK(fn)                                                \
-    if (strcmp(name, "xr" #fn) == 0) {                                 \
-        *function = reinterpret_cast<PFN_xrVoidFunction>(hook_xr##fn); \
-        return res;                                                    \
+#define BITXR_HOOK(fn)                                                                        \
+    if (strcmp(name, "xr" #fn) == 0) {                                                         \
+        *function = calls::wrapApp(name, reinterpret_cast<PFN_xrVoidFunction>(hook_xr##fn));   \
+        return res;                                                                            \
     }
     BITXR_HOOK(GetInstanceProcAddr)
     BITXR_HOOK(EnumerateViewConfigurationViews)
@@ -823,7 +850,9 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
     BITXR_HOOK(DestroyActionSet)
     BITXR_HOOK(SuggestInteractionProfileBindings)
     BITXR_HOOK(SyncActions)
+    BITXR_HOOK(EndSession)
 #undef BITXR_HOOK
+    *function = calls::wrapApp(name, *function);  // not BitXR's business, except to note the call
     return res;
 }
 
@@ -871,8 +900,10 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     g.cfg = loadConfig();  // again, now that the log file is open
 
     bool ok = true;
-#define BITXR_NEXT(fn) \
-    ok &= XR_SUCCEEDED(nextGipa(*instance, "xr" #fn, reinterpret_cast<PFN_xrVoidFunction*>(&g.next.fn)));
+#define BITXR_NEXT(fn)                                                                                    \
+    ok &= XR_SUCCEEDED(nextGipa(*instance, "xr" #fn, reinterpret_cast<PFN_xrVoidFunction*>(&g.next.fn))); \
+    g.next.fn = reinterpret_cast<PFN_xr##fn>(                                                             \
+        calls::wrapRuntime("xr" #fn, reinterpret_cast<PFN_xrVoidFunction>(g.next.fn)));
     BITXR_NEXT(DestroyInstance)
     BITXR_NEXT(CreateSession)
     BITXR_NEXT(DestroySession)
@@ -892,6 +923,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     BITXR_NEXT(DestroyActionSet)
     BITXR_NEXT(SuggestInteractionProfileBindings)
     BITXR_NEXT(SyncActions)
+    BITXR_NEXT(EndSession)
 #undef BITXR_NEXT
     if (appHasExt || addedExt)
         nextGipa(*instance, "xrConvertTimeToWin32PerformanceCounterKHR",
@@ -901,6 +933,8 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
     WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);
     DisplayShift::get().setMs(g.cfg.pacingDisplayShiftMs);
+    calls::init([] { return WaitShift::get().describe(); });
+    calls::setTrace(g.cfg.pacingTrace);
     if (!ok) {
         logf("could not resolve next-layer functions; passthrough");
         g.active = false;
