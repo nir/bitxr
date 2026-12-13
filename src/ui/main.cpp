@@ -1343,115 +1343,12 @@ bool keyPicker(const char* id, std::string& key, ImVec2 at, float width, bool en
     return changed;
 }
 
-void pagePtt(App& a, float width) {
-    Config& c = a.cfg;
-    float inner = width - 2 * padX();
-    const bool layerOn = a.reg.found && a.reg.enabled;
-    const PttShared* s = a.ptt && a.ptt->magic == kPttMagic ? a.ptt : nullptr;
-    const bool live = c.ptt && s && a.pttAlive && s->enabled;
-
+// What the controllers do, for debugging: the buttons held now, then the latest
+// events. Hidden, to leave the page to its text; the log file has the events too.
+constexpr bool kShowPttLog = false;
+void pttLogBox(const Config& c, const PttShared* s, bool live, float width) {
+    const float inner = width - 2 * padX();
     CardScope card = beginCard(width);
-    ImGui::PushFont(g_title);
-    ImGui::TextUnformatted("Push-to-talk for SRS");
-    ImGui::PopFont();
-    softText("SRS (SimpleRadio Standalone) is a free app for talking to other players over the radio, used on many DCS "
-             "servers such as Project Overlord. It lets you bind a keyboard key or HOTAS button that you hold down while "
-             "you talk, hence push-to-talk.");
-    softText("SRS can't bind VR controller buttons, though. If you fly with VR controllers, BitXR can do it for you: hold "
-             "your talk button on the controller, and BitXR holds down a keyboard key that SRS is set to listen for.");
-    divider(inner);
-    if (switchRow("##ptt", "Talk with your VR controllers",
-                  "Turn this on if you fly with VR controllers and use SRS. Otherwise, leave it off.", c.ptt, inner, layerOn)) {
-        c.ptt = !c.ptt;
-        writeIni(a);
-        a.status = !c.ptt  ? "Push-to-talk is off."
-                   : a.dcs ? "Push-to-talk is on. If nothing shows here in VR, restart DCS."
-                           : "Push-to-talk is on. Start DCS to use it.";
-    }
-    divider(inner);
-    {
-        // The aircraft flown now and its binding, with a switch remembered for each aircraft.
-        char aircraft[sizeof(PttShared::aircraft)] = "", profile[sizeof(PttShared::profile)] = "",
-             binding[sizeof(PttShared::binding)] = "";
-        uint32_t state = DcsBinding::kNoAircraft;
-        for (int tries = 0; live && tries < 100; tries++) {  // the layer writes them rarely, and in microseconds
-            const uint32_t seq = s->bindingSeq;
-            MemoryBarrier();
-            memcpy(aircraft, (const void*)s->aircraft, sizeof(aircraft) - 1);
-            memcpy(profile, (const void*)s->profile, sizeof(profile) - 1);
-            memcpy(binding, (const void*)s->binding, sizeof(binding) - 1);
-            state = s->bindingState;
-            MemoryBarrier();
-            if (!(seq & 1) && seq == s->bindingSeq) break;
-        }
-        const bool flying = state != DcsBinding::kNoAircraft;
-        auto entry = c.pttAircraft.find(profile);
-        const bool onHere = flying && entry != c.pttAircraft.end() && entry->second;
-        const bool bound = state == DcsBinding::kBound;
-        const std::string title = flying ? std::string("Talk in the ") + aircraft : "Talk in this aircraft";
-        const std::string what =
-            !c.ptt    ? "Switch on push-to-talk to see your aircraft here."
-            : !live   ? (a.dcs ? "Waiting for DCS to start VR." : "Start DCS to see your aircraft here.")
-            : !flying ? "You're not in an aircraft."
-            : bound   ? std::string("To talk, hold ") + binding + ", your DCS binding for COMM Push to talk (VOIP)."
-                      : "No talk button yet. In DCS's controls, bind COMM Push to talk (VOIP) to your VR controllers.";
-        const char* hint = !flying  ? "SRS already works in some aircraft, so each one has its own switch."
-                           : !bound ? "It shows up here once you bind it."
-                           : onHere ? "Switch this off if SRS already works in this aircraft without BitXR."
-                                    : "Switch this on if others can't hear you on SRS in this aircraft.";
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - S(52) - S(24));
-        ImGui::PushFont(g_bodyBold);
-        ImGui::TextUnformatted(title.c_str());
-        ImGui::PopFont();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(!flying           ? kInkSoft
-                                                                             : !bound && onHere ? kOrange
-                                                                                                : kInk));
-        ImGui::TextUnformatted(what.c_str());
-        ImGui::PopStyleColor();
-        softText(hint);
-        ImGui::PopTextWrapPos();
-        const ImVec2 after = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(p.x + inner - S(52), p.y + S(2)));
-        if (toggle("##pttaircraft", onHere, layerOn && flying)) {
-            c.pttAircraft[profile] = !onHere;
-            writeIni(a);
-            a.status = std::string("Push-to-talk is ") + (onHere ? "off" : "on") + " in the " + profile + ".";
-        }
-        ImGui::SetCursorScreenPos(after);
-        ImGui::Dummy(ImVec2(0, 0));
-    }
-    divider(inner);
-    {
-        // The key, with a badge that lights up while it is held down.
-        const bool pressed = live && s->keyDown;
-        const char *on = "PRESSED", *off = "RELEASED";
-        const float bw = std::max(badgeWidth(on), badgeWidth(off)), kw = S(140), gap = S(12);
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - bw - kw - gap - S(24));
-        ImGui::PushFont(g_bodyBold);
-        ImGui::TextUnformatted("Key BitXR presses");
-        ImGui::PopFont();
-        softText("In SRS, set push-to-talk to this same key. Pick one you don't use in DCS.");
-        ImGui::PopTextWrapPos();
-        ImVec2 after = ImGui::GetCursorScreenPos();
-        const float kh = ImGui::GetFrameHeight();
-        ImGui::PushFont(g_small);
-        const float bh = ImGui::GetFontSize() + S(12);
-        ImGui::PopFont();
-        badge(ImVec2(p.x + inner - kw - gap - bw, p.y + S(4) + (kh - bh) * 0.5f), pressed ? on : off,
-              pressed ? kPeach : kGrey, pressed ? rgb(255, 255, 255) : kGreyText, bw);
-        if (keyPicker("##pttkey", c.pttKey, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
-            writeIni(a);
-            a.status = "Set push-to-talk in SRS to " + c.pttKey + " as well.";
-        }
-        ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(4) + kh)));
-        ImGui::Dummy(ImVec2(0, 0));
-    }
-    endCard(card);
-
-    card = beginCard(width);
-    // What the controllers do: the buttons held now, then the latest events.
     const bool reading = live && GetTickCount64() - s->lastSyncMs < 1000;
     char held[sizeof(PttShared::held)] = "";
     if (reading) memcpy(held, (const void*)s->held, sizeof(held) - 1);
@@ -1486,6 +1383,116 @@ void pagePtt(App& a, float width) {
         dl->AddText(ImVec2(p.x + S(112), p.y), e.isKey ? kOrange : kInk, e.text);
     }
     endCard(card);
+}
+
+void pagePtt(App& a, float width) {
+    Config& c = a.cfg;
+    float inner = width - 2 * padX();
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    const PttShared* s = a.ptt && a.ptt->magic == kPttMagic ? a.ptt : nullptr;
+    const bool live = c.ptt && s && a.pttAlive && s->enabled;
+
+    CardScope card = beginCard(width);
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Push-to-talk for SRS");
+    ImGui::PopFont();
+    softText("SRS (SimpleRadio Standalone) is a free voice chat app for talking to other players, used on many DCS servers "
+             "such as Project Overlord. It lets you bind a keyboard key or HOTAS button that you press to talk over the "
+             "radio, hence push-to-talk.");
+    softText("But SRS can't bind VR controller buttons. It does include a setting called \"Allow INCOCKPIT DCS Controlled "
+             "PTT\", but many DCS modules do not support it. This is where BitXR comes in.");
+    softText("To use it, bind \"COMM Push to talk (VOIP)\" in DCS to any VR controller button or combo, in each aircraft you "
+             "fly. BitXR will listen to it and convert it to the keyboard key you set below. In SRS, set \"Push To Talk - "
+             "PTT\" to that same key and you are good to go.");
+    divider(inner);
+    if (switchRow("##ptt", "Use push-to-talk with VR controllers",
+                  "Turn this on if you use SRS and fly with VR controllers.", c.ptt, inner, layerOn)) {
+        c.ptt = !c.ptt;
+        writeIni(a);
+        a.status = !c.ptt  ? "Push-to-talk is off."
+                   : a.dcs ? "Push-to-talk is on. If nothing shows here in VR, restart DCS."
+                           : "Push-to-talk is on. Start DCS to use it.";
+    }
+    divider(inner);
+    {
+        // The key, with a badge that lights up while it is held down.
+        const bool pressed = live && s->keyDown;
+        const char *on = "PRESSED", *off = "RELEASED";
+        const float bw = std::max(badgeWidth(on), badgeWidth(off)), kw = S(140), gap = S(12);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - bw - kw - gap - S(24));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted("Designated keyboard key");
+        ImGui::PopFont();
+        softText("Set \"Push To Talk - PTT\" in SRS to the same key. Choose one you don't use in DCS.");
+        ImGui::PopTextWrapPos();
+        ImVec2 after = ImGui::GetCursorScreenPos();
+        const float kh = ImGui::GetFrameHeight();
+        ImGui::PushFont(g_small);
+        const float bh = ImGui::GetFontSize() + S(12);
+        ImGui::PopFont();
+        badge(ImVec2(p.x + inner - kw - gap - bw, p.y + S(4) + (kh - bh) * 0.5f), pressed ? on : off,
+              pressed ? kPeach : kGrey, pressed ? rgb(255, 255, 255) : kGreyText, bw);
+        if (keyPicker("##pttkey", c.pttKey, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
+            writeIni(a);
+            a.status = "Set push-to-talk in SRS to " + c.pttKey + " as well.";
+        }
+        ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(4) + kh)));
+        ImGui::Dummy(ImVec2(0, 0));
+    }
+    divider(inner);
+    {
+        // The aircraft flown now and its binding, with a switch remembered for each aircraft.
+        char aircraft[sizeof(PttShared::aircraft)] = "", profile[sizeof(PttShared::profile)] = "",
+             binding[sizeof(PttShared::binding)] = "";
+        uint32_t state = DcsBinding::kNoAircraft;
+        for (int tries = 0; live && tries < 100; tries++) {  // the layer writes them rarely, and in microseconds
+            const uint32_t seq = s->bindingSeq;
+            MemoryBarrier();
+            memcpy(aircraft, (const void*)s->aircraft, sizeof(aircraft) - 1);
+            memcpy(profile, (const void*)s->profile, sizeof(profile) - 1);
+            memcpy(binding, (const void*)s->binding, sizeof(binding) - 1);
+            state = s->bindingState;
+            MemoryBarrier();
+            if (!(seq & 1) && seq == s->bindingSeq) break;
+        }
+        const bool flying = state != DcsBinding::kNoAircraft;
+        auto entry = c.pttAircraft.find(profile);
+        const bool onHere = flying && entry != c.pttAircraft.end() && entry->second;
+        const bool bound = state == DcsBinding::kBound;
+        const std::string title = std::string("Current aircraft: ") + (flying ? aircraft : "none");
+        const std::string what =
+            !flying ? "Your aircraft shows up here once push-to-talk is on and you're in the cockpit."
+            : bound ? std::string("Your talk button: ") + binding
+                    : "\"COMM Push to talk (VOIP)\" isn't bound to a VR controller in this aircraft.";
+        const char* hint = !flying  ? "SRS's own setting works in some aircraft, so BitXR has a switch for each one."
+                           : !bound ? "Bind it in DCS and it will show up here."
+                           : onHere ? "Turn this off if SRS's own setting already works in this aircraft."
+                                    : "Turn this on if SRS's own setting doesn't work in this aircraft.";
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - S(52) - S(24));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted(title.c_str());
+        ImGui::PopFont();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(!flying           ? kInkSoft
+                                                                             : !bound && onHere ? kOrange
+                                                                                                : kInk));
+        ImGui::TextUnformatted(what.c_str());
+        ImGui::PopStyleColor();
+        softText(hint);
+        ImGui::PopTextWrapPos();
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(p.x + inner - S(52), p.y + S(2)));
+        if (toggle("##pttaircraft", onHere, layerOn && flying)) {
+            c.pttAircraft[profile] = !onHere;
+            writeIni(a);
+            a.status = std::string("Push-to-talk is ") + (onHere ? "off" : "on") + " in the " + profile + ".";
+        }
+        ImGui::SetCursorScreenPos(after);
+        ImGui::Dummy(ImVec2(0, 0));
+    }
+    endCard(card);
+    if (kShowPttLog) pttLogBox(c, s, live, width);
     layerNotice(a);
 }
 
