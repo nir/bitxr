@@ -1352,10 +1352,13 @@ void pagePtt(App& a, float width) {
 
     CardScope card = beginCard(width);
     ImGui::PushFont(g_title);
-    ImGui::TextUnformatted("Push-to-talk");
+    ImGui::TextUnformatted("Push-to-talk for SRS");
     ImGui::PopFont();
-    softText("SRS (SimpleRadio Standalone) is a free app for talking to other players by radio, used on many DCS servers. You "
-             "hold a push-to-talk button to speak, but SRS can't see VR controllers, so BitXR presses a keyboard key for it.");
+    softText("SRS (SimpleRadio Standalone) is a free app for talking to other players over the radio, used on many DCS "
+             "servers such as Project Overlord. It lets you bind a keyboard key or HOTAS button that you hold down while "
+             "you talk, hence push-to-talk.");
+    softText("SRS can't bind VR controller buttons, though. If you fly with VR controllers, BitXR can do it for you: hold "
+             "your talk button on the controller, and BitXR holds down a keyboard key that SRS is set to listen for.");
     divider(inner);
     if (switchRow("##ptt", "Talk with your VR controllers",
                   "Turn this on if you fly with VR controllers and use SRS. Otherwise, leave it off.", c.ptt, inner, layerOn)) {
@@ -1467,7 +1470,7 @@ void pagePtt(App& a, float width) {
     ImGui::PopStyleColor();
     const uint32_t count = live ? s->eventCount : 0;
     const float rowH = ImGui::GetTextLineHeightWithSpacing();
-    const uint32_t rows = 3;
+    const uint32_t rows = 2;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (uint32_t i = 0; i < rows; i++) {
         ImVec2 p = ImGui::GetCursorScreenPos();
