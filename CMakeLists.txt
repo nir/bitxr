@@ -74,6 +74,7 @@ add_library(bitxr SHARED
   src/mask.cpp
   src/vrs_timing.cpp
   src/dump.cpp
+  src/ptt.cpp
   src/d3d11_offsets.c
   src/bitxr.def
   ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc

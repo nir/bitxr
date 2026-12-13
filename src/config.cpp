@@ -148,6 +148,8 @@ Config loadConfig() {
         std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);
     cfg.adaptiveSsaoOff = readString(file, L"adaptive_ssao_off", "1", L"effects") != "0";
 
+    cfg.ptt = readString(file, L"enabled", "0", L"ptt") != "0";
+
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
     size_t start = 0;
@@ -186,6 +188,7 @@ Config loadConfig() {
          cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
          toString(cfg.fxEdgeRate), cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);
+    logf("config: ptt=%d", cfg.ptt);
     return cfg;
 }
 

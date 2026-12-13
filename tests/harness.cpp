@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include "../src/ptt_shared.h"
+
 using Microsoft::WRL::ComPtr;
 
 static int g_failures = 0;
@@ -149,6 +151,73 @@ XrResult XRAPI_CALL rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
     return XR_SUCCESS;
 }
 
+// ------------------------------------------------------------- push-to-talk
+// BITXR_HARNESS_PTT: the app binds controller buttons the way DCS does; the
+// fake runtime presses them, and the layer's events and (dry) key are checked.
+struct FakeAction {
+    XrActionType type;
+    std::vector<XrPath> sub;
+};
+std::vector<std::string> g_paths = {""};
+std::vector<FakeAction*> g_fakeActions;
+std::vector<std::pair<XrAction, XrPath>> g_fakeBindings;  // of the Touch profile
+std::vector<std::string> g_pressed;                       // full paths of the buttons held down
+bool g_focused = true;
+uint32_t g_lastSyncSets = 0;
+
+XrResult XRAPI_CALL rt_StringToPath(XrInstance, const char* s, XrPath* p) {
+    auto it = std::find(g_paths.begin(), g_paths.end(), s);
+    if (it == g_paths.end()) it = g_paths.insert(it, s);
+    *p = (XrPath)(it - g_paths.begin());
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_PathToString(XrInstance, XrPath p, uint32_t cap, uint32_t* n, char* out) {
+    if (p == 0 || p >= g_paths.size()) return XR_ERROR_PATH_INVALID;
+    *n = (uint32_t)g_paths[p].size() + 1;
+    if (cap) strcpy_s(out, cap, g_paths[p].c_str());
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_CreateAction(XrActionSet, const XrActionCreateInfo* i, XrAction* a) {
+    g_fakeActions.push_back(new FakeAction{i->actionType, {i->subactionPaths, i->subactionPaths + i->countSubactionPaths}});
+    *a = (XrAction)g_fakeActions.back();
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_DestroyAction(XrAction) { return XR_SUCCESS; }
+XrResult XRAPI_CALL rt_DestroyActionSet(XrActionSet) { return XR_SUCCESS; }
+XrResult XRAPI_CALL rt_SuggestInteractionProfileBindings(XrInstance, const XrInteractionProfileSuggestedBinding* s) {
+    if (g_paths[s->interactionProfile] != "/interaction_profiles/oculus/touch_controller") return XR_SUCCESS;
+    g_fakeBindings.clear();
+    for (uint32_t i = 0; i < s->countSuggestedBindings; i++)
+        g_fakeBindings.push_back({s->suggestedBindings[i].action, s->suggestedBindings[i].binding});
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_SyncActions(XrSession, const XrActionsSyncInfo* i) {
+    g_lastSyncSets = i->countActiveActionSets;
+    return g_focused ? XR_SUCCESS : XR_SESSION_NOT_FOCUSED;
+}
+XrResult XRAPI_CALL rt_GetCurrentInteractionProfile(XrSession, XrPath, XrInteractionProfileState* st) {
+    return rt_StringToPath(XR_NULL_HANDLE, "/interaction_profiles/oculus/touch_controller", &st->interactionProfile);
+}
+bool fakeDown(const XrActionStateGetInfo* i) {
+    for (auto& [a, p] : g_fakeBindings)
+        if (a == i->action && (!i->subactionPath || g_paths[p].rfind(g_paths[i->subactionPath] + "/", 0) == 0) &&
+            std::find(g_pressed.begin(), g_pressed.end(), g_paths[p]) != g_pressed.end())
+            return true;
+    return false;
+}
+XrResult XRAPI_CALL rt_GetActionStateBoolean(XrSession, const XrActionStateGetInfo* i, XrActionStateBoolean* st) {
+    if (((FakeAction*)i->action)->type != XR_ACTION_TYPE_BOOLEAN_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    st->isActive = g_focused;
+    st->currentState = g_focused && fakeDown(i);
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_GetActionStateFloat(XrSession, const XrActionStateGetInfo* i, XrActionStateFloat* st) {
+    if (((FakeAction*)i->action)->type != XR_ACTION_TYPE_FLOAT_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    st->isActive = g_focused;
+    st->currentState = g_focused && fakeDown(i) ? 1.0f : 0.0f;
+    return XR_SUCCESS;
+}
+
 XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrVoidFunction* fn) {
 #define RT(f)                                                   \
     if (strcmp(name, "xr" #f) == 0) {                           \
@@ -159,6 +228,9 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(CreateSwapchain) RT(DestroySwapchain) RT(EnumerateSwapchainImages) RT(AcquireSwapchainImage)
     RT(WaitSwapchainImage) RT(ReleaseSwapchainImage) RT(EndFrame) RT(GetInstanceProcAddr)
     RT(BeginFrame) RT(LocateViews) RT(WaitFrame)
+    RT(StringToPath) RT(PathToString) RT(CreateAction) RT(DestroyAction) RT(DestroyActionSet)
+    RT(SuggestInteractionProfileBindings) RT(SyncActions) RT(GetCurrentInteractionProfile)
+    RT(GetActionStateBoolean) RT(GetActionStateFloat)
 #undef RT
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
@@ -283,7 +355,10 @@ int main(int argc, char** argv) {
         if (binocular) fprintf(f, "\n[mask.binocular]\nnear=0.35\n");
         fclose(f);
     };
-    if (getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
+    // BITXR_HARNESS_PTT: push-to-talk, without sending real keys.
+    SetEnvironmentVariableA("BITXR_PTT_NAME", "Local\\BitXR_ptt_harness");
+    SetEnvironmentVariableA("BITXR_PTT_NOKEY", "1");
+    if (getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
         writeIni(0);
         SetEnvironmentVariableA("BITXR_CONFIG", timingIni.c_str());
     }
@@ -1355,6 +1430,132 @@ int main(int argc, char** argv) {
         CHECK(has("1024x1024 x1 [RGBA8]"), "small pass type missing");
         CHECK(has("timing: off"), "timing did not switch off");
     }
+    }
+
+    if (getenv("BITXR_HARNESS_PTT")) {
+#define GET(f)                 \
+    PFN_xr##f xr##f = nullptr; \
+    gipa(instance, "xr" #f, (PFN_xrVoidFunction*)&xr##f);
+        GET(StringToPath) GET(CreateAction) GET(DestroyAction) GET(SuggestInteractionProfileBindings) GET(SyncActions)
+#undef GET
+        auto path = [&](const char* s) {
+            XrPath p;
+            xrStringToPath(instance, s, &p);
+            return p;
+        };
+        const XrPath hands[2] = {path("/user/hand/left"), path("/user/hand/right")};
+        auto action = [&](XrActionType type, bool perHand) {
+            XrActionCreateInfo ci{XR_TYPE_ACTION_CREATE_INFO};
+            ci.actionType = type;
+            ci.countSubactionPaths = perHand ? 2 : 0;
+            ci.subactionPaths = perHand ? hands : nullptr;
+            XrAction a;
+            xrCreateAction((XrActionSet)(uintptr_t)0xAC5, &ci, &a);
+            return a;
+        };
+        XrAction y = action(XR_ACTION_TYPE_BOOLEAN_INPUT, false);      // one button
+        XrAction stick = action(XR_ACTION_TYPE_BOOLEAN_INPUT, true);   // shared by both hands
+        XrAction trigger = action(XR_ACTION_TYPE_FLOAT_INPUT, true);   // analog
+        XrAction pose = action(XR_ACTION_TYPE_POSE_INPUT, true);
+        const char *Y = "/user/hand/left/input/y/click", *LS = "/user/hand/left/input/thumbstick/click",
+                   *RS = "/user/hand/right/input/thumbstick/click", *RT = "/user/hand/right/input/trigger/value";
+        XrActionSuggestedBinding sb[] = {{y, path(Y)}, {stick, path(LS)}, {stick, path(RS)}, {trigger, path(RT)},
+                                         {y, path("/user/hand/left/input/y/touch")},
+                                         {pose, path("/user/hand/left/input/grip/pose")}};
+        XrInteractionProfileSuggestedBinding ps{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        ps.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
+        ps.countSuggestedBindings = (uint32_t)std::size(sb);
+        ps.suggestedBindings = sb;
+        CHECK(XR_SUCCEEDED(xrSuggestInteractionProfileBindings(instance, &ps)), "suggest failed");
+        CHECK(g_fakeBindings.size() == std::size(sb), "the app's bindings were changed");
+
+        auto sync = [&](std::vector<std::string> down) {
+            g_pressed = down;
+            XrActiveActionSet as{(XrActionSet)(uintptr_t)0xAC5};
+            XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO, nullptr, 1, &as};
+            xrSyncActions(session, &si);
+            CHECK(g_lastSyncSets == 1, "the app's sync was changed");
+            Sleep(20);  // the key goes out on its own thread
+        };
+        HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\BitXR_ptt_harness");
+        CHECK(!map, "events are shared although push-to-talk is off");
+        sync({Y, RS});  // off: nothing happens
+        sync({});
+        auto live = [&](bool on) {
+            writeIni(0, 0, false, on ? "[ptt]\nenabled=1\n" : "");
+            Sleep(800);  // the layer's ini watcher settles
+            XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+            xrEndFrame(session, &fei);
+        };
+        live(true);
+        map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\BitXR_ptt_harness");
+        CHECK(map, "no shared events");
+        if (map) {
+            auto* sh = (const bitxr::PttShared*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(bitxr::PttShared));
+            uint32_t seen = sh->eventCount;
+            // What happened since the last call, "|" between events.
+            auto news = [&] {
+                std::string s;
+                for (; seen < sh->eventCount; seen++) s += std::string(s.empty() ? "" : "|") + sh->ring[seen % bitxr::kPttEvents].text;
+                return s;
+            };
+#define EXPECT(what, keyDownNow)                                                        \
+    do {                                                                                \
+        std::string got = news();                                                       \
+        CHECK(got == what, "events: got \"%s\", expected \"%s\"", got.c_str(), what);   \
+        CHECK((sh->keyDown != 0) == keyDownNow, "key down is %u", sh->keyDown);         \
+    } while (0)
+            sync({});
+            EXPECT("", false);
+            CHECK(sh->controls == 4, "%u controls found", sh->controls);
+            sync({Y});
+            EXPECT("Left Y pressed", false);
+            sync({Y, LS});  // the other hand's stick is not the combo
+            EXPECT("Left stick click pressed  (holding Left Y + Left stick click)", false);
+            sync({Y});
+            EXPECT("Left stick click released  (still holding Left Y)", false);
+            sync({Y, RS});
+            EXPECT("Right stick click pressed  (holding Left Y + Right stick click)|Space held down", true);
+            for (int i = 0; i < 40; i++) sync({Y, RS});  // stays down, without repeats
+            EXPECT("", true);
+            sync({Y, RS, RT});
+            EXPECT("Right trigger pressed  (holding Left Y + Right stick click + Right trigger)", true);
+            sync({RS, RT});
+            EXPECT("Left Y released  (still holding Right stick click + Right trigger)|Space released", false);
+            sync({Y, RS});
+            EXPECT("Left Y pressed  (holding Right stick click + Right trigger + Left Y)|"
+                   "Right trigger released  (still holding Right stick click + Left Y)|Space held down", true);
+            Sleep(900);  // the app hangs
+            EXPECT("The game stopped reading the controllers|Space released", false);
+            sync({});
+            news();
+            sync({Y, RS});
+            news();
+            CHECK(sh->keyDown, "key not down before losing focus");
+            g_focused = false;
+            sync({Y, RS});
+            EXPECT("Released: the headset took the controllers|Space released", false);
+            g_focused = true;
+            sync({Y, RS});
+            CHECK(sh->keyDown, "key not down again");
+            news();
+            live(false);
+            Sleep(50);
+            CHECK(!sh->keyDown, "key still down after switching off");
+            news();
+            sync({});
+            sync({Y});
+            EXPECT("", false);
+            live(true);
+            sync({Y, RS});
+            CHECK(sh->keyDown, "key not down before the action is destroyed");
+            news();
+            xrDestroyAction(stick);
+            sync({Y, RS});
+            CHECK(!sh->keyDown, "key still down without the button's action");
+            printf("ptt: %u events\n", sh->eventCount);
+#undef EXPECT
+        }
     }
 
     for (int i = 0; i < numSc; i++) xrDestroySwapchain(sc[i]);

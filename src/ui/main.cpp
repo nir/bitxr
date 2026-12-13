@@ -9,7 +9,7 @@
 //
 // Test overrides: BITXR_CONFIG (ini path), BITXR_LOG (log path),
 // BITXR_UI_REGKEY (registry key under HKCU). Command line:
-//   bitxr_ui.exe [--page home|geometry|ssao|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
+//   bitxr_ui.exe [--page home|geometry|ssao|ptt|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
 
 #include <windows.h>
 #include <d3d11.h>
@@ -34,6 +34,7 @@
 #include "../config.h"
 #include "../log.h"
 #include "../mask.h"
+#include "../ptt_shared.h"
 #include "install.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -562,7 +563,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kEffects, kAbout };
+enum class Page { kHome, kFoveation, kEffects, kPtt, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -583,6 +584,12 @@ struct App {
     std::wstring optPath;  // DCS's options.lua
     uint64_t optTime = 0;
     std::string upscaling;  // its upscaling setting when on (e.g. DLSS); empty = off
+
+    // Push-to-talk: the layer's live controller events, and the DCS they come from.
+    const PttShared* ptt = nullptr;
+    DWORD pttPid = 0;
+    HANDLE pttProc = nullptr;
+    bool pttAlive = false, pttKeyFreed = false;
 
     // Mask preview.
     ID3D11Device* device = nullptr;
@@ -631,6 +638,7 @@ void writeIni(App& a) {
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
     if (c.adaptiveSsaoOff != disk.adaptiveSsaoOff)
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
+    if (c.ptt != disk.ptt) writeKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
     a.iniTime = fileTime(iniPath());
     a.pending = false;
     a.lastWrite = now();
@@ -1267,6 +1275,108 @@ void pageEffects(App& a, float width) {
     layerNotice(a);
 }
 
+// ------------------------------------------------------------------ push-to-talk
+// Reads the layer's live controller events (ptt_shared.h). The block exists
+// once DCS has run with push-to-talk on.
+void pollPtt(App& a) {
+    if (!a.ptt) {
+        HANDLE m = OpenFileMappingW(FILE_MAP_READ, FALSE, pttSharedName());
+        if (!m) return;
+        a.ptt = (const PttShared*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(PttShared));
+        CloseHandle(m);  // the view keeps the block alive
+        if (!a.ptt) return;
+    }
+    const PttShared& s = *a.ptt;
+    if (s.magic != kPttMagic) return;
+    if (s.pid != a.pttPid) {  // DCS was restarted
+        a.pttPid = s.pid;
+        if (a.pttProc) CloseHandle(a.pttProc);
+        a.pttProc = OpenProcess(SYNCHRONIZE, FALSE, s.pid);
+        a.pttKeyFreed = false;
+    }
+    a.pttAlive = a.pttProc && WaitForSingleObject(a.pttProc, 0) == WAIT_TIMEOUT;
+    // DCS crashed while talking: its layer can't release the key any more.
+    if (a.pttProc && !a.pttAlive && s.keyDown && !a.pttKeyFreed) {
+        a.pttKeyFreed = true;
+        sendSpace(false);
+    }
+}
+
+void pagePtt(App& a, float width) {
+    Config& c = a.cfg;
+    CardScope card = beginCard(width);
+    float inner = width - 2 * padX();
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Push-to-talk");
+    ImGui::PopFont();
+    softText("SRS can't see VR controllers. BitXR can hold down a keyboard key for it while you hold a button combo on "
+             "your controllers.");
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    divider(inner);
+    if (switchRow("##ptt", "Talk with left Y + right stick click",
+                  "Holds down Space while both are held, and releases it when you let go of either. Set Space as the "
+                  "push-to-talk key in SRS, and make sure Space does nothing else in your aircraft.",
+                  c.ptt, inner, layerOn)) {
+        c.ptt = !c.ptt;
+        writeIni(a);
+        a.status = !c.ptt    ? "Push-to-talk is off."
+                   : a.dcs   ? "Push-to-talk is on. If nothing shows here in VR, restart DCS."
+                             : "Push-to-talk is on. Start DCS to use it.";
+    }
+    endCard(card);
+
+    card = beginCard(width);
+    const PttShared* s = a.ptt && a.ptt->magic == kPttMagic ? a.ptt : nullptr;
+    const bool live = s && a.pttAlive && s->enabled, reading = live && GetTickCount64() - s->lastSyncMs < 1000;
+    const bool talking = live && s->keyDown;
+    char held[sizeof(PttShared::held)] = "";
+    if (reading) memcpy(held, (const void*)s->held, sizeof(held) - 1);
+    const char* line = !c.ptt      ? "Turn push-to-talk on to see your controller buttons here."
+                       : !live     ? "Waiting for DCS with the BitXR layer."
+                       : !reading  ? "DCS isn't reading the controllers right now."
+                       : !s->controls ? "DCS is running, but no controller buttons were found yet. Wake up your controllers."
+                       : held[0]   ? held
+                                   : "Ready. Press a button on a controller.";
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    const char* on = "SPACE HELD", *off = "SPACE UP";
+    const float bw = std::max(badgeWidth(on), badgeWidth(off));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner - bw - S(24));
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("Controller buttons");
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(held[0] ? kInk : kInkSoft));
+    ImGui::TextUnformatted(line);
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    badge(ImVec2(start.x + inner - bw, start.y + S(2)), talking ? on : off, talking ? kPeach : kGrey,
+          talking ? rgb(255, 255, 255) : kGreyText, bw);
+    divider(inner);
+    // Newest first, as many as fit the window.
+    const uint32_t count = s ? s->eventCount : 0;
+    const float rowH = ImGui::GetTextLineHeightWithSpacing();
+    const uint32_t rows = 9;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (uint32_t i = 0; i < rows; i++) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(inner, rowH - ImGui::GetStyle().ItemSpacing.y));
+        if (i >= count) continue;
+        PttEvent e;
+        memcpy(&e, (const void*)&s->ring[(count - 1 - i) % kPttEvents], sizeof(e));
+        if (e.seq != count - i) continue;  // being overwritten; the next frame has it
+        e.text[sizeof(e.text) - 1] = 0;
+        char t[32];
+        snprintf(t, sizeof(t), "%02d:%02d:%02d.%03d", e.hour, e.minute, e.second, e.ms);
+        dl->AddText(p, kInkSoft, t);
+        dl->AddText(ImVec2(p.x + S(112), p.y), strncmp(e.text, "Space", 5) == 0 ? kOrange : kInk, e.text);
+    }
+    if (!count) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        dl->AddText(ImVec2(p.x, p.y - rows * rowH), kInkSoft, "Presses and releases show here, newest first.");
+    }
+    endCard(card);
+    layerNotice(a);
+}
+
 // ------------------------------------------------------------------ frame
 void navItem(App& a, const char* label, Page page, float width) {
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1310,6 +1420,8 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "SSAO & water", Page::kEffects, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Push-to-talk", Page::kPtt, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
     ImGui::EndGroup();
     {
@@ -1339,6 +1451,8 @@ void drawFrame(App& a) {
         pageFoveation(a, w);
     else if (a.page == Page::kEffects)
         pageEffects(a, w);
+    else if (a.page == Page::kPtt)
+        pagePtt(a, w);
     else
         pageAbout(a, w);
     ImGui::EndChild();
@@ -1567,6 +1681,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             i++;
             if (!wcscmp(argv[i], L"geometry") || !wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
             if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
+            if (!wcscmp(argv[i], L"ptt")) startPage = Page::kPtt;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;
         }
     }
@@ -1687,8 +1802,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     bool done = false;
     while (!done) {
         MSG msg;
-        // Idle: wait for input, but wake up twice a second to refresh the status.
-        if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE, app.pending ? 16 : 500, QS_ALLINPUT);
+        // Idle: wait for input, but wake up twice a second to refresh the status
+        // (the Push-to-talk page: 30 times, to follow the controllers).
+        const DWORD idleMs = app.pending ? 16 : app.page == Page::kPtt && app.cfg.ptt && app.pttAlive ? 33 : 500;
+        if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE, idleMs, QS_ALLINPUT);
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -1702,6 +1819,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             createRtv();
         }
         poll(app);
+        pollPtt(app);
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         if (!screenshot.empty() && scroll != 0 && frames == 1) {

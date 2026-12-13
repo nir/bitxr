@@ -198,6 +198,7 @@ build\bitxr_harness.exe build\bitxr.dll build double-wide
 | `BITXR_HARNESS_VRS=1` | VRS check (needs an NVIDIA GPU with VRS): draws a per-pixel hash pattern into an eye-size render target with depth, reads it back, and verifies that neighbouring pixels are distinct in the centre, identical in horizontal pairs in the mid ring (2x1), identical in 2x2 blocks in the corner, and that a pass without depth stays at full rate. |
 | `BITXR_HARNESS_OVERLAY=1` | Use with an ini that has `vrs_debug=1`: expects the centre untouched and the corners tinted. |
 | `BITXR_HARNESS_FRAMES` | Number of frames (for the stats line). |
+| `BITXR_HARNESS_PTT=1` | Push-to-talk: binds controller buttons, presses them in the fake runtime and checks the events and the held key. Harness runs never send real keys. |
 | `BITXR_HARNESS_FULLBMP=1` | Also write each eye's whole image. |
 
 ## Installing

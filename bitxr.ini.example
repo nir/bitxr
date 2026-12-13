@@ -172,3 +172,12 @@ adaptive_quiet_sec=1
 ; (doubling up to 30 s when it goes off again within 10 s). The log says "effects: adaptive SSAO off/on";
 ; the settings app's badge shows SSAO OFF. Needs ssao_foveate=1, ssao_off=0.
 adaptive_ssao_off=1
+
+; -------------------------------------------------------------- push-to-talk
+; For SRS, which can't see VR controllers. Live.
+[ptt]
+; 1 = the settings app's Push-to-talk page shows controller button presses as
+; DCS reads them, and Space is held down while left Y and the right stick click
+; are both held. The key goes to Windows as if typed, so whatever else listens
+; to Space gets it too. Events are also written to the log ("ptt: ...").
+enabled=0

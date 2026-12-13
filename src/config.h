@@ -91,6 +91,9 @@ struct Config {
     // enough (the load, averaged over a second after a second of settling, is
     // still above adaptiveOn), SSAO is skipped too, as with ssao_off.
     bool adaptiveSsaoOff = true;
+    // Push-to-talk from the VR controllers ([ptt] enabled, live): show controller
+    // button events, and hold Space while left Y + right stick click are held.
+    bool ptt = false;
     // Not an ini key: the rate inside the inner ring (1x1; 2x2 for the
     // stepped-down effects mask).
     VrsRing vrsInnerRate = VrsRing::k1x1;
