@@ -583,7 +583,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kEffects, kPtt, kPacing, kAbout };
+enum class Page { kHome, kFoveation, kEffects, kPacing, kPtt, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -1749,9 +1749,9 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "SSAO & water", Page::kEffects, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Push-to-talk", Page::kPtt, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Pacing", Page::kPacing, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Push-to-talk", Page::kPtt, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
     ImGui::EndGroup();
