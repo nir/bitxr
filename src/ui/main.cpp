@@ -1365,30 +1365,26 @@ void pagePacing(App& a, float width) {
     Config& c = a.cfg;
     CardScope card = beginCard(width);
     float inner = width - 2 * padX();
+    // Title, with the live on/off switch at the far right, as on the Geometry page.
+    ImVec2 t0 = ImGui::GetCursorScreenPos();
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Pacing");
+    float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    softText("For when DCS stutters in the headset even though the frame rate is steady.");
-    ImGui::Dummy(ImVec2(0, S(4)));
-    softText("Normally DCS waits for your headset's software, such as Virtual Desktop, to say when to start each "
-             "frame. That signal can come unevenly, and you may see it as small stutters. With this on, BitXR starts "
-             "the frames at an even pace instead, and keeps adjusting while you fly to keep the delay short.");
-    ImGui::Dummy(ImVec2(0, S(4)));
-    softText("It doesn't raise the frame rate. If your graphics card can't keep up with the headset, you will still "
-             "see stutters: lower your DCS settings or the resolution.");
     const bool layerOn = a.reg.found && a.reg.enabled;
-    divider(inner);
-    if (switchRow("##pacingsmooth", "Smooth frame pacing",
-                  "Turn it on if you see stutters at a steady frame rate. You can switch it while DCS runs, to compare. "
-                  "Leave it off if you see no difference.",
-                  c.pacingReturnNow, inner, layerOn)) {
+    if (labelledSwitch("##pacing", "Turn on", c.pacingReturnNow, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr,
+                       layerOn)) {
         c.pacingReturnNow = !c.pacingReturnNow;
         if (c.pacingReturnNow) c.pacingMaxWaitAuto = true;
         writeIni(a);
-        a.status = c.pacingReturnNow ? "Smooth frame pacing is on." : "Smooth frame pacing is off.";
+        a.status = c.pacingReturnNow ? "BitXR times the frames." : "The headset's software times the frames, as usual.";
     }
-    divider(inner);
-    softText("Don't combine it with turbo mode in VectorXR or OpenXR Toolkit. They change the same thing.");
+    softText("DCS can stutter in VR even when the frame rate is steady. It waits for the headset's software to say when "
+             "to start each frame, and that signal doesn't always come at even intervals. BitXR can time the frames "
+             "itself, so that motion stays smooth. Unlike turbo modes in other software, it normally does this without "
+             "adding extra latency.");
+    softText("This is experimental, and has only been tested with Virtual Desktop on a Meta Quest 3. It is incompatible "
+             "with turbo and pacing functions in other software, so turn those off first.");
     endCard(card);
     if (!layerOn) layerNotice(a);  // not for upscaling: pacing works with it
 }

@@ -175,9 +175,8 @@ adaptive_quiet_sec=1
 adaptive_ssao_off=1
 
 ; -------------------------------------------------------------- frame pacing
-; Experimental. The app's Pacing page has one switch for it, "Smooth frame
-; pacing". The values below are live: save this file while DCS runs and they
-; count from then on.
+; Experimental. The app's Pacing page has one switch for it. The values below are
+; live: save this file while DCS runs and they count from then on.
 [pacing]
 ; 1 = the Pacing page shows every switch instead: measuring, recording, and a
 ; wait set by hand. BitXR.exe's Install and Update keep this one.
