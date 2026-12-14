@@ -426,6 +426,8 @@ int main(int argc, char** argv) {
     // BITXR_HARNESS_TIMING: the layer reads a harness-written ini, which the
     // timing test switches to vrs_trace=3 and back while frames run.
     const std::string timingIni = outDir + "\\timing.ini";
+    if (getenv("BITXR_HARNESS_PANEL")) SetEnvironmentVariableA("BITXR_FAKE_KEYS", "0");
+    DeleteFileA((timingIni + ".keys").c_str());
     DeleteFileA((timingIni + ".ptt").c_str());  // the last run's push-to-talk settings
     // BITXR_HARNESS_DOWNSAMPLE: same ini with downsample=1; the test also
     // switches dump_frame on once.
@@ -2346,6 +2348,35 @@ int main(int argc, char** argv) {
             iniVrs = true;
             CHECK(gone == 0, "panel: blinked on %d of 100 frames when a setting changed", gone);
             CHECK(x < 0 && g_lastQuads.size() == 1 && g_lastQuads[0].pose.position.x > 0, "panel: didn't move");
+        }
+        // A shortcut flips the overlay at once and writes the ini; not with
+        // another modifier held, and only once while it is held.
+        {
+            auto keys = [&](const char* held, int ms) {
+                SetEnvironmentVariableA("BITXR_FAKE_KEYS", held);
+                run(ms);
+            };
+            auto shown = [&] { return GetPrivateProfileIntA("panel", "show", -1, timingIni.c_str()); };
+            FILE* kf = fopen((timingIni + ".keys").c_str(), "w");
+            fputs("[keys]\noverlay=Ctrl+Alt+F9\ngeometry=f10\n", kf);
+            fclose(kf);
+            keys("0", 1000);
+            keys("17,16,18,120", 100);
+            CHECK(g_lastQuads.size() == 1, "keys: Ctrl+Alt+Shift+F9 worked as Ctrl+Alt+F9");
+            keys("0", 50);
+            keys("17,18,120", 60);
+            CHECK(g_lastQuads.empty(), "keys: Ctrl+Alt+F9 didn't hide the overlay");
+            run(1000);
+            CHECK(g_lastQuads.empty() && shown() == 0, "keys: the overlay came back, or the ini says %d", shown());
+            keys("0", 50);
+            keys("17,18,120", 50);
+            keys("0", 1200);
+            CHECK(g_lastQuads.size() == 1 && shown() == 1, "keys: Ctrl+Alt+F9 didn't bring the overlay back");
+            const int vrs = GetPrivateProfileIntA("bitxr", "vrs", -1, timingIni.c_str());
+            keys("121", 50);
+            keys("0", 600);
+            CHECK(GetPrivateProfileIntA("bitxr", "vrs", -1, timingIni.c_str()) == !vrs, "keys: F10 didn't switch Geometry");
+            DeleteFileA((timingIni + ".keys").c_str());
         }
         run(300, true);
         CHECK(noLayerQuads == 0, "panel: submitted with a frame that has no layers");

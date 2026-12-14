@@ -68,7 +68,7 @@ configure_file(src/ui/bitxr_ui_version.rc2.in ${CMAKE_CURRENT_BINARY_DIR}/bitxr_
 add_library(bitxr SHARED
   src/layer.cpp
   src/gpu.cpp
-  src/config.cpp
+  src/config.cpp src/hotkeys.cpp
   src/log.cpp
   src/vrs.cpp
   src/mask.cpp
@@ -108,7 +108,7 @@ add_executable(bitxr_ui WIN32
   src/ui/install.cpp
   src/ui/bitxr_ui.rc
   src/ui/bitxr.manifest  # merged into the one the linker makes
-  src/config.cpp
+  src/config.cpp src/hotkeys.cpp
   src/log.cpp
   src/mask.cpp
   ${imgui_SOURCE_DIR}/imgui.cpp

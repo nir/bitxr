@@ -700,6 +700,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             g.seenConfigGen = gen;
             applyLiveConfig(g.watcher.take());
         }
+        if (Config c = g.cfg; pollHotkeys(c)) applyLiveConfig(c);
         auto sit = g.sessions.find(session);
         if (sit != g.sessions.end() && sit->second->ok) context = sit->second->gpu.context();
         if (Pacing::get().on()) {

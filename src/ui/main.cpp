@@ -151,7 +151,7 @@ uint64_t fileTime(const std::wstring& path) {
 }
 
 // Changes when either ini does.
-uint64_t settingsTime() { return fileTime(iniPath()) + fileTime(pttConfigPath()); }
+uint64_t settingsTime() { return fileTime(iniPath()) + fileTime(pttConfigPath()) + fileTime(keysConfigPath()); }
 
 uint64_t nowFileTime() {
     FILETIME ft;
@@ -195,6 +195,21 @@ void writePttKey(const wchar_t* section, const wchar_t* key, const std::string& 
         }
     }
     WritePrivateProfileStringW(section, key, widen(value).c_str(), path.c_str());
+}
+
+// The keyboard shortcuts' own ini, likewise.
+void writeHotkey(const wchar_t* key, const std::string& value) {
+    const std::wstring path = keysConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (FILE* f = _wfopen(path.c_str(), L"w")) {
+            fputs("; BitXR's keyboard shortcuts, written by the settings app. Installing a new\n"
+                  "; version keeps this file. bitxr.ini.example explains the keys.\n"
+                  "[keys]\n",
+                  f);
+            fclose(f);
+        }
+    }
+    WritePrivateProfileStringW(L"keys", key, widen(value).c_str(), path.c_str());
 }
 
 // Tidies the ini: removes settings BitXR no longer reads (vrs_mask, the radial
@@ -554,7 +569,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kEffects, kPacing, kOverlay, kPtt, kAbout };
+enum class Page { kHome, kFoveation, kEffects, kPacing, kPtt, kOverlay, kKeys, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -644,6 +659,8 @@ void writeIni(App& a) {
         writeKey(L"pacing", L"max_wait_ms", fmt("%.1f", c.pacingMaxWaitMs));
     if (c.pacingMaxWaitAuto != disk.pacingMaxWaitAuto)
         writeKey(L"pacing", L"max_wait_auto", c.pacingMaxWaitAuto ? "1" : "0");
+    for (int i = 0; i < kKeyActions; i++)
+        if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
     if (c.ptt != disk.ptt) writePttKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
     if (c.pttKey != disk.pttKey) writePttKey(L"ptt", L"key", c.pttKey.c_str());
     for (auto& [name, on] : c.pttAircraft) {
@@ -1614,8 +1631,9 @@ void pollPtt(App& a) {
     }
 }
 
-// The keyboard key to hold, as a dropdown. Returns true when another was picked.
-bool keyPicker(const char* id, std::string& key, ImVec2 at, float width, bool enabled) {
+// A keyboard key, as a dropdown of `names`. Returns true when another was picked.
+template <size_t N, typename Key>
+bool keyPicker(const char* id, std::string& key, const Key (&names)[N], ImVec2 at, float width, bool enabled) {
     bool changed = false;
     ImGui::SetCursorScreenPos(at);
     ImGui::SetNextItemWidth(width);
@@ -1630,7 +1648,7 @@ bool keyPicker(const char* id, std::string& key, ImVec2 at, float width, bool en
         ImGui::GetWindowDrawList()->AddPolyline(v, 3, enabled ? kInkSoft : kGreyText, 0, S(1.6f));
     }
     if (open) {
-        for (const PttKey& k : kPttKeys) {
+        for (const Key& k : names) {
             const bool current = key == k.name;
             if (ImGui::Selectable(k.name, current) && !current) {
                 key = k.name;
@@ -1789,7 +1807,7 @@ void pagePtt(App& a, float width) {
         ImGui::PopFont();
         badge(ImVec2(p.x + inner - kw - gap - bw, p.y + S(4) + (kh - bh) * 0.5f), pressed ? on : off,
               pressed ? kPeach : kGrey, pressed ? rgb(255, 255, 255) : kGreyText, bw);
-        if (keyPicker("##pttkey", c.pttKey, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
+        if (keyPicker("##pttkey", c.pttKey, kPttKeys, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
             writeIni(a);
             a.status = "Set push-to-talk in SRS to " + c.pttKey + " as well.";
         }
@@ -1802,6 +1820,72 @@ void pagePtt(App& a, float width) {
 }
 
 // ------------------------------------------------------------------ frame
+// ------------------------------------------------------------------ keyboard
+void pageKeys(App& a, float width) {
+    Config& c = a.cfg;
+    CardScope card = beginCard(width);
+    const float inner = width - 2 * padX();
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Keyboard");
+    ImGui::PopFont();
+    softText("Switch BitXR features on and off in flight. Choose combinations that DCS doesn't use, because DCS sees the "
+             "keys too.");
+    divider(inner);
+    ImGui::Dummy(ImVec2(0, S(4)));
+    const char* names[kKeyActions] = {"Geometry", "SSAO and water", "Adaptive", "Turn off SSAO", "Pacing", "Overlay"};
+    const float kw = S(130), bx = S(84);
+    bool changed = false;
+    std::string note;
+    for (int i = 0; i < kKeyActions; i++) {
+        Hotkey& k = c.hotkeys[i];
+        ImGui::PushID(i);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetFrameHeight();
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted(names[i]);
+        ImGui::PopFont();
+        const float x = p.x + inner - kw - S(16) - 3 * bx;
+        ImGui::BeginDisabled(!layerOn);
+        struct {
+            const char* label;
+            bool* on;
+        } mods[] = {{"Ctrl", &k.ctrl}, {"Alt", &k.alt}, {"Shift", &k.shift}};
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(S(3), S(3)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, S(4));
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImGui::ColorConvertU32ToFloat4(kPine));
+        for (int m = 0; m < 3; m++) {
+            ImGui::SetCursorScreenPos(ImVec2(x + m * bx, p.y + (h - ImGui::GetFrameHeight()) * 0.5f));
+            changed |= ImGui::Checkbox(mods[m].label, mods[m].on);
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        ImGui::EndDisabled();
+        std::string key = kHotkeyNames[k.key].name;
+        if (keyPicker("##key", key, kHotkeyNames, ImVec2(p.x + inner - kw, p.y), kw, layerOn)) {
+            for (int n = 0; n < (int)std::size(kHotkeyNames); n++)
+                if (key == kHotkeyNames[n].name) k.key = n;
+            changed = true;
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + S(6)));
+        ImGui::Dummy(ImVec2(0, 0));
+        ImGui::PopID();
+        if (k.shiftedNumpad() && note.empty())
+            note = toString(k) + " won't work: Windows turns Shift with a numpad digit into another key.";
+        for (int j = 0; j < i && k.bound(); j++)
+            if (c.hotkeys[j] == k) note = std::string(names[j]) + " and " + names[i] + " both use " + toString(k) + ".";
+    }
+    if (!note.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kOrange));
+        ImGui::TextWrapped("%s", note.c_str());
+        ImGui::PopStyleColor();
+    }
+    if (changed) writeIni(a);  // ticks without a key stay on the page, and count once one is chosen
+    endCard(card);
+    layerNotice(a);
+}
+
 void navItem(App& a, const char* label, Page page, float width) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = S(40);
@@ -1846,9 +1930,11 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Pacing", Page::kPacing, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Push-to-talk", Page::kPtt, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Overlay", Page::kOverlay, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Push-to-talk", Page::kPtt, navW - S(36));
+    navItem(a, "Keyboard", Page::kKeys, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
     ImGui::EndGroup();
@@ -1881,6 +1967,8 @@ void drawFrame(App& a) {
         pageEffects(a, w);
     else if (a.page == Page::kOverlay)
         pageOverlay(a, w);
+    else if (a.page == Page::kKeys)
+        pageKeys(a, w);
     else if (a.page == Page::kPtt)
         pagePtt(a, w);
     else if (a.page == Page::kPacing)
@@ -2114,6 +2202,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             if (!wcscmp(argv[i], L"geometry") || !wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
             if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
             if (!wcscmp(argv[i], L"overlay")) startPage = Page::kOverlay;
+            if (!wcscmp(argv[i], L"keyboard")) startPage = Page::kKeys;
             if (!wcscmp(argv[i], L"ptt")) startPage = Page::kPtt;
             if (!wcscmp(argv[i], L"pacing")) startPage = Page::kPacing;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;

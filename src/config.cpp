@@ -57,6 +57,12 @@ std::wstring pttConfigPath() {
     return dataDir() + L"\\push-to-talk.ini";
 }
 
+std::wstring keysConfigPath() {
+    wchar_t over[MAX_PATH];
+    if (GetEnvironmentVariableW(L"BITXR_CONFIG", over, MAX_PATH) > 0) return std::wstring(over) + L".keys";
+    return dataDir() + L"\\keyboard.ini";
+}
+
 VrsRing parseRing(const std::string& s, VrsRing def) {
     std::string v = lower(trim(s));
     if (v == "1x1" || v == "full") return VrsRing::k1x1;
@@ -182,6 +188,9 @@ Config loadConfig() {
             std::clamp((float)atof(readString(file, L"display_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);
     }
 
+    const std::wstring keysFile = keysConfigPath();  // made by the app with the first change
+    for (int i = 0; i < kKeyActions; i++)
+        cfg.hotkeys[i] = parseHotkey(trim(readString(keysFile, kHotkeyIni[i], "", L"keys")));
     const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
     cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";
     cfg.pttKey = pttKey(trim(readString(pttFile, L"key", "Space", L"ptt")).c_str()).name;
@@ -239,6 +248,10 @@ Config loadConfig() {
          cfg.pacingLive, cfg.pacingRecord, cfg.pacingTrace, cfg.pacingReturnNow, cfg.pacingMaxWaitMs,
          cfg.pacingMaxWaitAuto, cfg.pacingWaitShiftMs, cfg.pacingDisplayShiftMs);
     logf("config: panel=%d x=%.0fdeg y=%.0fdeg size=%.2f", cfg.panelShow, cfg.panelXDeg, cfg.panelYDeg, cfg.panelScale);
+    std::string keys;
+    for (int i = 0; i < kKeyActions; i++)
+        if (cfg.hotkeys[i].bound()) keys += " " + utf8(kHotkeyIni[i]) + "=" + toString(cfg.hotkeys[i]);
+    logf("config: keys%s", keys.empty() ? " (none)" : keys.c_str());
     std::string pttOn;
     for (auto& [name, on] : cfg.pttAircraft)
         if (on) pttOn += " " + name;
@@ -254,7 +267,7 @@ struct ConfigWatcher::Impl {
     std::atomic<uint64_t> generation{0};
     std::mutex mutex;
     Config latest;
-    FILETIME lastWrite{}, lastPttWrite{};
+    FILETIME lastWrite{}, lastPttWrite{}, lastKeysWrite{};
 };
 
 namespace {
@@ -271,6 +284,7 @@ void ConfigWatcher::start(const Config& initial) {
     m_impl->latest = initial;
     m_impl->lastWrite = fileWriteTime(configPath());
     m_impl->lastPttWrite = fileWriteTime(pttConfigPath());
+    m_impl->lastKeysWrite = fileWriteTime(keysConfigPath());
     m_impl->stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     m_impl->thread = std::thread([this] { run(); });
 }
@@ -294,7 +308,7 @@ Config ConfigWatcher::take() {
 }
 
 void ConfigWatcher::run() {
-    const std::wstring path = configPath(), pttPath = pttConfigPath();  // in the same folder
+    const std::wstring path = configPath(), pttPath = pttConfigPath(), keysPath = keysConfigPath();  // in the same folder
     std::wstring dir = path.substr(0, path.find_last_of(L"\\/"));
     HANDLE change = FindFirstChangeNotificationW(dir.c_str(), FALSE,
                                                  FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
@@ -312,13 +326,15 @@ void ConfigWatcher::run() {
 
         // The log lives in the same folder, so most wake-ups are log writes: ignore
         // them unless an ini changed.
-        const FILETIME t = fileWriteTime(path), pt = fileWriteTime(pttPath);
+        const FILETIME t = fileWriteTime(path), pt = fileWriteTime(pttPath), kt = fileWriteTime(keysPath);
         const bool changed = CompareFileTime(&t, &m_impl->lastWrite) != 0;
-        if (!changed && CompareFileTime(&pt, &m_impl->lastPttWrite) == 0) continue;
+        const bool pttChanged = CompareFileTime(&pt, &m_impl->lastPttWrite) != 0;
+        if (!changed && !pttChanged && CompareFileTime(&kt, &m_impl->lastKeysWrite) == 0) continue;
         m_impl->lastWrite = t;
         m_impl->lastPttWrite = pt;
+        m_impl->lastKeysWrite = kt;
 
-        logf("config: %ls changed, reloading", (changed ? path : pttPath).c_str());
+        logf("config: %ls changed, reloading", (changed ? path : pttChanged ? pttPath : keysPath).c_str());
         Config cfg = loadConfig();
         {
             std::lock_guard lock(m_impl->mutex);

@@ -207,6 +207,22 @@ auto_climb_ms=0.5
 ; 8 times this). 2 to 3600.
 auto_retry_sec=60
 
+; --------------------------------------------------------- keyboard shortcuts
+; NOT read from this file but from keyboard.ini next to it, which installs leave
+; alone. The app makes it with the first change on its Keyboard page. Live. A
+; combination flips the switch in flight and saves it here, in bitxr.ini:
+;
+; [keys]
+; geometry=Ctrl+Alt+F9
+; ssao_water=
+; adaptive=
+; ssao_off=
+; pacing=
+; overlay=
+;   Ctrl, Alt and Shift, any or none, then F1 to F12, A to Z, 0 to 9, Num 0 to
+;   Num 9, Num ., Num /, Num *, Num -, Num +, Left, Right, Up, Down, Insert,
+;   Delete, Home, End, Page Up or Page Down. DCS gets the keys too.
+
 ; -------------------------------------------------------------- push-to-talk
 ; For SRS, which can't see VR controllers. Its settings are NOT read from this
 ; file but from push-to-talk.ini next to it, which installs leave alone. The app

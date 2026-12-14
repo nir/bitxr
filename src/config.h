@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include "hotkeys.h"
+
 namespace bitxr {
 
 // Shading rate used in a VRS ring.
@@ -98,6 +100,9 @@ struct Config {
     bool panelShow = false;
     float panelXDeg = -14.0f, panelYDeg = 12.0f, panelScale = 1.0f;
 
+    // Keyboard shortcuts for the switches (keyboard.ini, live; hotkeys.h).
+    Hotkeys hotkeys;
+
     // Frame pacing ([pacing], live; experimental). on: measure each frame
     // (release from xrWaitFrame, xrEndFrame, GPU done, missed refreshes) and
     // log a summary every 10 s. live: also publish the numbers in shared memory
@@ -151,6 +156,7 @@ bool appMatches(const Config& cfg, const std::string& exeName, const std::string
 // bitxr.ini, leave them alone.
 std::wstring configPath();
 std::wstring pttConfigPath();
+std::wstring keysConfigPath();  // keyboard.ini, for the same reason
 
 // Watches the ini on a background thread (directory change notifications,
 // no polling) and re-parses it after a short debounce. The render thread
