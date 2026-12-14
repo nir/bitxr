@@ -193,8 +193,8 @@ void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
     // Frame times: the middle one, the slowest 5%, and the slowest of all.
     const int col[3] = {308, 392, 472};
     const char* head[3] = {"p50", "p95", "max"};
-    put(mid, kInk, 28, 122, TA_LEFT, "Frame Times (ms)");
-    put(soft, kSoft, 28, 156, TA_LEFT, "last 200 frames");
+    put(mid, kInk, 28, 122, TA_LEFT, "Frame Times");
+    put(soft, kSoft, 28, 156, TA_LEFT, "last 200 frames (ms)");
     for (int i = 0; i < 3; i++) {
         put(soft, kSoft, col[i], 122, TA_RIGHT, head[i]);
         if (t.warm) snprintf(s, sizeof(s), "%.1f", t.frame[i]);
