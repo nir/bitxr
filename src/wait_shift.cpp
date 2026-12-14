@@ -59,6 +59,22 @@ void WaitShift::setAuto(float fall, float climbMs, float retrySec, float maxMs) 
     if (a || b || c || d)
         logf("pacing: auto wait falls to %.0f%%, climbs %.2f ms every 2 s, tries more after %.0f s, at most %.1f ms",
              fall * 100, climbMs, retrySec, maxMs);
+    if (!d) return;
+    // Counts at once, not from the next check on. What was learned about longer
+    // waits goes, so that raising it again climbs right away.
+    std::lock_guard lock(m_mutex);
+    m_autoWait = std::min(m_autoWait.load(), maxMs);
+    m_settled = std::min<double>(m_settled, maxMs);
+    m_settledBefore = std::min<double>(m_settledBefore, maxMs);
+    if (m_autoWait >= m_settled) m_dip = false;
+    if (m_limit > maxMs) {
+        m_limit = 0;
+        m_probing = false;
+        m_retryTimes = 1;
+    }
+    if (m_limitBefore > maxMs) m_limitBefore = 0;
+    m_badRow = m_goodRow = 0;
+    m_spareN = m_lateEnds = m_missed = m_uneven = m_led = m_short = 0;  // the check under way starts over
 }
 
 void WaitShift::autoReset() {

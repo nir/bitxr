@@ -2186,6 +2186,24 @@ int main(int argc, char** argv) {
         {
             const double avg = avgWait(1000, "auto wait, at most 3 ms", 68);
             CHECK(avg > 2 && avg < 3.6, "loop: the auto wait is %.2f ms, at most 3 allowed", avg);
+            // Lowered while Auto sits below a limit it found itself (from late
+            // calls): down at once, and up again at once when raised.
+            set("auto_max_ms", 10);
+            set("auto_climb_ms", 2);
+            runFor(5000, "auto wait, at most 10 ms", 65);
+            hitMs = 11;
+            hitEvery = 20;
+            runFor(6500, "auto wait falls", 50);
+            hitEvery = 0;
+            runFor(2500, "auto wait, after the fall", 60);
+            const double fell = avgWait(500, "auto wait, after the fall", 60);
+            set("auto_max_ms", 2);
+            runFor(1000, "lowered to 2 ms", 60);
+            const double low = avgWait(500, "lowered to 2 ms", 60);
+            set("auto_max_ms", 10);
+            runFor(4500, "raised to 10 ms", 60);
+            const double up = avgWait(500, "raised to 10 ms", 60);
+            CHECK(fell > 2.5 && low < 2.6 && up > 3, "loop: a new limit confused the auto wait (%.1f, %.1f, %.1f ms)", fell, low, up);
             set("auto_max_ms", 20);
             set("auto_climb_ms", 5);
             runFor(12000, "auto wait, at most 20 ms", 65);
