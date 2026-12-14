@@ -411,6 +411,8 @@ int main(int argc, char** argv) {
     const bool binoMode = getenv("BITXR_HARNESS_BINOCULAR") != nullptr;
     // BITXR_HARNESS_CYCLE (with BITXR_HARNESS_VRS): switches vrs_cycle on live.
     const bool cycleMode = getenv("BITXR_HARNESS_CYCLE") != nullptr;
+    // BITXR_HARNESS_DLSS (with BITXR_HARNESS_SSAO): the scene, SSAO and water at
+    // 2/3 of those sizes, as with an upscaler at Quality.
     // BITXR_HARNESS_SSAO (with BITXR_HARNESS_VRS): [effects] ssao_foveate and
     // ssao_off on a DCS-style half-size SSAO pass, switched on live.
     const bool ssaoMode = getenv("BITXR_HARNESS_SSAO") != nullptr;
@@ -1000,11 +1002,55 @@ int main(int argc, char** argv) {
 
         // SSAO as DCS draws it: [R8 + R16F] at half the eye size, no depth buffer,
         // viewport set after the bind. ssao_foveate: full rate in the eye mask's
-        // full-rate area, 2x2 elsewhere (also in the 1x2 mid ring). ssao_off: the
+        // full-rate area, 1x2 in the mid ring, then coarser. ssao_off: the
         // draw shades nothing, the R8 target ends up white (no occlusion) and the
         // app's viewport is back once the next pass is bound.
         if (ssaoMode && !doubleWide) {
-            const int hw = (int)sw / 2, hh = (int)sh / 2;
+            const bool dlss = getenv("BITXR_HARNESS_DLSS") != nullptr;
+            const int cw = dlss ? (int)sw * 2 / 3 : (int)sw, chh = dlss ? (int)sh * 2 / 3 : (int)sh;  // the scene
+            const double k = (double)cw / sw;
+            const int scx = (int)(ecx * k), scy = (int)(ecy * k), smid = (int)(midPx * k);  // centre, mid ring
+            const int hw = cw / 2, hh = chh / 2;
+            // DCS's geometry pass: five RG8 targets and a depth buffer.
+            ComPtr<ID3D11RenderTargetView> gRtv[5];
+            ComPtr<ID3D11DepthStencilView> gDsv;
+            if (dlss) {
+                D3D11_TEXTURE2D_DESC gd = {};
+                gd.Width = cw;
+                gd.Height = chh;
+                gd.MipLevels = 1;
+                gd.ArraySize = 5;
+                gd.Format = DXGI_FORMAT_R8G8_UNORM;
+                gd.SampleDesc.Count = 1;
+                gd.BindFlags = D3D11_BIND_RENDER_TARGET;
+                ComPtr<ID3D11Texture2D> gTex, gDepth;
+                g_device->CreateTexture2D(&gd, nullptr, &gTex);
+                for (UINT i = 0; i < 5; i++) {
+                    D3D11_RENDER_TARGET_VIEW_DESC gv = {};
+                    gv.Format = gd.Format;
+                    gv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+                    gv.Texture2DArray.FirstArraySlice = i;
+                    gv.Texture2DArray.ArraySize = 1;
+                    g_device->CreateRenderTargetView(gTex.Get(), &gv, &gRtv[i]);
+                }
+                gd.ArraySize = 1;
+                gd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+                gd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+                g_device->CreateTexture2D(&gd, nullptr, &gDepth);
+                g_device->CreateDepthStencilView(gDepth.Get(), nullptr, &gDsv);
+            }
+            auto eyePass = [&]() {
+                if (!dlss) {
+                    drawPass(true);
+                    return;
+                }
+                ID3D11RenderTargetView* r[5];
+                for (int i = 0; i < 5; i++) r[i] = gRtv[i].Get();
+                g_ctx->OMSetRenderTargets(5, r, gDsv.Get());
+                ID3D11RenderTargetView* none = nullptr;
+                g_ctx->OMSetRenderTargets(1, &none, nullptr);
+                g_ctx->Flush();  // send the last frame's timing queries off, as an app's own frame would (drawPass reads back)
+            };
             const char* ssrc = R"(
                 float4 vs(uint id : SV_VertexID) : SV_Position {
                     float2 uv = float2((id << 1) & 2, id & 2);
@@ -1107,10 +1153,10 @@ int main(int argc, char** argv) {
             endFrame();
             // Foveated.
             settle("[effects]\nssao_foveate=1\nadaptive=0\n");
-            drawPass(true);  // as in DCS, an eye pass first: it tells which eye the SSAO pass is for
+            eyePass();  // as in DCS, an eye pass first: it tells which eye the SSAO pass is for
             auto sp1 = ssaoPass();
-            same8(sp1, ecx / 2 - 16, ecy / 2 - 16, 32, sch, scv);
-            same8(sp1, (ecx - midPx) / 2 - 16, ecy / 2 - 16, 32, smh, smv);
+            same8(sp1, scx / 2 - 16, scy / 2 - 16, 32, sch, scv);
+            same8(sp1, (scx - smid) / 2 - 16, scy / 2 - 16, 32, smh, smv);
             same8(sp1, 0, 0, 32, skh, skv);
             // Share of 4x4 blocks whose 16 pixels are all the same (4x4 rate).
             auto uniform4 = [&](const std::vector<uint8_t>& p, int x0, int y0, int n) {
@@ -1127,11 +1173,11 @@ int main(int argc, char** argv) {
                     }
                 return double(same) / cnt;
             };
-            const double mid4 = uniform4(sp1, (ecx - midPx) / 2 - 16, ecy / 2 - 16, 32), corner4 = uniform4(sp1, 0, 0, 32);
-            printf("ssao foveated: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 1/1) 4x4 %.2f (expect 0), "
+            const double mid4 = uniform4(sp1, (scx - smid) / 2 - 16, scy / 2 - 16, 32), corner4 = uniform4(sp1, 0, 0, 32);
+            printf("ssao foveated: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 0/1) 4x4 %.2f (expect 0), "
                    "corner 4x4 %.2f (expect 1)\n", sch, scv, smh, smv, mid4, corner4);
             CHECK(sch < 0.05 && scv < 0.05, "ssao foveated: centre is not full rate");
-            CHECK(smh > 0.95 && smv > 0.95 && mid4 < 0.05, "ssao foveated: mid ring is not 2x2");
+            CHECK(smh < 0.05 && smv > 0.95 && mid4 < 0.05, "ssao foveated: mid ring is not 1x2");
             CHECK(skh > 0.95 && skv > 0.95 && corner4 > 0.95, "ssao foveated: corner is not 4x4");
             endFrame();
             // Adaptive, with a fake GPU load: 99% steps foveated SSAO down (centre
@@ -1141,18 +1187,18 @@ int main(int argc, char** argv) {
                 for (const ULONGLONG t0 = GetTickCount64(); GetTickCount64() - t0 < (ULONGLONG)ms;) {
                     XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
                     xrBeginFrame(session, &fbi);
-                    drawPass(true);
+                    eyePass();
                     ssaoDraw();
                     endFrame();
                     Sleep(50);
                 }
                 XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
                 xrBeginFrame(session, &fbi);
-                drawPass(true);
+                eyePass();
             };
             auto centreRate = [&](double& h, double& v) {
                 auto p = ssaoPass();
-                same8(p, ecx / 2 - 16, ecy / 2 - 16, 32, h, v);
+                same8(p, scx / 2 - 16, scy / 2 - 16, 32, h, v);
                 return p;
             };
             SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "99");
@@ -1161,8 +1207,8 @@ int main(int argc, char** argv) {
             adaptiveFrames(1500);
             double ach, acv;
             auto sp3 = centreRate(ach, acv);
-            const double ac4 = uniform4(sp3, ecx / 2 - 16, ecy / 2 - 16, 32);
-            const double am4 = uniform4(sp3, (ecx - midPx) / 2 - 16, ecy / 2 - 16, 32);
+            const double ac4 = uniform4(sp3, scx / 2 - 16, scy / 2 - 16, 32);
+            const double am4 = uniform4(sp3, (scx - smid) / 2 - 16, scy / 2 - 16, 32);
             printf("ssao adaptive, load 99%%: centre %.2f/%.2f 4x4 %.2f (expect 1/1, 0), mid 4x4 %.2f (expect 1)\n",
                    ach, acv, ac4, am4);
             CHECK(ach > 0.95 && acv > 0.95 && ac4 < 0.05, "ssao adaptive: centre did not step down to 2x2");
@@ -1210,7 +1256,7 @@ int main(int argc, char** argv) {
 
             // "X" as DCS draws it: one [RGBA16F] target at 2/3 of the eye size,
             // no depth, after an eye pass (which tells the eye).
-            const int xw = (int)sw * 2 / 3, xh = (int)sh * 2 / 3;
+            const int xw = cw * 2 / 3, xh = chh * 2 / 3;
             D3D11_TEXTURE2D_DESC xd = {};
             xd.Width = xw;
             xd.Height = xh;
@@ -1229,7 +1275,7 @@ int main(int argc, char** argv) {
             g_device->CreateRenderTargetView(xTex.Get(), nullptr, &xRtv);
             // Red channel of each pixel (raw half-float bits).
             auto xFrame = [&]() {
-                drawPass(true);  // eye pass first
+                eyePass();  // eye pass first
                 ID3D11RenderTargetView* r = xRtv.Get();
                 g_ctx->OMSetRenderTargets(1, &r, nullptr);
                 const float grey[4] = {0.5f, 0.5f, 0.5f, 1};
@@ -1269,12 +1315,52 @@ int main(int argc, char** argv) {
             };
             settle("[effects]\nwater_foveate=1\nadaptive=0\n");
             auto x1 = xFrame();
-            sameX(x1, ecx * 2 / 3 - 16, ecy * 2 / 3 - 16, 32, sch, scv);
+            sameX(x1, scx * 2 / 3 - 16, scy * 2 / 3 - 16, 32, sch, scv);
             sameX(x1, 0, 0, 32, skh, skv);
             printf("x foveated: centre %.2f/%.2f (expect 0/0), corner %.2f/%.2f (expect 1/1)\n", sch, scv, skh, skv);
             CHECK(sch < 0.05 && scv < 0.05, "x foveated: centre is not full rate");
             CHECK(skh > 0.95 && skv > 0.95, "x foveated: corner is not coarse");
             endFrame();
+            if (dlss) {  // a pass of the scene's size is 2/3 of the eye here, but not water
+                settle("[effects]\nwater_foveate=1\nadaptive=0\n");
+                eyePass();
+                D3D11_TEXTURE2D_DESC fd = {};
+                fd.Width = cw;
+                fd.Height = chh;
+                fd.MipLevels = 1;
+                fd.ArraySize = 1;
+                fd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                fd.SampleDesc.Count = 1;
+                fd.BindFlags = D3D11_BIND_RENDER_TARGET;
+                ComPtr<ID3D11Texture2D> fTex, fStage;
+                ComPtr<ID3D11RenderTargetView> fRtv;
+                g_device->CreateTexture2D(&fd, nullptr, &fTex);
+                g_device->CreateRenderTargetView(fTex.Get(), nullptr, &fRtv);
+                fd.BindFlags = 0;
+                fd.Usage = D3D11_USAGE_STAGING;
+                fd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                g_device->CreateTexture2D(&fd, nullptr, &fStage);
+                ID3D11RenderTargetView* r = fRtv.Get();
+                g_ctx->OMSetRenderTargets(1, &r, nullptr);
+                D3D11_VIEWPORT vp = {0, 0, (float)cw, (float)chh, 0, 1};
+                g_ctx->RSSetViewports(1, &vp);
+                g_ctx->VSSetShader(svs.Get(), nullptr, 0);
+                g_ctx->PSSetShader(sps.Get(), nullptr, 0);
+                g_ctx->Draw(3, 0);
+                ID3D11RenderTargetView* none = nullptr;
+                g_ctx->OMSetRenderTargets(1, &none, nullptr);
+                g_ctx->CopyResource(fStage.Get(), fTex.Get());
+                int same = 0;
+                D3D11_MAPPED_SUBRESOURCE m;
+                if (SUCCEEDED(g_ctx->Map(fStage.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                    const uint16_t* p = (const uint16_t*)m.pData;
+                    for (int x = 0; x < 64; x += 2) same += p[x * 4] == p[(x + 1) * 4];
+                    g_ctx->Unmap(fStage.Get(), 0);
+                }
+                printf("dlss: scene-size pass corner, %d of 32 pairs the same (expect 0: not taken for water)\n", same);
+                CHECK(same < 3, "dlss: a scene-size pass was taken for water");
+                endFrame();
+            }
             settle("[effects]\nwater_off=1\n");
             auto x3 = xFrame();
             size_t black = 0;

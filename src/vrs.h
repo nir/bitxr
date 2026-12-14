@@ -131,14 +131,20 @@ private:
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only
     void fill(Mask& m, int w, int h, int kind);
     void reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int kind, const char* mode);
-    // SSAO passes (half eye size): 0 = not one, else which.
+    // DCS's geometry pass (five RG8 targets with a depth buffer), at the eye's
+    // aspect ratio: its size is the size DCS renders the 3D scene at. With an
+    // upscaler (DLSS) that is smaller than the eye.
+    bool scenePass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
+                   int eyeH) const;
+    // SSAO passes (half the scene size): 0 = not one, else which.
     enum Ssao { kNotSsao, kSsaoAo, kSsaoBlur };
     Ssao ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
-                  int eyeW, int eyeH) const;
-    bool xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
-               int eyeH) const;
+                  int sceneW, int sceneH) const;
+    bool xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int sceneW,
+               int sceneH) const;
     void beginSkip(ID3D11DeviceContext* ctx);  // m_mutex held
     void endSkip(ID3D11DeviceContext* ctx);    // m_mutex held
+    void setScene(int w, int h);  // m_mutex held
     int eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how);  // m_mutex held
     void setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv);
     void releaseMasks();
@@ -243,6 +249,10 @@ private:
     Config m_cfg;
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes
     std::atomic<int> m_eyeW{0}, m_eyeH{0};
+    // The scene's render size (see scenePass): the largest one of the last
+    // frame that had any. 0 = none seen: taken to be the eye size. m_mutex held.
+    int m_sceneW = 0, m_sceneH = 0;
+    int m_seenW = 0, m_seenH = 0;  // this frame's largest so far
     float m_cx[2] = {0.5f, 0.5f}, m_cy[2] = {0.5f, 0.5f};
     float m_tan[2][4] = {};
     float m_ipd = 0.063f;

@@ -230,6 +230,7 @@ void Vrs::shutdown() {
     memset(m_frameKey, 0, sizeof(m_frameKey));
     m_phaseOk = false;
     m_phaseSeen = 0;
+    m_sceneW = m_sceneH = m_seenW = m_seenH = 0;
     releaseMasks();
     m_device.Reset();
     m_supported = false;
@@ -332,6 +333,8 @@ void Vrs::beginFrame() {
     m_phaseEye = 0;
     m_phaseSeen = 0;
     m_bindIdx = m_eyeBindIdx = 0;
+    if (m_seenW > 0) setScene(m_seenW, m_seenH);  // a frame without a scene (a menu) keeps the last one
+    m_seenW = m_seenH = 0;
     if (m_cycling.load(std::memory_order_relaxed)) {
         m_cycleLast = m_cycleCount;
         std::fill(m_cycleCount.begin(), m_cycleCount.end(), 0);
@@ -358,6 +361,16 @@ void Vrs::beginFrame() {
         m_tracing = false;
         logf("trace: done");
     }
+}
+
+void Vrs::setScene(int w, int h) {
+    if (w == m_sceneW && h == m_sceneH) return;
+    m_sceneW = w;
+    m_sceneH = h;
+    const int eyeW = m_eyeW.load(), eyeH = m_eyeH.load();
+    logf("effects: the 3D scene is rendered at %dx%d, %.0f%% of the eye's %dx%d", w, h, eyeW > 0 ? 100.0 * w / eyeW : 0.0,
+         eyeW, eyeH);
+    m_ssaoLogged = m_xLogged = false;  // log the effects' passes again at their new sizes
 }
 
 int Vrs::eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how) {
@@ -632,6 +645,19 @@ void appendFmt(char* buf, size_t size, DXGI_FORMAT f) {
         snprintf(buf + len, size - len, "fmt%d", (int)f);
 }
 
+// Identifies a pass's depth buffer (+ array slice); null without one.
+static const void* depthKeyOf(ID3D11DepthStencilView* dsv) {
+    if (!dsv) return nullptr;
+    ComPtr<ID3D11Resource> res;
+    dsv->GetResource(&res);
+    D3D11_DEPTH_STENCIL_VIEW_DESC dd;
+    dsv->GetDesc(&dd);
+    UINT slice = dd.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DARRAY     ? dd.Texture2DArray.FirstArraySlice
+                 : dd.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY ? dd.Texture2DMSArray.FirstArraySlice
+                                                                            : 0;
+    return (const char*)res.Get() + (slice & 15);  // resources are 16-byte aligned
+}
+
 void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                              ID3D11DepthStencilView* dsv) {
     if (!m_ready) return;
@@ -741,6 +767,16 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
 
     std::lock_guard lock(m_mutex);
     if (m_skipCtx.load(std::memory_order_relaxed) == ctx) endSkip(ctx);
+    // The scene's render size, which the effects' sizes follow.
+    if (scenePass(n, rtvs, dsv, w, h, eyeW, eyeH)) {
+        if (w > m_seenW) m_seenW = w, m_seenH = h;
+        if (!m_sceneW) setScene(w, h);
+        if (!want) {  // smaller than the eye: no VRS here, but it tells which eye the effects after it are for
+            const char* how = "";
+            eyeOf(tex.Get(), depthKeyOf(dsv), &how);
+        }
+    }
+    const int sceneW = m_sceneW ? m_sceneW : eyeW, sceneH = m_sceneW ? m_sceneH : eyeH;
     // [effects] SSAO (its half-size passes) and X (an unidentified 2/3-size
     // HDR pass, one per eye): skipped, or foveated with the soft mask.
     const char* ssaoNote = "";
@@ -753,7 +789,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     const char* effect = nullptr;
     bool fxOff = false;
     if (ssaoOff || ssaoFov) {
-        if (Ssao kind = ssaoPass(n, rtvs, dsv, w, h, eyeW, eyeH)) {
+        if (Ssao kind = ssaoPass(n, rtvs, dsv, w, h, sceneW, sceneH)) {
             if (!m_ssaoLogged) {
                 m_ssaoLogged = true;
                 logf("effects: SSAO %s pass found, %dx%d", kind == kSsaoAo ? "AO" : "blur", w, h);
@@ -762,7 +798,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             fxOff = ssaoOff;
         }
     }
-    if ((xOff || xFov) && !effect && xPass(n, rtvs, dsv, w, h, eyeW, eyeH)) {
+    if ((xOff || xFov) && !effect && xPass(n, rtvs, dsv, w, h, sceneW, sceneH)) {
         if (!m_xLogged) {
             m_xLogged = true;
             logf("effects: X pass found, %dx%d", w, h);
@@ -818,17 +854,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     if (want && !ssaoDecision && m_cfg.vrs && (dsv || !m_cfg.vrsRequireDepth)) {
         how = "pair";
         // Depth buffer (+ array slice) of this pass, to tell the eyes apart.
-        const void* depthKey = nullptr;
-        if (dsv && !doubleWide) {
-            ComPtr<ID3D11Resource> dres;
-            dsv->GetResource(&dres);
-            D3D11_DEPTH_STENCIL_VIEW_DESC dd;
-            dsv->GetDesc(&dd);
-            UINT slice = dd.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DARRAY     ? dd.Texture2DArray.FirstArraySlice
-                         : dd.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY ? dd.Texture2DMSArray.FirstArraySlice
-                                                                                    : 0;
-            depthKey = (const char*)dres.Get() + (slice & 15);  // resources are 16-byte aligned
-        }
+        const void* depthKey = doubleWide ? nullptr : depthKeyOf(dsv);
         int kind = doubleWide ? kPair : eyeOf(tex.Get(), depthKey, &how);
         eyeName = kind == kPair ? "side-by-side" : kind == kLeft ? "left eye" : "right eye";
         Mask* m = findMask(w, h, kind);
@@ -896,23 +922,40 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);
 }
 
-bool Vrs::xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
-                int eyeH) const {
-    // X: one [RGBA16F] target at 2/3 of the eye size (2218x2181 for 3328x3272),
+bool Vrs::scenePass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
+                    int eyeH) const {
+    if (!dsv || n < 5 || !rtvs || eyeW <= 0 || eyeH <= 0 || w <= 0 || h <= 0) return false;
+    // At most the eye size, at least a quarter of it, and the eye's shape
+    // (within 2%: upscalers round the size), so not a mirror or a camera view.
+    if (w > eyeW || h > eyeH || w < eyeW / 4) return false;
+    if (std::abs((double)w * eyeH / ((double)h * eyeW) - 1.0) > 0.02) return false;
+    int rg8 = 0;  // DLAA and DLSS add a target for motion vectors
+    for (UINT i = 0; i < n; i++) {
+        if (!rtvs[i]) continue;
+        D3D11_RENDER_TARGET_VIEW_DESC rd;
+        rtvs[i]->GetDesc(&rd);
+        rg8 += rd.Format == DXGI_FORMAT_R8G8_UNORM;
+    }
+    return rg8 >= 5;
+}
+
+bool Vrs::xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int sceneW,
+                int sceneH) const {
+    // X: one [RGBA16F] target at 2/3 of the scene size (2218x2181 for 3328x3272),
     // no depth buffer.
-    if (dsv || n != 1 || !rtvs || !rtvs[0] || eyeW <= 0) return false;
-    if (std::abs(w - eyeW * 2 / 3) > 1 || std::abs(h - eyeH * 2 / 3) > 1) return false;
+    if (dsv || n != 1 || !rtvs || !rtvs[0] || sceneW <= 0) return false;
+    if (std::abs(w - sceneW * 2 / 3) > 1 || std::abs(h - sceneH * 2 / 3) > 1) return false;
     D3D11_RENDER_TARGET_VIEW_DESC rd;
     rtvs[0]->GetDesc(&rd);
     return rd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D;
 }
 
 Vrs::Ssao Vrs::ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
-                        int eyeW, int eyeH) const {
-    // DCS: the AO pass writes [R8 AO + R16F] at half the eye size, its blur
+                        int sceneW, int sceneH) const {
+    // DCS: the AO pass writes [R8 AO + R16F] at half the scene size, its blur
     // [R8] at the same size; neither has a depth buffer.
-    if (dsv || n < 1 || n > 2 || !rtvs || !rtvs[0] || eyeW <= 0) return kNotSsao;
-    if ((w != eyeW / 2 && w != (eyeW + 1) / 2) || (h != eyeH / 2 && h != (eyeH + 1) / 2)) return kNotSsao;
+    if (dsv || n < 1 || n > 2 || !rtvs || !rtvs[0] || sceneW <= 0) return kNotSsao;
+    if ((w != sceneW / 2 && w != (sceneW + 1) / 2) || (h != sceneH / 2 && h != (sceneH + 1) / 2)) return kNotSsao;
     D3D11_RENDER_TARGET_VIEW_DESC rd;
     rtvs[0]->GetDesc(&rd);
     if (rd.Format != DXGI_FORMAT_R8_UNORM || rd.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D) return kNotSsao;
