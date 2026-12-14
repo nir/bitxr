@@ -68,7 +68,7 @@ int64_t g_periodNs = 13888889;
 int64_t g_lastDisplay = 0;  // the last predicted display time, handed back at xrEndFrame  // what the fake runtime's xrWaitFrame reports
 std::vector<XrCompositionLayerProjection> g_lastProj;
 std::vector<XrCompositionLayerProjectionView> g_lastViews;
-std::vector<XrCompositionLayerQuad> g_lastQuads;
+std::vector<XrCompositionLayerQuad> g_lastQuads, g_lastMessages;  // the stats panel; the message after a shortcut
 bool g_refuseQuads = false;  // xrEndFrame fails while a quad layer is in it
 int g_spaces = 0;
 
@@ -223,10 +223,12 @@ XrResult XRAPI_CALL rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
         if (info->displayTime != g_rtDisplay[f % 4096]) g_rtWrongTime++;
     }
     g_lastQuads.clear();
+    g_lastMessages.clear();
     for (uint32_t i = 0; i < info->layerCount; i++)
         if (info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
             if (g_refuseQuads) return XR_ERROR_LAYER_INVALID;
-            g_lastQuads.push_back(*(const XrCompositionLayerQuad*)info->layers[i]);
+            auto& q = *(const XrCompositionLayerQuad*)info->layers[i];
+            (std::fabs(q.pose.position.x) < 1e-4f ? g_lastMessages : g_lastQuads).push_back(q);  // the message is in the middle
         }
     g_lastEnd = *info;
     g_lastProj.clear();
@@ -2298,7 +2300,7 @@ int main(int argc, char** argv) {
                 fei.layerCount = empty ? 0 : 1;
                 fei.layers = layers;
                 CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "panel: xrEndFrame failed");
-                if (empty) noLayerQuads += (int)g_lastQuads.size();
+                if (empty) noLayerQuads += (int)(g_lastQuads.size() + g_lastMessages.size());
                 g_ctx->Flush();
                 Sleep(11);
             }
@@ -2367,6 +2369,23 @@ int main(int argc, char** argv) {
             keys("17,18,120", 60);
             CHECK(g_lastQuads.empty(), "keys: Ctrl+Alt+F9 didn't hide the overlay");
             run(1000);
+            CHECK(g_lastMessages.size() == 1, "keys: no message after a press");
+            if (g_lastMessages.size() == 1) {
+                const XrCompositionLayerQuad& q = g_lastMessages[0];
+                auto& at = q.pose.position;
+                printf("message: at (%.2f %.2f %.2f) m, %.2f x %.2f m\n", at.x, at.y, at.z, q.size.width, q.size.height);
+                CHECK(at.y < -0.15f && at.y > -0.25f && at.z < -1.1f, "message: not a bit below straight ahead");
+                auto* chain = (FakeSwapchain*)q.subImage.swapchain;
+                const uint32_t last = (chain->next + (uint32_t)chain->images.size() - 1) % (uint32_t)chain->images.size();
+                int mw, mh;
+                auto px = readback(chain->images[last].Get(), 0, mw, mh);
+                int bright = 0;
+                for (uint32_t v : px) bright += (v >> 24) == 255;
+                CHECK(bright > 300 && (px[(size_t)mw * (mh / 2)] >> 24) == 0, "message: its picture is wrong");
+                writeBmp(outDir + "\\message.bmp", px, mw, 0, 0, mw, mh);
+            }
+            run(1300);
+            CHECK(g_lastMessages.empty(), "keys: the message stayed longer than 2 s");
             CHECK(g_lastQuads.empty() && shown() == 0, "keys: the overlay came back, or the ini says %d", shown());
             keys("0", 50);
             keys("17,18,120", 50);
@@ -2396,12 +2415,13 @@ int main(int argc, char** argv) {
         CHECK(noLayerQuads == 0, "panel: submitted with a frame that has no layers");
         writeIni(0);
         run(1200);
-        CHECK(g_lastQuads.empty() && g_fakeSwapchains.size() == before && g_spaces == 0, "panel: still there after switching it off");
+        // The message keeps its swapchain and space for the next press.
+        CHECK(g_lastQuads.empty() && g_fakeSwapchains.size() == before + 1 && g_spaces == 1, "panel: still there after switching it off");
         // A runtime that won't take the panel: the app's frames must go on.
         g_refuseQuads = true;
         writeIni(0, 0, false, "[panel]\nshow=1\n");
         run(2500);
-        CHECK(g_lastEnd.layerCount == 1 && g_lastQuads.empty() && g_fakeSwapchains.size() == before,
+        CHECK(g_lastEnd.layerCount == 1 && g_lastQuads.empty() && g_fakeSwapchains.size() == before + 1,
               "panel: refused by the runtime, but not dropped");
         g_refuseQuads = false;
         // Off and on again tries again; left on, the session's end cleans it up.

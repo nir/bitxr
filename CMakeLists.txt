@@ -73,7 +73,7 @@ add_library(bitxr SHARED
   src/vrs.cpp
   src/mask.cpp
   src/vrs_timing.cpp
-  src/stats_panel.cpp
+  src/stats_panel.cpp src/head_quad.cpp src/key_message.cpp
   src/pacing.cpp
   src/pacing_record.cpp
   src/wait_shift.cpp

@@ -42,6 +42,7 @@
 #include "wait_shift.h"
 #include "ptt.h"
 #include "stats_panel.h"
+#include "key_message.h"
 #include "vrs.h"
 
 namespace bitxr {
@@ -235,6 +236,7 @@ XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
             g.sessions.erase(it);
         }
         StatsPanel::get().sessionOver();
+        KeyMessage::get().sessionOver();
         Vrs::get().shutdown();
         Pacing::get().setDevice(nullptr);
     }
@@ -693,14 +695,18 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     ID3D11DeviceContext* context = nullptr;
     FrameRewrite rewrite;
     bool rewritten = false;
-    const XrCompositionLayerBaseHeader* panel = nullptr;
+    const XrCompositionLayerBaseHeader *panel = nullptr, *message = nullptr;
     {
         std::lock_guard lock(g.mutex);
         if (uint64_t gen = g.watcher.generation(); gen != g.seenConfigGen) {  // one atomic load per frame
             g.seenConfigGen = gen;
             applyLiveConfig(g.watcher.take());
         }
-        if (Config c = g.cfg; pollHotkeys(c)) applyLiveConfig(c);
+        Config c = g.cfg;
+        if (const std::string said = pollHotkeys(c); !said.empty()) {
+            applyLiveConfig(c);
+            KeyMessage::get().show(said);
+        }
         auto sit = g.sessions.find(session);
         if (sit != g.sessions.end() && sit->second->ok) context = sit->second->gpu.context();
         if (Pacing::get().on()) {
@@ -756,6 +762,10 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 // Not on a frame without layers (nothing is shown then).
                 if (frameEndInfo->layerCount) panel = p.layer(session, context);
             }
+            if (KeyMessage& m = KeyMessage::get(); m.active() && frameEndInfo->layerCount) {
+                Vrs::Bypass bypass;
+                message = m.layer(session, context);
+            }
             const bool dump = g.dumpPending;
             g.dumpPending = false;
             if (g.cfg.downsample) rewritten = downsampleFrame(s, frameEndInfo, rewrite, dump);
@@ -787,9 +797,10 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     XrFrameEndInfo out = rewritten ? rewrite.info : *frameEndInfo;
     const XrFrameEndInfo plain = out;
     std::vector<const XrCompositionLayerBaseHeader*> withPanel;
-    if (panel) {
+    if (panel || message) {
         withPanel.assign(out.layers, out.layers + out.layerCount);
-        withPanel.push_back(panel);
+        if (panel) withPanel.push_back(panel);
+        if (message) withPanel.push_back(message);  // over the panel
         out.layers = withPanel.data();
         out.layerCount = (uint32_t)withPanel.size();
     }
@@ -805,11 +816,12 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     if (!end.drop && XR_SUCCEEDED(res)) {
         out.displayTime = vdDisplay;
         res = g.next.EndFrame(session, &out);
-        if (panel && (res == XR_ERROR_LAYER_INVALID || res == XR_ERROR_LAYER_LIMIT_EXCEEDED ||
+        if ((panel || message) && (res == XR_ERROR_LAYER_INVALID || res == XR_ERROR_LAYER_LIMIT_EXCEEDED ||
                       res == XR_ERROR_VALIDATION_FAILURE || res == XR_ERROR_SWAPCHAIN_RECT_INVALID)) {
             {
                 std::lock_guard lock(g.mutex);
-                StatsPanel::get().refused(res);
+                if (panel) StatsPanel::get().refused(res);
+                if (message) KeyMessage::get().refused(res);
             }
             out.layers = plain.layers;  // hand the frame in again as the app made it
             out.layerCount = plain.layerCount;
@@ -857,6 +869,7 @@ XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
     {
         std::lock_guard lock(g.mutex);
         StatsPanel::get().shutdown();
+        KeyMessage::get().shutdown();
         g.swapchains.clear();
         g.sessions.clear();
         g.active = false;
@@ -974,6 +987,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
                  reinterpret_cast<PFN_xrVoidFunction*>(&g.next.ConvertTimeToQpc));
     logf("pacing: runtime %s convert display times to QPC", g.next.ConvertTimeToQpc ? "can" : "can't");
     StatsPanel::get().setInstance(*instance, nextGipa);
+    KeyMessage::get().setInstance(*instance, nextGipa);
     StatsPanel::get().configure(g.cfg);
     Pacing::get().setToQpc(xrTimeToQpc);
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);

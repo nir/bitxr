@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "config.h"
+#include "head_quad.h"
 
 namespace bitxr {
 
@@ -51,7 +52,7 @@ public:
     // The panel to submit with this frame, or null.
     const XrCompositionLayerBaseHeader* layer(XrSession session, ID3D11DeviceContext* imm);
     // The runtime refused a frame that had the panel: no panel in this session.
-    void refused(XrResult res);
+    void refused(XrResult res) { m_quad.refused(res); }
     void sessionOver();  // before xrDestroySession
     void shutdown();     // stops the worker
 
@@ -69,28 +70,16 @@ private:
     void clear();  // forgets what was measured
     void worker();
     void draw(const Text& t, std::vector<uint32_t>& px);
-    bool create(XrSession session);
-    void destroy();
 
     bool m_on = false;
     float m_xDeg = -14, m_yDeg = 12, m_scale = 1;
-
-    XrInstance m_instance = XR_NULL_HANDLE;
-    PFN_xrGetInstanceProcAddr m_gipa = nullptr;
 
     std::deque<float> m_frames;  // ms, the last kFrames
     std::deque<Point> m_load;    // the last kLoadMs
     int64_t m_lastEnd = 0, m_freq = 1;
     uint64_t m_lastStatus = 0, m_lastText = 0;
 
-    // Swapchain.
-    XrSession m_session = XR_NULL_HANDLE;
-    XrSwapchain m_chain = XR_NULL_HANDLE;
-    XrSpace m_space = XR_NULL_HANDLE;
-    std::vector<ID3D11Texture2D*> m_images;  // owned by the runtime
-    bool m_bgra = false, m_failed = false, m_haveImage = false;
-    int m_acquired = -1;  // an image acquired but not ready to write yet
-    XrCompositionLayerQuad m_quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    HeadQuad m_quad{"panel", kW, kH};
 
     // Worker.
     std::thread m_thread;

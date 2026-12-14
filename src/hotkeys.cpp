@@ -69,21 +69,22 @@ bool inFront() {
     return fake || pid == GetCurrentProcessId();
 }
 
-void flip(int action, Config& c) {
+// Returns what it is now, for the headset.
+const char* flip(int action, Config& c) {
     const wchar_t* fx = L"effects";
     switch (action) {
         case kKeyGeometry:
             c.vrs = !c.vrs;
             save({{L"bitxr", L"vrs", c.vrs}});
-            break;
+            return c.vrs ? "Geometry: Foveated" : "Geometry: Full detail";
         case kKeyEffects:  // one switch for both, as in the app
             c.ssaoFoveate = c.xFoveate = !(c.ssaoFoveate || c.xFoveate);
             save({{fx, L"ssao_foveate", c.ssaoFoveate}, {fx, L"water_foveate", c.xFoveate}});
-            break;
+            return c.ssaoFoveate ? "SSAO and water: Foveated" : "SSAO and water: Full detail";
         case kKeySsaoOff:
             c.ssaoOff = !c.ssaoOff;
             save({{fx, L"ssao_off", c.ssaoOff}});
-            break;
+            return c.ssaoOff ? "SSAO: Disabled" : "SSAO: Enabled";
         case kKeyPacing:
             c.pacingReturnNow = !c.pacingReturnNow;
             if (c.pacingReturnNow) {
@@ -91,12 +92,13 @@ void flip(int action, Config& c) {
                 save({{L"pacing", L"max_wait_auto", true}});
             }
             save({{L"pacing", L"return_immediately", c.pacingReturnNow}});
-            break;
+            return c.pacingReturnNow ? "Pacing: On" : "Pacing: Off";
         case kKeyOverlay:
             c.panelShow = !c.panelShow;
             save({{L"panel", L"show", c.panelShow}});
-            break;
+            return c.panelShow ? "Overlay: On" : "Overlay: Off";
     }
+    return "";
 }
 
 }  // namespace
@@ -126,9 +128,9 @@ Hotkey parseHotkey(const std::string& s) {
     return k.bound() ? k : Hotkey{};
 }
 
-bool pollHotkeys(Config& cfg) {
+std::string pollHotkeys(Config& cfg) {
     static bool held[kKeyActions] = {};
-    bool any = false;
+    std::string said;
     int mods = -1;  // read once, only when a key goes down
     const Hotkeys keys = cfg.hotkeys;
     for (int i = 0; i < kKeyActions; i++) {
@@ -138,11 +140,10 @@ bool pollHotkeys(Config& cfg) {
         if (!pressed) continue;
         if (mods < 0) mods = !inFront() ? 8 : int(isDown(VK_CONTROL)) | int(isDown(VK_MENU)) << 1 | int(isDown(VK_SHIFT)) << 2;
         if (mods != (int(keys[i].ctrl) | int(keys[i].alt) << 1 | int(keys[i].shift) << 2)) continue;
-        flip(i, cfg);
-        logf("keys: %s pressed, %ls switched", toString(keys[i]).c_str(), kHotkeyIni[i]);
-        any = true;
+        said = flip(i, cfg);
+        logf("keys: %s pressed, %s", toString(keys[i]).c_str(), said.c_str());
     }
-    return any;
+    return said;
 }
 
 }  // namespace bitxr

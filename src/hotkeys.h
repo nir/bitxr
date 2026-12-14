@@ -60,8 +60,9 @@ using Hotkeys = std::array<Hotkey, kKeyActions>;
 std::string toString(const Hotkey& k);
 Hotkey parseHotkey(const std::string& s);
 
-// Render thread, once a frame. True when a shortcut was pressed: cfg has the
-// new values, which are being written to the ini on a thread of its own.
-bool pollHotkeys(Config& cfg);
+// Render thread, once a frame. When a shortcut was pressed, returns what it did
+// ("Geometry: Foveated"), else an empty string. cfg has the new values, which
+// are being written to the ini on a thread of its own.
+std::string pollHotkeys(Config& cfg);
 
 }  // namespace bitxr
