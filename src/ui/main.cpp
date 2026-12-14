@@ -554,7 +554,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kEffects, kPacing, kPtt, kAbout };
+enum class Page { kHome, kFoveation, kEffects, kPacing, kOverlay, kPtt, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -631,6 +631,9 @@ void writeIni(App& a) {
     if (c.adaptiveSsaoOff != disk.adaptiveSsaoOff)
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
     if (c.panelShow != disk.panelShow) writeKey(L"panel", L"show", c.panelShow ? "1" : "0");
+    if (std::fabs(c.panelXDeg - disk.panelXDeg) > 1e-4f) writeKey(L"panel", L"x_deg", fmt("%.0f", c.panelXDeg));
+    if (std::fabs(c.panelYDeg - disk.panelYDeg) > 1e-4f) writeKey(L"panel", L"y_deg", fmt("%.0f", c.panelYDeg));
+    if (std::fabs(c.panelScale - disk.panelScale) > 1e-4f) writeKey(L"panel", L"size", fmt("%.2f", c.panelScale));
     if (c.pacingOn != disk.pacingOn) writeKey(L"pacing", L"on", c.pacingOn ? "1" : "0");
     if (c.pacingLive != disk.pacingLive) writeKey(L"pacing", L"live", c.pacingLive ? "1" : "0");
     if (c.pacingRecord != disk.pacingRecord) writeKey(L"pacing", L"record", c.pacingRecord ? "1" : "0");
@@ -936,15 +939,6 @@ void pageHome(App& a, float width) {
             if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
             a.statusTitle = a.reg.enabled ? "Layer enabled" : "Layer disabled";
             a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
-        }
-        divider(inner);
-        ImGui::Dummy(ImVec2(0, S(2)));
-        if (switchRow("##panel", "Show a stats panel in the headset",
-                      "A small panel that floats in your view with the frame rate, the GPU load and frame times. To see "
-                      "what a BitXR setting saves, switch it off and on in flight and compare the GPU load.",
-                      a.cfg.panelShow, a.reg.enabled, inner)) {
-            a.cfg.panelShow = !a.cfg.panelShow;
-            writeIni(a);
         }
     }
     endCard(c);
@@ -1324,6 +1318,52 @@ float readAutoWait() {
     }
     const uint64_t at = view->updatedMs, t = GetTickCount64();
     return t < at + 2000 ? view->waitMs : -1.0f;
+}
+
+// The stats panel in the headset ([panel]).
+void pageOverlay(App& a, float width) {
+    Config& c = a.cfg;
+    CardScope card = beginCard(width);
+    float inner = width - 2 * padX();
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Overlay");
+    ImGui::PopFont();
+    softText("A small panel that floats in your view in the headset. It shows your frame rate, how busy the graphics card "
+             "is, frame times, and what BitXR is doing. Use it to see what BitXR saves: in flight, switch a BitXR setting "
+             "off and on and compare the GPU load.");
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    divider(inner);
+    if (switchRow("##panel", "Show the overlay in the headset", "Takes effect right away, even in flight.", c.panelShow,
+                  inner, layerOn)) {
+        c.panelShow = !c.panelShow;
+        writeIni(a);
+        a.status = c.panelShow ? "The overlay shows in your headset." : "The overlay is hidden.";
+    }
+    divider(inner);
+    ImGui::Dummy(ImVec2(0, S(4)));
+    auto degrees = [](float v, const char* minus, const char* plus) {
+        char s[32];
+        snprintf(s, sizeof(s), "%.0f\xC2\xB0%s%s", std::fabs(v), std::round(v) == 0 ? "" : " ",
+                 std::round(v) == 0 ? "" : v < 0 ? minus : plus);
+        return std::string(s);
+    };
+    float size = std::round(c.panelScale * 100);
+    bool ch = false;
+    ch |= sliderRow(a, "Left / right", "", "##panelx", &c.panelXDeg, -45.0f, 45.0f,
+                    degrees(c.panelXDeg, "left", "right").c_str(), inner, layerOn);
+    ch |= sliderRow(a, "Up / down", "", "##panely", &c.panelYDeg, -45.0f, 45.0f,
+                    degrees(c.panelYDeg, "down", "up").c_str(), inner, layerOn);
+    if (sliderRow(a, "Size", "", "##panelsize", &size, 50.0f, 200.0f, "%.0f%%", inner, layerOn)) {
+        c.panelScale = std::round(size) / 100;
+        ch = true;
+    }
+    if (ch) {
+        c.panelXDeg = std::round(c.panelXDeg);
+        c.panelYDeg = std::round(c.panelYDeg);
+        a.pending = true;
+    }
+    endCard(card);
+    layerNotice(a);
 }
 
 // What most people need: what it's for, and one switch for return_immediately
@@ -1806,6 +1846,8 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Pacing", Page::kPacing, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Overlay", Page::kOverlay, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Push-to-talk", Page::kPtt, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
@@ -1837,6 +1879,8 @@ void drawFrame(App& a) {
         pageFoveation(a, w);
     else if (a.page == Page::kEffects)
         pageEffects(a, w);
+    else if (a.page == Page::kOverlay)
+        pageOverlay(a, w);
     else if (a.page == Page::kPtt)
         pagePtt(a, w);
     else if (a.page == Page::kPacing)
@@ -2069,6 +2113,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             i++;
             if (!wcscmp(argv[i], L"geometry") || !wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
             if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
+            if (!wcscmp(argv[i], L"overlay")) startPage = Page::kOverlay;
             if (!wcscmp(argv[i], L"ptt")) startPage = Page::kPtt;
             if (!wcscmp(argv[i], L"pacing")) startPage = Page::kPacing;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;

@@ -177,16 +177,15 @@ adaptive_ssao_off=1
 
 ; ---------------------------------------------------- stats panel in the headset
 ; A small board that floats in your view: frame rate, GPU load, frame times, and
-; what BitXR is doing. Live. The numbers are over the last 10 seconds and start
-; over when a BitXR setting changes, so each setting is measured by itself.
+; what BitXR is doing. Live. The app's Overlay page has all of these.
 [panel]
-; 1 = show it. The app's Home page has a switch for it.
+; 1 = show it.
 show=0
 ; Where it is, in degrees from straight ahead: right and up (negative = left,
 ; down). -45 to 45.
 x_deg=-14
 y_deg=12
-; 1 = about 20 degrees wide. 0.4 to 3.
+; 1 = about 16 degrees wide. 0.4 to 3.
 size=1
 
 ; -------------------------------------------------------------- frame pacing

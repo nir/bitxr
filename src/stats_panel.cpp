@@ -14,12 +14,11 @@
 namespace bitxr {
 namespace {
 
-constexpr uint64_t kWindowMs = 10000;  // the numbers are over the last 10 s
+constexpr size_t kFrames = 200;      // frame times and the frame rate: the last 200 frames
+constexpr uint64_t kLoadMs = 3000;  // GPU load: the last 3 s
 constexpr uint64_t kStatusMs = 250, kTextMs = 500;
-constexpr uint64_t kSettleMs = 1500;  // after a setting changed: the driver's load still has the time before in it
 constexpr float kDistance = 1.2f;     // metres
-constexpr float kWidth = 0.42f;       // metres at kDistance (about 20 degrees)
-constexpr size_t kMaxPending = 16;
+constexpr float kWidth = 0.328f;      // metres at kDistance (about 16 degrees)
 
 double pct(std::vector<float>& v, double p) {
     if (v.empty()) return 0;
@@ -47,106 +46,34 @@ void StatsPanel::configure(const Config& c) {
     m_xDeg = c.panelXDeg;
     m_yDeg = c.panelYDeg;
     m_scale = c.panelScale;
-    // A change to what is being compared starts the numbers over, so that they
-    // never mix two settings.
-    char key[160];
-    snprintf(key, sizeof(key), "%d %d %d %d %d %d %.1f %.1f %.1f %d %d %d", c.vrs, c.ssaoFoveate, c.ssaoOff, c.xFoveate,
-             c.xOff, c.adaptive, c.vrsInner, c.vrsOuter, c.vrsEdge, (int)c.vrsMid, (int)c.vrsFar, (int)c.vrsEdgeRate);
     if (c.panelShow != m_on) {
         logf("panel: %s", c.panelShow ? "on" : "off");
         m_on = c.panelShow;
         m_failed = false;
-        restart();
+        clear();
         if (!m_on) {
             destroy();
             shutdown();
-            dropQueries();
         }
-    } else if (key != m_key) {
-        restart();
     }
-    m_key = key;
 }
 
-void StatsPanel::restart() {
+void StatsPanel::clear() {
     m_frames.clear();
-    m_gpuMs.clear();
     m_load.clear();
     m_lastEnd = 0;
-    m_since = GetTickCount64();
-}
-
-void StatsPanel::dropQueries() {
-    m_pending.clear();
-    m_free.clear();
-    m_cur = Timed{};
-    m_open = false;
 }
 
 // ------------------------------------------------------------ measuring
 
-void StatsPanel::onBegin(ID3D11DeviceContext* imm) {
-    if (!m_on || !imm) return;
-    if (m_open) {  // begun again without an xrEndFrame
-        imm->End(m_cur.end.Get());
-        imm->End(m_cur.disjoint.Get());
-        m_free.push_back(std::move(m_cur));
-        m_open = false;
-    }
-    if (m_pending.size() >= kMaxPending) return;
-    if (!m_free.empty()) {
-        m_cur = std::move(m_free.back());
-        m_free.pop_back();
-    } else {
-        m_cur = Timed{};
-        Microsoft::WRL::ComPtr<ID3D11Device> dev;
-        imm->GetDevice(&dev);
-        D3D11_QUERY_DESC dj = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0}, ts = {D3D11_QUERY_TIMESTAMP, 0};
-        if (FAILED(dev->CreateQuery(&dj, &m_cur.disjoint)) || FAILED(dev->CreateQuery(&ts, &m_cur.begin)) ||
-            FAILED(dev->CreateQuery(&ts, &m_cur.end)))
-            return;
-    }
-    m_cur.age = 0;
-    imm->Begin(m_cur.disjoint.Get());
-    imm->End(m_cur.begin.Get());
-    m_open = true;
-}
-
-void StatsPanel::collect(ID3D11DeviceContext* imm, uint64_t now) {
-    for (auto& f : m_pending) f.age++;
-    while (!m_pending.empty()) {
-        Timed& f = m_pending.front();
-        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
-        UINT64 b = 0, e = 0;
-        // Never waits or flushes; what isn't back yet is tried next frame.
-        const bool ready = imm->GetData(f.disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
-                           imm->GetData(f.begin.Get(), &b, sizeof(b), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
-                           imm->GetData(f.end.Get(), &e, sizeof(e), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
-        if (!ready && f.age < 60) break;
-        if (ready && !dj.Disjoint && dj.Frequency && e >= b)
-            m_gpuMs.push_back({now, float(double(e - b) * 1000.0 / double(dj.Frequency))});
-        m_free.push_back(std::move(f));
-        m_pending.pop_front();
-    }
-}
-
-bool StatsPanel::onEnd(ID3D11DeviceContext* imm) {
-    if (!m_on || !imm) return false;
+bool StatsPanel::onEnd() {
+    if (!m_on) return false;
     LARGE_INTEGER q;
     QueryPerformanceCounter(&q);
-    const uint64_t now = GetTickCount64();
-    if (m_lastEnd) m_frames.push_back({now, float(double(q.QuadPart - m_lastEnd) * 1000.0 / double(m_freq))});
+    if (m_lastEnd) m_frames.push_back(float(double(q.QuadPart - m_lastEnd) * 1000.0 / double(m_freq)));
     m_lastEnd = q.QuadPart;
-    if (m_open) {
-        imm->End(m_cur.end.Get());
-        imm->End(m_cur.disjoint.Get());
-        m_pending.push_back(std::move(m_cur));
-        m_cur = Timed{};
-        m_open = false;
-    }
-    collect(imm, now);
-    for (auto* d : {&m_frames, &m_gpuMs, &m_load})
-        while (!d->empty() && now - d->front().at > kWindowMs) d->pop_front();
+    while (m_frames.size() > kFrames) m_frames.pop_front();
+    const uint64_t now = GetTickCount64();
     if (now - m_lastStatus < kStatusMs) return false;
     m_lastStatus = now;
     return true;
@@ -155,27 +82,21 @@ bool StatsPanel::onEnd(ID3D11DeviceContext* imm) {
 void StatsPanel::onStatus(const Status& st) {
     if (!m_on) return;
     const uint64_t now = GetTickCount64();
-    if (st.gpuLoad >= 0 && now - m_since >= kSettleMs) m_load.push_back({now, (float)st.gpuLoad});
+    if (st.gpuLoad >= 0) m_load.push_back({now, (float)st.gpuLoad});
+    while (!m_load.empty() && now - m_load.front().at > kLoadMs) m_load.pop_front();
     if (now - m_lastText < kTextMs) return;
     m_lastText = now;
 
     Text t;
     t.st = st;
-    std::vector<float> v;
-    auto three = [&](const std::deque<Point>& d, double out[3]) {
-        v.clear();
-        for (auto& p : d) v.push_back(p.v);
-        out[0] = pct(v, 0.50);
-        out[1] = pct(v, 0.95);
-        out[2] = pct(v, 0.99);
-        return !d.empty();
-    };
+    std::vector<float> v(m_frames.begin(), m_frames.end());
     double sum = 0;
-    for (auto& p : m_frames) sum += p.v;
-    t.warm = sum > 500;  // half a second of frames
-    t.fps = sum > 0 ? double(m_frames.size()) * 1000.0 / sum : 0;
-    three(m_frames, t.frame);
-    t.haveGpu = three(m_gpuMs, t.gpu);
+    for (float f : v) sum += f;
+    t.warm = v.size() >= 20;
+    t.fps = sum > 0 ? double(v.size()) * 1000.0 / sum : 0;
+    t.frame[0] = pct(v, 0.50);
+    t.frame[1] = pct(v, 0.95);
+    t.frame[2] = pct(v, 1.00);
     t.haveLoad = !m_load.empty();
     if (t.haveLoad) {
         double s = 0;
@@ -269,21 +190,17 @@ void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
     put(big, !t.haveLoad ? kInk : t.load >= 94 ? kAlert : t.load >= 85 ? kWarn : kGood, kW - 28, 70, TA_RIGHT, s);
     put(mid, kSoft, kW - 28 - widthOf(big, s) - 12, 70, TA_RIGHT, "GPU load");
 
-    // Frame times: the middle one, and the slowest 5% and 1%.
-    const int col[3] = {330, 470, 612};
-    const char* head[3] = {"p50", "p95", "p99"};
-    put(soft, kSoft, 28, 122, TA_LEFT, "ms, last 10 s");
-    for (int i = 0; i < 3; i++) put(soft, kSoft, col[i], 122, TA_RIGHT, head[i]);
-    auto row = [&](int y, const char* name, const double v[3], bool have) {
-        put(mid, kInk, 28, y, TA_LEFT, name);
-        for (int i = 0; i < 3; i++) {
-            if (have) snprintf(s, sizeof(s), "%.1f", v[i]);
-            else strcpy_s(s, "-");
-            put(mid, kInk, col[i], y, TA_RIGHT, s);
-        }
-    };
-    row(158, "Frame", t.frame, t.warm);
-    row(194, "GPU", t.gpu, t.haveGpu && t.warm);
+    // Frame times: the middle one, the slowest 5%, and the slowest of all.
+    const int col[3] = {308, 392, 472};
+    const char* head[3] = {"p50", "p95", "max"};
+    put(mid, kInk, 28, 122, TA_LEFT, "Frame Times (ms)");
+    put(soft, kSoft, 28, 156, TA_LEFT, "last 200 frames");
+    for (int i = 0; i < 3; i++) {
+        put(soft, kSoft, col[i], 122, TA_RIGHT, head[i]);
+        if (t.warm) snprintf(s, sizeof(s), "%.1f", t.frame[i]);
+        else strcpy_s(s, "-");
+        put(mid, kInk, col[i], 156, TA_RIGHT, s);
+    }
 
     // What BitXR is doing.
     const Status& st = t.st;
@@ -291,21 +208,19 @@ void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
         put(soft, kSoft, 28, y, TA_LEFT, name);
         put(soft, c, kW - 28, y, TA_RIGHT, value);
     };
-    line(244, "Geometry foveation", st.geometry ? kGood : kSoft, st.geometry ? "on" : "off");
-    line(276, "SSAO and water",
+    line(204, "Geometry", st.geometry ? kGood : kSoft, st.geometry ? "Foveated" : "Full detail");
+    line(236, "SSAO and water",
          st.ssaoOff || st.ssaoSkipped ? kAlert : st.stepDown ? kWarn : st.effects ? kGood : kSoft,
          st.ssaoOff       ? "SSAO off"
          : st.ssaoSkipped ? "Adaptive: SSAO off"
-         : st.stepDown    ? "Adaptive: performance"
-         : !st.effects    ? "full detail"
-         : st.adaptive    ? "Adaptive: normal"
-                          : "foveated");
-    if (st.sceneW > 0 && st.eyeW > 0)
-        snprintf(s, sizeof(s), "%d x %d (%.0f%%)", st.sceneW, st.sceneH, 100.0 * st.sceneW / st.eyeW);
-    else if (st.eyeW > 0) snprintf(s, sizeof(s), "%d x %d", st.eyeW, st.eyeH);
-    else strcpy_s(s, "-");
-    line(308, "Scene per eye", kInk, s);
-    put(soft, kSoft, 28, 342, TA_LEFT, "BitXR " BITXR_VERSION);
+         : st.stepDown    ? "Adaptive: Performance"
+         : !st.effects    ? "Full detail"
+         : st.adaptive    ? "Adaptive: Normal"
+                          : "Foveated");
+    if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
+    else strcpy_s(s, "Off");
+    line(268, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
+    put(soft, kSoft, 28, 314, TA_LEFT, "BitXR " BITXR_VERSION);
 
     GdiFlush();
 
@@ -485,8 +400,7 @@ void StatsPanel::refused(XrResult res) {
 void StatsPanel::sessionOver() {
     destroy();
     m_failed = false;
-    restart();
-    dropQueries();
+    clear();
 }
 
 void StatsPanel::shutdown() {

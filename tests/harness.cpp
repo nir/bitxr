@@ -2331,6 +2331,22 @@ int main(int argc, char** argv) {
             CHECK((px[0] >> 24) == 0, "panel: its corner isn't clear");
             writeBmp(outDir + "\\panel.bmp", px, pw, 0, 0, pw, ph);
         }
+        // Switching settings or moving the panel must not make it blink: the
+        // same swapchain, with numbers in it, on every frame.
+        if (g_lastQuads.size() == 1) {
+            const XrSwapchain was = g_lastQuads[0].subImage.swapchain;
+            const float x = g_lastQuads[0].pose.position.x;
+            iniVrs = false;
+            writeIni(0, 0, false, "[panel]\nshow=1\nx_deg=20\nsize=1.5\n");
+            int gone = 0;
+            for (int i = 0; i < 100; i++) {
+                run(10);
+                gone += g_lastQuads.size() != 1 || g_lastQuads[0].subImage.swapchain != was;
+            }
+            iniVrs = true;
+            CHECK(gone == 0, "panel: blinked on %d of 100 frames when a setting changed", gone);
+            CHECK(x < 0 && g_lastQuads.size() == 1 && g_lastQuads[0].pose.position.x > 0, "panel: didn't move");
+        }
         run(300, true);
         CHECK(noLayerQuads == 0, "panel: submitted with a frame that has no layers");
         writeIni(0);

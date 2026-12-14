@@ -429,10 +429,8 @@ XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo*
         QueryPerformanceCounter(&t);
         std::lock_guard lock(g.mutex);
         Vrs::get().beginFrame();
-        auto sit = g.sessions.find(session);
-        if (StatsPanel::get().on() && sit != g.sessions.end() && sit->second->ok)
-            StatsPanel::get().onBegin(sit->second->gpu.context());
         if (Pacing::get().on()) {
+            auto sit = g.sessions.find(session);
             Pacing::get().onBegin(sit != g.sessions.end() && sit->second->ok ? sit->second->gpu.context() : nullptr,
                                   t.QuadPart);
         }
@@ -742,12 +740,10 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             Vrs::get().endFrame();  // per-pass GPU timing (vrs_trace=3 only)
             if (StatsPanel& p = StatsPanel::get(); p.on()) {
                 Vrs::Bypass bypass;
-                if (p.onEnd(context)) {
+                if (p.onEnd()) {
                     StatsPanel::Status st;
                     st.gpuLoad = Vrs::get().readGpuLoad();
-                    Vrs::get().sceneSize(st.sceneW, st.sceneH);
-                    st.eyeW = s.lastW;
-                    st.eyeH = s.lastH;
+                    st.pacingWait = WaitShift::get().maxWaitNow();
                     st.geometry = g.cfg.vrs && Vrs::get().supported();
                     st.effects = (g.cfg.ssaoFoveate || g.cfg.xFoveate) && Vrs::get().supported();
                     st.ssaoOff = g.cfg.ssaoOff;
