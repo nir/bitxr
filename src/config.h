@@ -98,7 +98,7 @@ struct Config {
     // The stats panel in the headset ([panel], live; stats_panel.h). Where it is:
     // degrees right of and above straight ahead; its size, 1 = about 16 degrees wide.
     bool panelShow = false;
-    float panelXDeg = -14.0f, panelYDeg = 12.0f, panelScale = 1.0f;
+    float panelXDeg = -14.0f, panelYDeg = 4.0f, panelScale = 1.0f;
 
     // Keyboard shortcuts for the switches (keyboard.ini, live; hotkeys.h).
     Hotkeys hotkeys;

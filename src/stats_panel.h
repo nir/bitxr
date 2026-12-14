@@ -72,7 +72,7 @@ private:
     void draw(const Text& t, std::vector<uint32_t>& px);
 
     bool m_on = false;
-    float m_xDeg = -14, m_yDeg = 12, m_scale = 1;
+    float m_xDeg = -14, m_yDeg = 4, m_scale = 1;
 
     std::deque<float> m_frames;  // ms, the last kFrames
     std::deque<Point> m_load;    // the last kLoadMs

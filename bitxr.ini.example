@@ -184,7 +184,7 @@ show=0
 ; Where it is, in degrees from straight ahead: right and up (negative = left,
 ; down). -45 to 45.
 x_deg=-14
-y_deg=12
+y_deg=4
 ; 1 = about 16 degrees wide. 0.4 to 3.
 size=1
 
