@@ -1,0 +1,44 @@
+# Builds BitXR-<version>.msi on a clean GitHub machine, from the public code.
+# The MSI and its SHA-256 are on the run's page under Artifacts; the SHA-256 is
+# in the run's summary too. Nothing is published from here.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msi:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the MSI
+        shell: cmd
+        run: build.bat msi
+
+      - name: SHA-256
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem build-msi\BitXR-*.msi)
+          if ($msi.Count -ne 1) { throw "Expected one MSI, found $($msi.Count)" }
+          $hash = (Get-FileHash $msi[0] -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($msi[0].Name)" | Set-Content build-msi\SHA256SUMS.txt
+          "**$($msi[0].Name)**, from commit $env:GITHUB_SHA`n`nSHA-256: ``$hash``" | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: BitXR-msi
+          path: |
+            build-msi/BitXR-*.msi
+            build-msi/SHA256SUMS.txt
+          if-no-files-found: error

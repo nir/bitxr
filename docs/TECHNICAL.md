@@ -179,6 +179,12 @@ build.bat all
 its default folder), from `installer\bitxr.wxs` and `bitxr.wxl`. `all` builds
 both variants.
 
+GitHub builds the MSI too, on a clean machine
+([build.yml](../.github/workflows/build.yml)), for every push to `main` and
+every `v*` tag. The MSI and its SHA-256 are on the run's page, under Artifacts.
+Release that file rather than one built on a PC, so that anyone can trace it to
+the code it came from.
+
 ## Testing without a headset
 
 `bitxr_harness.exe` loads the layer on top of a fake OpenXR runtime backed by a
