@@ -372,7 +372,7 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
             sc.acquired.pop_front();
             sc.lastReleased = (int)index;
             auto sit = g.sessions.find(sc.session);
-            if (g.cfg.vrs && (g.cfg.vrsDebug || g.cfg.vrsCycle || g.cfg.ssaoShowBorder) && sit != g.sessions.end() && sit->second->ok)
+            if (((g.cfg.vrs && (g.cfg.vrsDebug || g.cfg.vrsCycle)) || g.cfg.ssaoShowBorder) && sit != g.sessions.end() && sit->second->ok)
                 drawOverlay(*sit->second, sc, index);
         }
     }

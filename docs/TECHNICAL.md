@@ -103,14 +103,14 @@ the `vrs: bind` and `vrs_trace` lines say which rule decided each pass.
 have no depth buffer and so never match the scene rule above:
 
 - **SSAO:** the AO pass and its blur, R8 targets at half the scene size.
-- **Water** (`water_*` keys; "X" in the log): an HDR pass at 2/3 of the scene size,
-  one per eye. The UI calls it water.
+- **Water** (`water_*` keys; "X" in the log): an HDR pass at 2/3 of the eye size,
+  one per eye, also with an upscaler. The UI calls it water.
 
 The scene size is the size DCS renders the 3D world at: the eye size, or
 smaller with an upscaler such as DLSS. It is read off DCS's geometry pass (five
 RG8 targets and a depth buffer, in the eye's shape); the log says "effects: the
 3D scene is rendered at ...". Until that pass is seen, the eye size is used.
-The scene itself gets no VRS when it is smaller than the eye.
+The scene passes get VRS at that size as they do at the eye size.
 
 With `ssao_foveate` / `water_foveate` the hook binds a "soft" mask built for that
 pass's size from the same rings, with the effects' own rates (`[effects]`

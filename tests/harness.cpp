@@ -411,8 +411,8 @@ int main(int argc, char** argv) {
     const bool binoMode = getenv("BITXR_HARNESS_BINOCULAR") != nullptr;
     // BITXR_HARNESS_CYCLE (with BITXR_HARNESS_VRS): switches vrs_cycle on live.
     const bool cycleMode = getenv("BITXR_HARNESS_CYCLE") != nullptr;
-    // BITXR_HARNESS_DLSS (with BITXR_HARNESS_SSAO): the scene, SSAO and water at
-    // 2/3 of those sizes, as with an upscaler at Quality.
+    // BITXR_HARNESS_DLSS (with BITXR_HARNESS_SSAO): the scene and SSAO at 2/3 of
+    // those sizes, as with an upscaler at Quality, and VRS on that scene.
     // BITXR_HARNESS_SSAO (with BITXR_HARNESS_VRS): [effects] ssao_foveate and
     // ssao_off on a DCS-style half-size SSAO pass, switched on live.
     const bool ssaoMode = getenv("BITXR_HARNESS_SSAO") != nullptr;
@@ -1007,7 +1007,7 @@ int main(int argc, char** argv) {
         // app's viewport is back once the next pass is bound.
         if (ssaoMode && !doubleWide) {
             const bool dlss = getenv("BITXR_HARNESS_DLSS") != nullptr;
-            const int cw = dlss ? (int)sw * 2 / 3 : (int)sw, chh = dlss ? (int)sh * 2 / 3 : (int)sh;  // the scene
+            const int cw = dlss ? (int)sw * 2 / 3 : (int)sw, chh = dlss ? (int)sh * 2 / 3 + 8 : (int)sh;  // the scene
             const double k = (double)cw / sw;
             const int scx = (int)(ecx * k), scy = (int)(ecy * k), smid = (int)(midPx * k);  // centre, mid ring
             const int hw = cw / 2, hh = chh / 2;
@@ -1256,7 +1256,7 @@ int main(int argc, char** argv) {
 
             // "X" as DCS draws it: one [RGBA16F] target at 2/3 of the eye size,
             // no depth, after an eye pass (which tells the eye).
-            const int xw = cw * 2 / 3, xh = chh * 2 / 3;
+            const int xw = (int)sw * 2 / 3, xh = (int)sh * 2 / 3;  // with DLSS too
             D3D11_TEXTURE2D_DESC xd = {};
             xd.Width = xw;
             xd.Height = xh;
@@ -1315,7 +1315,7 @@ int main(int argc, char** argv) {
             };
             settle("[effects]\nwater_foveate=1\nadaptive=0\n");
             auto x1 = xFrame();
-            sameX(x1, scx * 2 / 3 - 16, scy * 2 / 3 - 16, 32, sch, scv);
+            sameX(x1, ecx * 2 / 3 - 16, ecy * 2 / 3 - 16, 32, sch, scv);
             sameX(x1, 0, 0, 32, skh, skv);
             printf("x foveated: centre %.2f/%.2f (expect 0/0), corner %.2f/%.2f (expect 1/1)\n", sch, scv, skh, skv);
             CHECK(sch < 0.05 && scv < 0.05, "x foveated: centre is not full rate");
@@ -1359,6 +1359,35 @@ int main(int argc, char** argv) {
                 }
                 printf("dlss: scene-size pass corner, %d of 32 pairs the same (expect 0: not taken for water)\n", same);
                 CHECK(same < 3, "dlss: a scene-size pass was taken for water");
+                // The geometry pass itself: the rings at the scene's size.
+                ID3D11RenderTargetView* g[5];
+                for (int i = 0; i < 5; i++) g[i] = gRtv[i].Get();
+                g_ctx->OMSetRenderTargets(5, g, gDsv.Get());
+                g_ctx->ClearDepthStencilView(gDsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+                g_ctx->RSSetViewports(1, &vp);
+                g_ctx->VSSetShader(tvs.Get(), nullptr, 0);
+                g_ctx->PSSetShader(tps.Get(), nullptr, 0);
+                g_ctx->Draw(3, 0);
+                g_ctx->OMSetRenderTargets(1, &none, nullptr);
+                fd.Format = DXGI_FORMAT_R8G8_UNORM;
+                ComPtr<ID3D11Texture2D> gStage;
+                g_device->CreateTexture2D(&fd, nullptr, &gStage);
+                ComPtr<ID3D11Resource> gRes;
+                gRtv[0]->GetResource(&gRes);
+                g_ctx->CopySubresourceRegion(gStage.Get(), 0, 0, 0, 0, gRes.Get(), 0, nullptr);
+                int gc = 0, gk = 0;
+                if (SUCCEEDED(g_ctx->Map(gStage.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                    auto row = [&](int y) { return (const uint16_t*)((const uint8_t*)m.pData + (size_t)y * m.RowPitch); };
+                    for (int x = 0; x < 64; x += 2) {
+                        const int cx = (scx & ~1) + x - 32;
+                        gk += row(0)[x] == row(0)[x + 1] && row(0)[x] == row(1)[x];
+                        gc += row(scy & ~1)[cx] == row(scy & ~1)[cx + 1];
+                    }
+                    g_ctx->Unmap(gStage.Get(), 0);
+                }
+                printf("dlss: geometry pass, pairs the same at the centre %d (expect 0), 2x2 in the corner %d (expect 32)\n", gc, gk);
+                CHECK(gc < 3, "dlss: geometry centre is not full rate");
+                CHECK(gk == 32, "dlss: geometry corner is not coarse");
                 endFrame();
             }
             settle("[effects]\nwater_off=1\n");

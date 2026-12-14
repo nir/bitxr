@@ -140,8 +140,8 @@ private:
     enum Ssao { kNotSsao, kSsaoAo, kSsaoBlur };
     Ssao ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
                   int sceneW, int sceneH) const;
-    bool xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int sceneW,
-               int sceneH) const;
+    bool xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
+               int eyeH, int sceneW, int sceneH) const;
     void beginSkip(ID3D11DeviceContext* ctx);  // m_mutex held
     void endSkip(ID3D11DeviceContext* ctx);    // m_mutex held
     void setScene(int w, int h);  // m_mutex held
@@ -250,8 +250,8 @@ private:
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes
     std::atomic<int> m_eyeW{0}, m_eyeH{0};
     // The scene's render size (see scenePass): the largest one of the last
-    // frame that had any. 0 = none seen: taken to be the eye size. m_mutex held.
-    int m_sceneW = 0, m_sceneH = 0;
+    // frame that had any. 0 = none seen: taken to be the eye size.
+    std::atomic<int> m_sceneW{0}, m_sceneH{0};
     int m_seenW = 0, m_seenH = 0;  // this frame's largest so far
     float m_cx[2] = {0.5f, 0.5f}, m_cy[2] = {0.5f, 0.5f};
     float m_tan[2][4] = {};

@@ -507,6 +507,11 @@ void Vrs::prepare() {
         maskFor(w, h, kLeft);
         maskFor(w, h, kRight);
         maskFor(2 * w, h, kPair);
+        const int sw = m_sceneW.load(), sh = m_sceneH.load();
+        if (sw > 0 && (sw != w || sh != h)) {
+            maskFor(sw, sh, kLeft);
+            maskFor(sw, sh, kRight);
+        }
     }
     // The SSAO rings at eye size, for the headset's border lines: with
     // foveated SSAO or water, whether or not the geometry passes have VRS.
@@ -671,6 +676,12 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
     const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
+    // With an upscaler (DLSS) the 3D scene is smaller than the eye: passes of
+    // its size are the main eye passes too.
+    const int sw = m_sceneW.load(std::memory_order_relaxed), sh = m_sceneH.load(std::memory_order_relaxed);
+    auto eyeSize = [&](int tw, int th) {
+        return eyeW > 0 && ((tw == eyeW && th == eyeH) || (sw > 0 && tw == sw && th == sh));
+    };
 
     // Is this one of the main eye passes? (No lock needed: the RT checks only.)
     int w = 0, h = 0, samples = 1;
@@ -692,7 +703,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
                 w = (int)td.Width;
                 h = (int)td.Height;
                 samples = (int)td.SampleDesc.Count;
-                if (eyeW > 0 && h == eyeH && w == eyeW)
+                if (eyeSize(w, h))
                     want = true;
                 else if (eyeW > 0 && h == eyeH && w == 2 * eyeW)
                     want = doubleWide = true;
@@ -713,7 +724,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
                 UINT count = ms ? rd.Texture2DMSArray.ArraySize : rd.Texture2DArray.ArraySize;
                 snprintf(slices, sizeof(slices), " array slice %u+%u of %u", first, count, td.ArraySize);
                 // One slice of an eye-size array: renders like a plain eye target.
-                if (eyeW > 0 && count == 1 && w == eyeW && h == eyeH && arrayTargets) {
+                if (count == 1 && eyeSize(w, h) && arrayTargets) {
                     want = true;
                     tex = arr;
                 }
@@ -771,12 +782,10 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     if (scenePass(n, rtvs, dsv, w, h, eyeW, eyeH)) {
         if (w > m_seenW) m_seenW = w, m_seenH = h;
         if (!m_sceneW) setScene(w, h);
-        if (!want) {  // smaller than the eye: no VRS here, but it tells which eye the effects after it are for
-            const char* how = "";
-            eyeOf(tex.Get(), depthKeyOf(dsv), &how);
-        }
+        const char* how = "";
+        eyeOf(tex.Get(), depthKeyOf(dsv), &how);  // also with vrs=0: which eye the effects after it are for
     }
-    const int sceneW = m_sceneW ? m_sceneW : eyeW, sceneH = m_sceneW ? m_sceneH : eyeH;
+    const int sceneW = m_sceneW ? m_sceneW.load() : eyeW, sceneH = m_sceneW ? m_sceneH.load() : eyeH;
     // [effects] SSAO (its half-size passes) and X (an unidentified 2/3-size
     // HDR pass, one per eye): skipped, or foveated with the soft mask.
     const char* ssaoNote = "";
@@ -798,7 +807,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             fxOff = ssaoOff;
         }
     }
-    if ((xOff || xFov) && !effect && xPass(n, rtvs, dsv, w, h, sceneW, sceneH)) {
+    if ((xOff || xFov) && !effect && xPass(n, rtvs, dsv, w, h, eyeW, eyeH, sceneW, sceneH)) {
         if (!m_xLogged) {
             m_xLogged = true;
             logf("effects: X pass found, %dx%d", w, h);
@@ -939,12 +948,15 @@ bool Vrs::scenePass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthSten
     return rg8 >= 5;
 }
 
-bool Vrs::xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int sceneW,
-                int sceneH) const {
-    // X: one [RGBA16F] target at 2/3 of the scene size (2218x2181 for 3328x3272),
+bool Vrs::xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
+                int eyeH, int sceneW, int sceneH) const {
+    // X: one [RGBA16F] target at 2/3 of the eye size (2218x2181 for 3328x3272),
     // no depth buffer.
-    if (dsv || n != 1 || !rtvs || !rtvs[0] || sceneW <= 0) return false;
-    if (std::abs(w - sceneW * 2 / 3) > 1 || std::abs(h - sceneH * 2 / 3) > 1) return false;
+    if (dsv || n != 1 || !rtvs || !rtvs[0] || eyeW <= 0) return false;
+    // With an upscaler too: DLSS Quality's scene (2048x2016) is then almost the
+    // same size as water (2047x2013), so the scene's exact size is ruled out.
+    if (w == sceneW && h == sceneH) return false;
+    if (std::abs(w - eyeW * 2 / 3) > 1 || std::abs(h - eyeH * 2 / 3) > 1) return false;
     D3D11_RENDER_TARGET_VIEW_DESC rd;
     rtvs[0]->GetDesc(&rd);
     return rd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D;
