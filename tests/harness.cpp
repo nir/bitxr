@@ -2180,6 +2180,21 @@ int main(int argc, char** argv) {
         set("max_wait_auto", 1);
         runFor(quick ? 4000 : 12000, "auto wait grows, 4 ms", 65);
         CHECK(avgWait(quick ? 1000 : 2000, "auto wait, 4 ms", 68) > 5, "loop: the auto wait didn't grow");
+        // Its limit, live: lower, then more than a frame has room for.
+        set("auto_max_ms", 3);
+        runFor(4500, "auto wait, at most 3 ms", 65);
+        {
+            const double avg = avgWait(1000, "auto wait, at most 3 ms", 68);
+            CHECK(avg > 2 && avg < 3.6, "loop: the auto wait is %.2f ms, at most 3 allowed", avg);
+            set("auto_max_ms", 20);
+            set("auto_climb_ms", 5);
+            runFor(12000, "auto wait, at most 20 ms", 65);
+            CHECK(avgWait(1500, "auto wait, at most 20 ms", 66) > 5, "loop: the auto wait didn't grow with a limit of 20 ms");
+            set("auto_max_ms", 10);
+            set("auto_climb_ms", 0.5);
+            runFor(4500, "auto wait, at most 10 ms", 65);
+            CHECK(avgWait(1000, "auto wait, at most 10 ms", 68) < 10.6, "loop: the auto wait is over its limit");
+        }
         if (!quick) {
         drawMs = 12;
         runFor(14000, "auto wait, 12 ms", 65);

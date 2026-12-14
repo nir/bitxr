@@ -53,17 +53,17 @@ void WaitShift::setMaxWait(float ms, bool automatic) {
         logf("pacing: longest wait in xrWaitFrame: %s", automatic ? "auto" : (std::to_string(ms).substr(0, 4) + " ms").c_str());
 }
 
-void WaitShift::setAuto(float fall, float climbMs, float retrySec) {
+void WaitShift::setAuto(float fall, float climbMs, float retrySec, float maxMs) {
     const bool a = m_fall.exchange(fall) != fall, b = m_climb.exchange(climbMs) != climbMs,
-               c = m_retrySec.exchange(retrySec) != retrySec;
-    if (a || b || c)
-        logf("pacing: auto wait falls to %.0f%%, climbs %.2f ms every 2 s, tries more after %.0f s", fall * 100, climbMs,
-             retrySec);
+               c = m_retrySec.exchange(retrySec) != retrySec, d = m_autoMax.exchange(maxMs) != maxMs;
+    if (a || b || c || d)
+        logf("pacing: auto wait falls to %.0f%%, climbs %.2f ms every 2 s, tries more after %.0f s, at most %.1f ms",
+             fall * 100, climbMs, retrySec, maxMs);
 }
 
 void WaitShift::autoReset() {
-    m_autoWait = 5;
-    m_settled = m_settledBefore = 5;
+    m_autoWait = std::min(5.0f, m_autoMax.load());
+    m_settled = m_settledBefore = m_autoWait;
     m_limit = m_limitBefore = 0;
     m_badRow = m_goodRow = 0;
     m_dip = m_probing = false;
@@ -84,7 +84,7 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
     m_autoLastEnd = now;
     m_autoLastDisplay = display;
     if (m_shm && immediate() && m_auto) {
-        m_shm->waitMs = m_beat ? std::clamp(float(level()), 0.0f, 10.0f) : 0.0f;  // what DCS really waits
+        m_shm->waitMs = m_beat ? std::clamp(float(level()), 0.0f, 20.0f) : 0.0f;  // what DCS really waits
         m_shm->updatedMs = GetTickCount64();
     }
     if (!immediate() || !m_auto || !lastEnd || double(now - lastEnd) > 0.1 * double(m_freq)) {
@@ -116,7 +116,7 @@ void WaitShift::autoStep(int64_t now) {
     const int n = m_spareN;
     std::sort(m_spare, m_spare + n);
     const float old = m_autoWait;
-    const double fall = m_fall, climb = m_climb, usual = m_beat ? level() : 0;
+    const double fall = m_fall, climb = m_climb, most = m_autoMax, usual = m_beat ? level() : 0;
     double w = old;
     const char* what = "steady";
     const char* why = nullptr;
@@ -173,7 +173,7 @@ void WaitShift::autoStep(int64_t now) {
             what = "settled";
         } else if (usual < old - 1) {
             what = "can't wait longer";  // DCS's own work fills the rest of the frame
-        } else if (old < 10) {
+        } else if (old < most) {
             m_probing = m_limit > 0;
             w = old + climb;
             what = "climbs";
@@ -182,14 +182,14 @@ void WaitShift::autoStep(int64_t now) {
                 m_probing = false;
                 m_retryTimes = 1;
             }
-            if (!m_probing) m_settled = std::min(w, 10.0);
+            if (!m_probing) m_settled = std::min(w, most);
         } else {
             m_settled = old;
             m_limit = 0;
             m_probing = false;
         }
     }
-    w = std::clamp(w, 0.0, 10.0);
+    w = std::clamp(w, 0.0, most);
     m_autoWait = float(w);
     // Every bad check and fall, else every 10 s.
     if (why || w < old || now - m_autoLogged > 10 * m_freq) {

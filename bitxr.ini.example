@@ -195,7 +195,11 @@ size=1
 ; 1 = the Pacing page shows every switch instead: measuring, recording, and a
 ; wait set by hand. BitXR.exe's Install and Update keep this one.
 debug=0
-; The next three are for the wait BitXR picks by itself.
+; The next four are for the wait BitXR picks by itself.
+; The longest it may get, in ms. A longer wait means less delay between your
+; controls and the picture, but leaves DCS less of each frame for its own work.
+; 0 to 20.
+auto_max_ms=10
 ; When frames start unevenly, the wait falls to this percent of itself. Lower is
 ; safer, but adds more delay after each fall. 10 to 99.
 auto_fall_percent=90

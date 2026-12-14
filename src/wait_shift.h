@@ -69,7 +69,8 @@ public:
     void setMaxWait(float ms, bool automatic);  // with setImmediate; ms clamped to 0..10
     // For the automatic wait: falls to this share of itself, climbs this many ms
     // every 2 s, and tries more than the last limit after this many seconds.
-    void setAuto(float fall, float climbMs, float retrySec);
+    // Never longer than maxMs.
+    void setAuto(float fall, float climbMs, float retrySec, float maxMs);
     // The longest wait now in force, for the settings app; < 0: no limit (the runtime decides).
     float maxWaitNow() const;
 
@@ -119,7 +120,7 @@ private:
     std::atomic<float> m_maxWait{0};   // set by hand
     std::atomic<bool> m_auto{false};
     std::atomic<float> m_autoWait{0};  // picked by autoStep
-    std::atomic<float> m_fall{0.9f}, m_climb{0.5f}, m_retrySec{60};
+    std::atomic<float> m_fall{0.9f}, m_climb{0.5f}, m_retrySec{60}, m_autoMax{10};
     int64_t m_freq = 0;
 
     std::mutex m_mutex;

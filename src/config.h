@@ -119,6 +119,7 @@ struct Config {
     // call that comes late, so that frames start evenly. 0 = not at all. 0..10.
     float pacingMaxWaitMs = 0;
     bool pacingMaxWaitAuto = false;  // BitXR picks that wait
+    float pacingAutoMaxMs = 10;      // never longer than this
     float pacingAutoFall = 0.9f;     // falls to this share of itself
     float pacingAutoClimbMs = 0.5f;  // climbs this much every 2 s
     float pacingAutoRetrySec = 60;   // tries more than the last limit after this long

@@ -1456,7 +1456,7 @@ void pagePacingDebug(App& a, float width) {
         const float autoWait = readAutoWait();
         const bool have = autoWait >= 0;
         float shown = have ? autoWait : 0.0f;
-        sliderRow(a, "Wait now (automatic)", "", "##pacingautowait", &shown, 0.0f, 10.0f, have ? "%.1f ms" : "-", inner,
+        sliderRow(a, "Wait now (automatic)", "", "##pacingautowait", &shown, 0.0f, std::max(c.pacingAutoMaxMs, 1.0f), have ? "%.1f ms" : "-", inner,
                   false);
         softText(have ? "The wait BitXR uses right now, updated while DCS runs."
                       : "Shows the wait BitXR picks once DCS is running in VR.");
