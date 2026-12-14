@@ -434,6 +434,15 @@ void Vrs::fill(Mask& m, int w, int h, int kindIn) {
         cfg.vrsFar = cfg.fxFar;
         cfg.vrsEdgeRate = cfg.fxEdgeRate;
     }
+    // With an upscaler 4x4 geometry shows artefacts in the headset: DLSS builds
+    // the picture from it, and each coarse pixel covers more of the view.
+    if (!soft && m_upscaled) {
+        for (VrsRing* r : {&cfg.vrsMid, &cfg.vrsFar, &cfg.vrsEdgeRate})
+            if (*r == VrsRing::k4x4 || *r == VrsRing::k4x2 || *r == VrsRing::k2x4) *r = VrsRing::k2x2;
+        // Radial is 4x2 / 2x4 / 4x4 in the outer rings.
+        for (VrsRing* r : {&cfg.vrsFar, &cfg.vrsEdgeRate})
+            if (*r == VrsRing::kRadial) *r = VrsRing::k2x2;
+    }
     const bool down = soft && (kindIn & kStepDown);
     if (down) {  // adaptive, GPU busy: one rate coarser
         cfg.vrsInnerRate = VrsRing::k2x2;
@@ -503,6 +512,11 @@ void Vrs::prepare() {
     std::lock_guard lock(m_mutex);
     int w = m_eyeW.load(), h = m_eyeH.load();
     if (!m_device || w <= 0 || h <= 0) return;
+    if (upscaled() != m_upscaled) {
+        m_upscaled = !m_upscaled;
+        m_version++;
+        logf("vrs: upscaling %s", m_upscaled ? "on, geometry at most 2x2" : "off, geometry rates as set");
+    }
     if (m_cfg.vrs) {
         maskFor(w, h, kLeft);
         maskFor(w, h, kRight);

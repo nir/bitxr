@@ -109,6 +109,7 @@ mid_rate=1x2
 far_rate=2x2
 ; Third ring: beyond edge_deg, edge_rate (default 4x4), for the edges of the
 ; view that are hardly seen in the headset. 90 = off.
+; With DLSS or another upscaler on in DCS, no ring here is coarser than 2x2.
 edge_deg=40
 edge_rate=4x4
 center_y_deg=-13

@@ -247,6 +247,9 @@ private:
     unsigned long long m_loadWindowStart = 0;
 
     Config m_cfg;
+    // The scene is smaller than the eye (DLSS): geometry at most 2x2, see fill().
+    bool upscaled() const { return m_sceneW > 0 && m_sceneW < m_eyeW; }
+    bool m_upscaled = false;  // upscaled() at the last prepare(); m_mutex held
     uint64_t m_version = 1;  // bumps when anything that shapes the mask changes
     std::atomic<int> m_eyeW{0}, m_eyeH{0};
     // The scene's render size (see scenePass): the largest one of the last

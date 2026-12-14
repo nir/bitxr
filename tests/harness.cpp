@@ -1387,19 +1387,22 @@ int main(int argc, char** argv) {
                 ComPtr<ID3D11Resource> gRes;
                 gRtv[0]->GetResource(&gRes);
                 g_ctx->CopySubresourceRegion(gStage.Get(), 0, 0, 0, 0, gRes.Get(), 0, nullptr);
-                int gc = 0, gk = 0;
+                int gc = 0, gk = 0, g4 = 0;
                 if (SUCCEEDED(g_ctx->Map(gStage.Get(), 0, D3D11_MAP_READ, 0, &m))) {
                     auto row = [&](int y) { return (const uint16_t*)((const uint8_t*)m.pData + (size_t)y * m.RowPitch); };
                     for (int x = 0; x < 64; x += 2) {
                         const int cx = (scx & ~1) + x - 32;
                         gk += row(0)[x] == row(0)[x + 1] && row(0)[x] == row(1)[x];
+                        g4 += x % 4 == 0 && row(0)[x] == row(0)[x + 2];
                         gc += row(scy & ~1)[cx] == row(scy & ~1)[cx + 1];
                     }
                     g_ctx->Unmap(gStage.Get(), 0);
                 }
-                printf("dlss: geometry pass, pairs the same at the centre %d (expect 0), 2x2 in the corner %d (expect 32)\n", gc, gk);
+                printf("dlss: geometry pass, pairs the same at the centre %d (expect 0), 2x2 in the corner %d (expect 32), "
+                       "4x4 there %d of 16 (expect 0)\n", gc, gk, g4);
                 CHECK(gc < 3, "dlss: geometry centre is not full rate");
                 CHECK(gk == 32, "dlss: geometry corner is not coarse");
+                CHECK(g4 < 3, "dlss: geometry corner is coarser than 2x2");
                 endFrame();
             }
             settle("[effects]\nwater_off=1\n");
