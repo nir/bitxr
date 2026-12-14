@@ -284,7 +284,8 @@ double fxPts(double msPerFrame, double fps) { return msPerFrame * fps / 10.0; }
 }  // namespace
 
 void Vrs::loadTick() {
-    const bool want = m_cfg.adaptive && m_cfg.vrs && (m_cfg.ssaoFoveate || m_cfg.xFoveate);
+    // Not vrs=: that is the geometry passes' switch, the effects have their own.
+    const bool want = m_cfg.adaptive && (m_cfg.ssaoFoveate || m_cfg.xFoveate);
     const unsigned long long now = GetTickCount64();
     if (!want) {
         if (m_loadOn) {

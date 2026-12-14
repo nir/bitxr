@@ -416,9 +416,10 @@ int main(int argc, char** argv) {
     // BITXR_HARNESS_SSAO (with BITXR_HARNESS_VRS): [effects] ssao_foveate and
     // ssao_off on a DCS-style half-size SSAO pass, switched on live.
     const bool ssaoMode = getenv("BITXR_HARNESS_SSAO") != nullptr;
+    bool iniVrs = true;  // vrs=, the geometry passes
     auto writeIni = [&](int trace, int dump = 0, bool binocular = false, const char* extra = "") {
         FILE* f = fopen(timingIni.c_str(), "w");
-        fprintf(f, "[bitxr]\napps=*\nvrs=1\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", trace,
+        fprintf(f, "[bitxr]\napps=*\nvrs=%d\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", iniVrs, trace,
                 downMode ? 1 : 0, dump);
         fputs(extra, f);
         if (binocular) fprintf(f, "\n[mask.binocular]\nnear=0.35\n");
@@ -1238,6 +1239,17 @@ int main(int argc, char** argv) {
             printf("ssao adaptive, load 60%%: centre %.2f/%.2f (expect 0/0)\n", ach, acv);
             CHECK(ach < 0.05 && acv < 0.05, "ssao adaptive: centre did not go back to full rate");
             endFrame();
+            // With VRS off for the geometry passes (vrs=0), adaptive still works.
+            iniVrs = false;
+            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "99");
+            settle("[effects]\nssao_foveate=1\nadaptive=1\nadaptive_load_high=95\nadaptive_load_low=90\nadaptive_ssao_off=0\n");
+            endFrame();
+            adaptiveFrames(1500);
+            centreRate(ach, acv);
+            printf("ssao adaptive, vrs=0, load 99%%: centre %.2f/%.2f (expect 1/1)\n", ach, acv);
+            CHECK(ach > 0.95 && acv > 0.95, "ssao adaptive: did nothing with vrs=0");
+            endFrame();
+            iniVrs = true;
             SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", nullptr);
             // Off (wins over foveated).
             settle("[effects]\nssao_foveate=1\nssao_off=1\n");
