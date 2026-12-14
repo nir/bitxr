@@ -155,7 +155,7 @@ uint64_t settingsTime() { return fileTime(iniPath()) + fileTime(pttConfigPath())
 
 // DCS's options.lua (Saved Games\DCS or DCS.openbeta, the newer one), and its
 // upscaling setting: "OFF", or the upscaler (with one, DCS renders the 3D world
-// smaller than the eye size, and BitXR has no effect).
+// smaller than the eye size, and geometry foveation has no effect).
 std::wstring dcsOptionsPath() {
     PWSTR sg = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_SavedGames, 0, nullptr, &sg))) return {};
@@ -1023,13 +1023,13 @@ void pageAbout(App&, float width) {
 
 // With the OpenXR layer not installed or disabled, the Geometry and SSAO & water switches do nothing in DCS:
 // they are greyed out, and this box floats over the middle of the page to say what to do. With upscaling on in
-// DCS (DLSS and others render the 3D world below the eye size), BitXR has no effect either: the same box says so.
-// It is drawn only (no item), so it takes no clicks.
-void layerNotice(const App& a) {
+// DCS (DLSS and others render the 3D world below the eye size), the geometry passes get no VRS: on the Geometry page
+// (geometry = true) the same box says so. It is drawn only (no item), so it takes no clicks.
+void layerNotice(const App& a, bool geometry = false) {
     const bool layerOn = a.reg.found && a.reg.enabled;
-    if (layerOn && a.upscaling.empty()) return;
+    if (layerOn && (!geometry || a.upscaling.empty())) return;
     char upLine[160];
-    snprintf(upLine, sizeof(upLine), "BitXR is currently incompatible with %s. Turn Upscaling off in DCS to use BitXR.",
+    snprintf(upLine, sizeof(upLine), "Geometry foveation doesn't work with %s yet. The SSAO settings do.",
              a.upscaling.c_str());
     const char* title = !layerOn      ? (a.reg.found ? "The BitXR OpenXR layer is disabled"
                                                      : "The BitXR OpenXR layer isn't installed")
@@ -1218,7 +1218,7 @@ void pageFoveation(App& a, float width) {
         a.pending = true;
     }
     endCard(card);
-    layerNotice(a);
+    layerNotice(a, true);
 }
 
 // One setting with a switch: bold title and a soft description on the left,
@@ -1391,7 +1391,7 @@ void pagePacing(App& a, float width) {
     softText("This is experimental, and has only been tested with Virtual Desktop on a Meta Quest 3. It is incompatible "
              "with turbo and pacing functions in other software, so turn those off first.");
     endCard(card);
-    if (!layerOn) layerNotice(a);  // not for upscaling: pacing works with it
+    layerNotice(a);
 }
 
 void pagePacingDebug(App& a, float width) {
@@ -1579,7 +1579,7 @@ void pagePacingDebug(App& a, float width) {
         }
     }
     endCard(card);
-    if (!layerOn) layerNotice(a);  // not for upscaling: pacing works with it
+    layerNotice(a);
 }
 
 // ------------------------------------------------------------------ push-to-talk
