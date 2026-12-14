@@ -2376,6 +2376,20 @@ int main(int argc, char** argv) {
             keys("121", 50);
             keys("0", 600);
             CHECK(GetPrivateProfileIntA("bitxr", "vrs", -1, timingIni.c_str()) == !vrs, "keys: F10 didn't switch Geometry");
+            // Without the file the defaults count; an empty value means none.
+            auto ssaoOff = [&] { return GetPrivateProfileIntA("effects", "ssao_off", 0, timingIni.c_str()); };
+            DeleteFileA((timingIni + ".keys").c_str());
+            keys("0", 1000);
+            keys("17,119", 50);
+            keys("0", 600);
+            CHECK(ssaoOff() == 1, "keys: the default Ctrl+F8 didn't disable SSAO");
+            kf = fopen((timingIni + ".keys").c_str(), "w");
+            fputs("[keys]\nssao_off=\n", kf);
+            fclose(kf);
+            keys("0", 1000);
+            keys("17,119", 50);
+            keys("0", 600);
+            CHECK(ssaoOff() == 1, "keys: Ctrl+F8 still worked when set to none");
             DeleteFileA((timingIni + ".keys").c_str());
         }
         run(300, true);

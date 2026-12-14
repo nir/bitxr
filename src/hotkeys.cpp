@@ -80,10 +80,6 @@ void flip(int action, Config& c) {
             c.ssaoFoveate = c.xFoveate = !(c.ssaoFoveate || c.xFoveate);
             save({{fx, L"ssao_foveate", c.ssaoFoveate}, {fx, L"water_foveate", c.xFoveate}});
             break;
-        case kKeyAdaptive:
-            c.adaptive = !c.adaptive;
-            save({{fx, L"adaptive", c.adaptive}});
-            break;
         case kKeySsaoOff:
             c.ssaoOff = !c.ssaoOff;
             save({{fx, L"ssao_off", c.ssaoOff}});

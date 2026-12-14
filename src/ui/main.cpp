@@ -1833,7 +1833,7 @@ void pageKeys(App& a, float width) {
              "keys too.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
-    const char* names[kKeyActions] = {"Geometry", "SSAO and water", "Adaptive", "Turn off SSAO", "Pacing", "Overlay"};
+    const char* names[kKeyActions] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay"};
     const float kw = S(130), bx = S(84);
     bool changed = false;
     std::string note;

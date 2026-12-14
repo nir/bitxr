@@ -190,7 +190,7 @@ Config loadConfig() {
 
     const std::wstring keysFile = keysConfigPath();  // made by the app with the first change
     for (int i = 0; i < kKeyActions; i++)
-        cfg.hotkeys[i] = parseHotkey(trim(readString(keysFile, kHotkeyIni[i], "", L"keys")));
+        cfg.hotkeys[i] = parseHotkey(trim(readString(keysFile, kHotkeyIni[i], kHotkeyDefault[i], L"keys")));
     const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
     cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";
     cfg.pttKey = pttKey(trim(readString(pttFile, L"key", "Space", L"ptt")).c_str()).name;
