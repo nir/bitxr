@@ -798,6 +798,7 @@ void updatePreview(App& a) {
 }
 
 // ------------------------------------------------------------------ install
+#ifndef BITXR_MSI
 enum InstallMode { kInstall, kUpdate, kFinish };
 
 void runInstall(App& a, InstallMode mode) {
@@ -846,6 +847,7 @@ void runUninstall(App& a) {
                               : "DCS starts without the layer now. Your settings file stays.";
     }
 }
+#endif
 
 // ------------------------------------------------------------------ pages
 void pageHome(App& a, float width) {
@@ -879,7 +881,9 @@ void pageHome(App& a, float width) {
                    "Apps & features.";
         }
         buttonRow("##manage", title, desc, nullptr, 0, false, inner);
-    } else if (!a.reg.found) {
+    }
+#ifndef BITXR_MSI
+    else if (!a.reg.found) {
         const RowButton install[] = {{"Install", true}};
         const char* desc = !a.inst.canInstall ? "This build of the app doesn't include the layer."
                            : a.dcs            ? "Close DCS first."
@@ -921,6 +925,7 @@ void pageHome(App& a, float width) {
         if (b == 0 && two) runInstall(a, update ? kUpdate : kFinish);
         else if (b >= 0) runUninstall(a);
     }
+#endif
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(2)));
     {
@@ -2109,9 +2114,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#ifndef BITXR_MSI
     // From Apps & features: --uninstall, with a confirmation, and no window.
     // (The MSI variant is uninstalled by Windows Installer instead.)
-    for (int i = 1; i < argc && !kMsiBuild; i++)
+    for (int i = 1; i < argc; i++)
         if (!wcscmp(argv[i], L"--uninstall")) {
             if (!confirmUninstall(nullptr)) return 0;
             bool selfDelete = false;
@@ -2121,6 +2127,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             if (selfDelete) removeSelf();
             return err.empty() ? 0 : 1;
         }
+#endif
 
     // One window per copy of the app: starting it again brings the open window
     // to the front. Keyed by the exe's path ...
@@ -2276,7 +2283,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         g_swap->Present(1, 0);
     }
     if (app.pending) writeIni(app);
+#ifndef BITXR_MSI
     if (app.deleteSelf && !checkInstall(readLayerReg()).installed) removeSelf();
+#endif
 
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();

@@ -106,6 +106,7 @@ add_executable(bitxr_ui WIN32
   src/ui/main.cpp
   src/ui/install.cpp
   src/ui/bitxr_ui.rc
+  src/ui/bitxr.manifest  # merged into the one the linker makes
   src/config.cpp
   src/log.cpp
   src/mask.cpp

@@ -10,7 +10,8 @@ namespace bitxr {
 //   HKCU OpenXR implicit layer value, Start menu shortcut, Apps & features entry.
 // The MSI variant (BITXR_MSI builds) installs the same files with the BitXR MSI
 // instead, which marks its install with HKCU\Software\BitXR; then the app
-// neither installs nor uninstalls (see InstallState::msi).
+// neither installs nor uninstalls (see InstallState::msi), and the code for it
+// isn't in that build.
 // For tests, BITXR_UI_SANDBOX=<dir> moves the files, the shortcut and the
 // Apps & features entry (to HKCU\Software\bitxr-ui-test\Uninstall), and
 // BITXR_UI_REGKEY moves the OpenXR key.
@@ -42,6 +43,7 @@ struct InstallState {
 bool msiInstalled();
 InstallState checkInstall(const LayerReg& r);
 
+#ifndef BITXR_MSI
 // Install or update: files, registry, shortcut, Apps & features. Keeps the
 // layer's enabled state on update; a new install is enabled. Returns an empty
 // string on success, else what went wrong.
@@ -55,6 +57,7 @@ std::string uninstallLayer(bool* selfDelete);
 // Takes this running exe out of the install folder: moved into the user's
 // Temp folder (Windows cleans it up), or else renamed aside in place.
 void removeSelf();
+#endif
 
 std::wstring installDir();
 

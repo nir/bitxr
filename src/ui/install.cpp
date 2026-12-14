@@ -15,6 +15,8 @@
 
 using Microsoft::WRL::ComPtr;
 
+// The MSI variant (BITXR_MSI) has none of the code that installs, updates or
+// uninstalls: Windows Installer does that.
 namespace bitxr {
 namespace {
 
@@ -26,6 +28,7 @@ std::wstring env(const wchar_t* name) {
 
 bool sandboxed() { return !env(L"BITXR_UI_SANDBOX").empty(); }
 
+#ifndef BITXR_MSI
 std::wstring uninstallKey(const wchar_t* name = L"BitXR") {
     return std::wstring(sandboxed() ? L"Software\\bitxr-ui-test\\Uninstall\\"
                                     : L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\") +
@@ -33,10 +36,12 @@ std::wstring uninstallKey(const wchar_t* name = L"BitXR") {
 }
 
 std::wstring layerDir() { return installDir() + L"\\layer"; }
+#endif
 std::wstring installedExe() { return installDir() + L"\\BitXR.exe"; }
 
 std::wstring parentDir(const std::wstring& path);
 
+#ifndef BITXR_MSI
 std::wstring startMenuLink(const wchar_t* name = L"BitXR") {
     if (sandboxed()) return installDir() + L"\\StartMenu\\" + name + L".lnk";
     PWSTR p = nullptr;
@@ -56,6 +61,7 @@ std::wstring legacyDir() {
     if (sandboxed()) return installDir() + L"\\oxring-legacy";
     return parentDir(dataDir()) + L"\\oxring";
 }
+#endif
 
 bool endsWith(std::wstring n, const wchar_t* tail) {
     for (auto& c : n) c = towlower(c);
@@ -80,6 +86,7 @@ bool samePath(const std::wstring& a, const std::wstring& b) {
 // A BitXR manifest, or an oxring one (the old name).
 bool endsWithManifest(const std::wstring& n) { return endsWith(n, L"bitxr.json") || isLegacyManifest(n); }
 
+#ifndef BITXR_MSI
 // An embedded file (RCDATA), or an empty string if this build has none.
 std::string payload(int id) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
@@ -149,12 +156,14 @@ void deleteLeftovers(const std::wstring& dir) {
     while (FindNextFileW(h, &fd));
     FindClose(h);
 }
+#endif
 
 std::wstring parentDir(const std::wstring& path) {
     size_t s = path.find_last_of(L"\\/");
     return s == std::wstring::npos ? std::wstring(L".") : path.substr(0, s);
 }
 
+#ifndef BITXR_MSI
 bool makeDirs(const std::wstring& dir) {
     wchar_t full[MAX_PATH];
     if (!GetFullPathNameW(dir.c_str(), MAX_PATH, full, nullptr)) return false;
@@ -168,6 +177,7 @@ long long parseVersion(const std::string& v) {
     if (v.empty() || sscanf_s(v.c_str(), "%d.%d.%d", &a, &b, &c) < 1) return -1;
     return a * 1000000ll + b * 1000ll + c;
 }
+#endif
 
 // FileVersion of a DLL as "a.b.c", or empty.
 std::string fileVersion(const std::wstring& path) {
@@ -185,6 +195,7 @@ std::string fileVersion(const std::wstring& path) {
     return v;
 }
 
+#ifndef BITXR_MSI
 std::wstring widen(const char* s) {
     std::wstring w;
     while (*s) w += (wchar_t)*s++;
@@ -259,6 +270,7 @@ void removeLegacy() {
     removeFile(dir + L"\\oxring_ui.exe");
     deleteLeftovers(dir);
 }
+#endif
 
 }  // namespace
 
@@ -326,8 +338,10 @@ bool dcsRunning() {
 
 InstallState checkInstall(const LayerReg& r) {
     InstallState s;
+#ifndef BITXR_MSI
     const std::string dll = payload(kPayloadDll), json = payload(kPayloadManifest);
     s.canInstall = !dll.empty() && !json.empty();
+#endif
     s.installed = r.found;
     s.runningInstalled = samePath(selfPath(), installedExe());
     s.msi = msiInstalled();
@@ -336,6 +350,7 @@ InstallState checkInstall(const LayerReg& r) {
     s.legacy = isLegacyManifest(r.valueName);
     const std::wstring dllPath = parentDir(r.valueName) + (s.legacy ? L"\\oxring.dll" : L"\\bitxr.dll");
     s.installedVersion = fileVersion(dllPath);
+#ifndef BITXR_MSI
     if (!s.canInstall || s.msi) return s;
     long long theirs = parseVersion(s.installedVersion), ours = parseVersion(BITXR_VERSION);
     if (s.legacy) {  // always replaced by BitXR, whatever its version
@@ -352,9 +367,11 @@ InstallState checkInstall(const LayerReg& r) {
     bool entry = RegOpenKeyExW(HKEY_CURRENT_USER, uninstallKey().c_str(), 0, KEY_READ, &k) == ERROR_SUCCESS;
     if (entry) RegCloseKey(k);
     s.incomplete = !entry || GetFileAttributesW(installedExe().c_str()) == INVALID_FILE_ATTRIBUTES;
+#endif
     return s;
 }
 
+#ifndef BITXR_MSI
 std::string installLayer() {
     if (msiInstalled()) return "BitXR was installed with the BitXR MSI installer. Run a newer MSI installer to update it.";
     if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
@@ -446,5 +463,6 @@ void removeSelf() {
     }
     moveAside(self);
 }
+#endif
 
 }  // namespace bitxr
