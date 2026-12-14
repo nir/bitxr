@@ -30,7 +30,8 @@ graphics settings.
 - An NVIDIA RTX 20 series card or newer
 - DCS World in VR through OpenXR (for example Virtual Desktop with VDXR, or
   Quest Link)
-- MSAA, DLAA or no anti-aliasing in DCS (upscaling off)
+- Any anti-aliasing setting in DCS (MSAA, DLAA or none). Upscaling such as DLSS
+  needs BitXR 0.5.1 or newer; with older versions, turn it off
 
 Nothing else to download: no runtimes, no redistributables.
 
