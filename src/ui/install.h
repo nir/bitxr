@@ -39,7 +39,7 @@ struct InstallState {
     bool msi = false;              // installed by the BitXR MSI: the installer updates and uninstalls, not the app
 };
 
-// The BitXR MSI is installed (its HKCU\Software\BitXR key exists).
+// The BitXR MSI is installed (HKCU\Software\BitXR has its "app" value).
 bool msiInstalled();
 InstallState checkInstall(const LayerReg& r);
 

@@ -280,11 +280,11 @@ std::wstring installDir() {
 }
 
 bool msiInstalled() {
-    HKEY k;
+    // "app", not just the key: uninstalling the MSI keeps bitxr.ini, and with it
+    // the key and its "ini" value.
     const std::wstring key = sandboxed() ? L"Software\\bitxr-ui-test\\msi" : L"Software\\BitXR";
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
-    RegCloseKey(k);
-    return true;
+    return RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"app", RRF_RT_REG_DWORD, nullptr, nullptr, nullptr) ==
+           ERROR_SUCCESS;
 }
 
 std::wstring regKeyPath() {
