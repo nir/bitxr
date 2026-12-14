@@ -41,6 +41,7 @@
 #include "display_shift.h"
 #include "wait_shift.h"
 #include "ptt.h"
+#include "stats_panel.h"
 #include "vrs.h"
 
 namespace bitxr {
@@ -233,6 +234,7 @@ XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
             it->second->gpu.shutdown();
             g.sessions.erase(it);
         }
+        StatsPanel::get().sessionOver();
         Vrs::get().shutdown();
         Pacing::get().setDevice(nullptr);
     }
@@ -391,6 +393,7 @@ void applyLiveConfig(const Config& n) {
     c = n;
     c.apps = apps;
     Vrs::get().configure(c);
+    StatsPanel::get().configure(c);
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     WaitShift::get().setMs(c.pacingWaitShiftMs);
     WaitShift::get().setImmediate(c.pacingReturnNow);
@@ -426,8 +429,10 @@ XrResult XRAPI_CALL hook_xrBeginFrame(XrSession session, const XrFrameBeginInfo*
         QueryPerformanceCounter(&t);
         std::lock_guard lock(g.mutex);
         Vrs::get().beginFrame();
+        auto sit = g.sessions.find(session);
+        if (StatsPanel::get().on() && sit != g.sessions.end() && sit->second->ok)
+            StatsPanel::get().onBegin(sit->second->gpu.context());
         if (Pacing::get().on()) {
-            auto sit = g.sessions.find(session);
             Pacing::get().onBegin(sit != g.sessions.end() && sit->second->ok ? sit->second->gpu.context() : nullptr,
                                   t.QuadPart);
         }
@@ -690,6 +695,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     ID3D11DeviceContext* context = nullptr;
     FrameRewrite rewrite;
     bool rewritten = false;
+    const XrCompositionLayerBaseHeader* panel = nullptr;
     {
         std::lock_guard lock(g.mutex);
         if (uint64_t gen = g.watcher.generation(); gen != g.seenConfigGen) {  // one atomic load per frame
@@ -734,6 +740,25 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 Vrs::get().prepare();  // shading-rate images for the next frame's eye passes
             }
             Vrs::get().endFrame();  // per-pass GPU timing (vrs_trace=3 only)
+            if (StatsPanel& p = StatsPanel::get(); p.on()) {
+                Vrs::Bypass bypass;
+                if (p.onEnd(context)) {
+                    StatsPanel::Status st;
+                    st.gpuLoad = Vrs::get().readGpuLoad();
+                    Vrs::get().sceneSize(st.sceneW, st.sceneH);
+                    st.eyeW = s.lastW;
+                    st.eyeH = s.lastH;
+                    st.geometry = g.cfg.vrs && Vrs::get().supported();
+                    st.effects = (g.cfg.ssaoFoveate || g.cfg.xFoveate) && Vrs::get().supported();
+                    st.ssaoOff = g.cfg.ssaoOff;
+                    st.adaptive = g.cfg.adaptive;
+                    st.stepDown = Vrs::get().stepDown();
+                    st.ssaoSkipped = Vrs::get().ssaoSkipped();
+                    p.onStatus(st);
+                }
+                // Not on a frame without layers (nothing is shown then).
+                if (frameEndInfo->layerCount) panel = p.layer(session, context);
+            }
             const bool dump = g.dumpPending;
             g.dumpPending = false;
             if (g.cfg.downsample) rewritten = downsampleFrame(s, frameEndInfo, rewrite, dump);
@@ -763,6 +788,14 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     // [pacing] wait_shift_ms < 0: waits here for VD to let the frame go (with the
     // GPU already at work on it), and hands it in with VD's own display time.
     XrFrameEndInfo out = rewritten ? rewrite.info : *frameEndInfo;
+    const XrFrameEndInfo plain = out;
+    std::vector<const XrCompositionLayerBaseHeader*> withPanel;
+    if (panel) {
+        withPanel.assign(out.layers, out.layers + out.layerCount);
+        withPanel.push_back(panel);
+        out.layers = withPanel.data();
+        out.layerCount = (uint32_t)withPanel.size();
+    }
     WaitShift::End end = WaitShift::get().beforeEnd(g.next.BeginFrame, [&] {
         if (context) context->Flush();
     });
@@ -775,6 +808,16 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     if (!end.drop && XR_SUCCEEDED(res)) {
         out.displayTime = vdDisplay;
         res = g.next.EndFrame(session, &out);
+        if (panel && (res == XR_ERROR_LAYER_INVALID || res == XR_ERROR_LAYER_LIMIT_EXCEEDED ||
+                      res == XR_ERROR_VALIDATION_FAILURE || res == XR_ERROR_SWAPCHAIN_RECT_INVALID)) {
+            {
+                std::lock_guard lock(g.mutex);
+                StatsPanel::get().refused(res);
+            }
+            out.layers = plain.layers;  // hand the frame in again as the app made it
+            out.layerCount = plain.layerCount;
+            res = g.next.EndFrame(session, &out);
+        }
     }
     WaitShift::get().afterEnd();
     return res;
@@ -816,6 +859,7 @@ XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
     ptt::shutdown();
     {
         std::lock_guard lock(g.mutex);
+        StatsPanel::get().shutdown();
         g.swapchains.clear();
         g.sessions.clear();
         g.active = false;
@@ -932,6 +976,8 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
         nextGipa(*instance, "xrConvertTimeToWin32PerformanceCounterKHR",
                  reinterpret_cast<PFN_xrVoidFunction*>(&g.next.ConvertTimeToQpc));
     logf("pacing: runtime %s convert display times to QPC", g.next.ConvertTimeToQpc ? "can" : "can't");
+    StatsPanel::get().setInstance(*instance, nextGipa);
+    StatsPanel::get().configure(g.cfg);
     Pacing::get().setToQpc(xrTimeToQpc);
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
     WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);

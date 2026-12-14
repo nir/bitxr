@@ -157,6 +157,10 @@ Config loadConfig() {
     cfg.adaptiveQuietSec =
         std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);
     cfg.adaptiveSsaoOff = readString(file, L"adaptive_ssao_off", "1", L"effects") != "0";
+    cfg.panelShow = readString(file, L"show", "0", L"panel") != "0";
+    cfg.panelXDeg = std::clamp((float)atof(readString(file, L"x_deg", "-14", L"panel").c_str()), -45.0f, 45.0f);
+    cfg.panelYDeg = std::clamp((float)atof(readString(file, L"y_deg", "12", L"panel").c_str()), -45.0f, 45.0f);
+    cfg.panelScale = std::clamp((float)atof(readString(file, L"size", "1", L"panel").c_str()), 0.4f, 3.0f);
     cfg.pacingDebug = readString(file, L"debug", "0", L"pacing") != "0";
     cfg.pacingOn = readString(file, L"on", "0", L"pacing") != "0";
     cfg.pacingLive = readString(file, L"live", "0", L"pacing") != "0";
@@ -234,6 +238,7 @@ Config loadConfig() {
     logf("config: pacing on=%d live=%d record=%d trace=%d return_immediately=%d max_wait_ms=%.1f max_wait_auto=%d wait_shift_ms=%.1f display_shift_ms=%.1f", cfg.pacingOn,
          cfg.pacingLive, cfg.pacingRecord, cfg.pacingTrace, cfg.pacingReturnNow, cfg.pacingMaxWaitMs,
          cfg.pacingMaxWaitAuto, cfg.pacingWaitShiftMs, cfg.pacingDisplayShiftMs);
+    logf("config: panel=%d x=%.0fdeg y=%.0fdeg size=%.2f", cfg.panelShow, cfg.panelXDeg, cfg.panelYDeg, cfg.panelScale);
     std::string pttOn;
     for (auto& [name, on] : cfg.pttAircraft)
         if (on) pttOn += " " + name;

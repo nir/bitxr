@@ -630,6 +630,7 @@ void writeIni(App& a) {
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
     if (c.adaptiveSsaoOff != disk.adaptiveSsaoOff)
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
+    if (c.panelShow != disk.panelShow) writeKey(L"panel", L"show", c.panelShow ? "1" : "0");
     if (c.pacingOn != disk.pacingOn) writeKey(L"pacing", L"on", c.pacingOn ? "1" : "0");
     if (c.pacingLive != disk.pacingLive) writeKey(L"pacing", L"live", c.pacingLive ? "1" : "0");
     if (c.pacingRecord != disk.pacingRecord) writeKey(L"pacing", L"record", c.pacingRecord ? "1" : "0");
@@ -935,6 +936,15 @@ void pageHome(App& a, float width) {
             if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
             a.statusTitle = a.reg.enabled ? "Layer enabled" : "Layer disabled";
             a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
+        }
+        divider(inner);
+        ImGui::Dummy(ImVec2(0, S(2)));
+        if (switchRow("##panel", "Show a stats panel in the headset",
+                      "A small panel that floats in your view with the frame rate, the GPU load and frame times. To see "
+                      "what a BitXR setting saves, switch it off and on in flight and compare the GPU load.",
+                      a.cfg.panelShow, a.reg.enabled, inner)) {
+            a.cfg.panelShow = !a.cfg.panelShow;
+            writeIni(a);
         }
     }
     endCard(c);

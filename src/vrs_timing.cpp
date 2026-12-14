@@ -283,6 +283,30 @@ constexpr double kMinSaving = 3.0;
 double fxPts(double msPerFrame, double fps) { return msPerFrame * fps / 10.0; }
 }  // namespace
 
+double Vrs::readGpuLoad() {
+    char fake[32];
+    if (GetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", fake, sizeof(fake)) > 0) return atof(fake);
+    if (!m_gpuTried) {
+        m_gpuTried = true;
+        NvPhysicalGpuHandle gpus[NVAPI_MAX_PHYSICAL_GPUS] = {};
+        NvU32 count = 0;
+        if (NvAPI_EnumPhysicalGPUs(gpus, &count) == NVAPI_OK && count > 0) {
+            m_gpu = gpus[0];
+            logf("effects: GPU load from the driver (%u NVIDIA GPU%s%s)", count, count > 1 ? "s" : "",
+                 count > 1 ? ", using the first" : "");
+        } else {
+            logf("effects: no NVIDIA GPU found; can't read the GPU load");
+        }
+    }
+    if (!m_gpu) return -1;
+    NV_GPU_DYNAMIC_PSTATES_INFO_EX info = {};
+    info.version = NV_GPU_DYNAMIC_PSTATES_INFO_EX_VER;
+    if (NvAPI_GPU_GetDynamicPstatesInfoEx((NvPhysicalGpuHandle)m_gpu, &info) != NVAPI_OK ||
+        !info.utilization[0].bIsPresent)
+        return -1;
+    return info.utilization[0].percentage;
+}
+
 void Vrs::loadTick() {
     // Not vrs=: that is the geometry passes' switch, the effects have their own.
     const bool want = m_cfg.adaptive && (m_cfg.ssaoFoveate || m_cfg.xFoveate);
@@ -316,31 +340,8 @@ void Vrs::loadTick() {
     if (now - m_lastSample < 250) return;
     m_lastSample = now;
 
-    double pct = -1;
-    char fake[32];
-    if (GetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", fake, sizeof(fake)) > 0) {
-        pct = atof(fake);
-    } else {
-        if (!m_gpuTried) {
-            m_gpuTried = true;
-            NvPhysicalGpuHandle gpus[NVAPI_MAX_PHYSICAL_GPUS] = {};
-            NvU32 count = 0;
-            if (NvAPI_EnumPhysicalGPUs(gpus, &count) == NVAPI_OK && count > 0) {
-                m_gpu = gpus[0];
-                logf("effects: GPU load from the driver (%u NVIDIA GPU%s%s)", count, count > 1 ? "s" : "",
-                     count > 1 ? ", using the first" : "");
-            } else {
-                logf("effects: no NVIDIA GPU found; adaptive can't read the GPU load");
-            }
-        }
-        if (!m_gpu) return;
-        NV_GPU_DYNAMIC_PSTATES_INFO_EX info = {};
-        info.version = NV_GPU_DYNAMIC_PSTATES_INFO_EX_VER;
-        if (NvAPI_GPU_GetDynamicPstatesInfoEx((NvPhysicalGpuHandle)m_gpu, &info) != NVAPI_OK ||
-            !info.utilization[0].bIsPresent)
-            return;
-        pct = info.utilization[0].percentage;
-    }
+    const double pct = readGpuLoad();
+    if (pct < 0) return;
     loadSample(pct);
 
     const double secs = (now - m_loadWindowStart) / 1000.0;

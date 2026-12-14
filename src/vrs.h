@@ -61,6 +61,12 @@ public:
     // [effects] adaptive stage 2: SSAO skipped right now.
     bool ssaoSkipped() const { return m_adaptSkip.load(std::memory_order_relaxed); }
 
+    // The size DCS renders the 3D scene at (0 = not seen yet).
+    void sceneSize(int& w, int& h) const { w = m_sceneW, h = m_sceneH; }
+    // The driver's GPU utilization over the last second, in percent; -1 =
+    // unknown. Render thread only. Each call asks the driver.
+    double readGpuLoad();
+
     // Creates/refreshes the shading-rate images for the current eye size and
     // settings. Uses the immediate context, so call it on the render thread
     // (from xrEndFrame). The hook itself only looks masks up.

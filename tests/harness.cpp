@@ -68,6 +68,9 @@ int64_t g_periodNs = 13888889;
 int64_t g_lastDisplay = 0;  // the last predicted display time, handed back at xrEndFrame  // what the fake runtime's xrWaitFrame reports
 std::vector<XrCompositionLayerProjection> g_lastProj;
 std::vector<XrCompositionLayerProjectionView> g_lastViews;
+std::vector<XrCompositionLayerQuad> g_lastQuads;
+bool g_refuseQuads = false;  // xrEndFrame fails while a quad layer is in it
+int g_spaces = 0;
 
 XrResult XRAPI_CALL rt_EnumerateViewConfigurationViews(XrInstance, XrSystemId, XrViewConfigurationType, uint32_t cap,
                                                        uint32_t* count, XrViewConfigurationView* views) {
@@ -91,6 +94,20 @@ XrResult XRAPI_CALL rt_CreateSession(XrInstance, const XrSessionCreateInfo*, XrS
 XrResult XRAPI_CALL rt_DestroySession(XrSession) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_DestroyInstance(XrInstance) { return XR_SUCCESS; }
 
+XrResult XRAPI_CALL rt_EnumerateSwapchainFormats(XrSession, uint32_t cap, uint32_t* n, int64_t* f) {
+    *n = 2;
+    if (cap >= 2) f[0] = DXGI_FORMAT_R10G10B10A2_UNORM, f[1] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_CreateReferenceSpace(XrSession, const XrReferenceSpaceCreateInfo*, XrSpace* s) {
+    g_spaces++;
+    *s = (XrSpace)(uintptr_t)0x5BACE;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_DestroySpace(XrSpace) {
+    g_spaces--;
+    return XR_SUCCESS;
+}
 XrResult XRAPI_CALL rt_CreateSwapchain(XrSession, const XrSwapchainCreateInfo* ci, XrSwapchain* out) {
     auto* sc = new FakeSwapchain{*ci};
     D3D11_TEXTURE2D_DESC td = {};
@@ -205,6 +222,12 @@ XrResult XRAPI_CALL rt_EndFrame(XrSession, const XrFrameEndInfo* info) {
         if (g_rtBegins != f) g_rtOrder++;
         if (info->displayTime != g_rtDisplay[f % 4096]) g_rtWrongTime++;
     }
+    g_lastQuads.clear();
+    for (uint32_t i = 0; i < info->layerCount; i++)
+        if (info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            if (g_refuseQuads) return XR_ERROR_LAYER_INVALID;
+            g_lastQuads.push_back(*(const XrCompositionLayerQuad*)info->layers[i]);
+        }
     g_lastEnd = *info;
     g_lastProj.clear();
     g_lastViews.clear();
@@ -294,6 +317,7 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(CreateSwapchain) RT(DestroySwapchain) RT(EnumerateSwapchainImages) RT(AcquireSwapchainImage)
     RT(WaitSwapchainImage) RT(ReleaseSwapchainImage) RT(EndFrame) RT(GetInstanceProcAddr)
     RT(BeginFrame) RT(LocateViews) RT(WaitFrame) RT(EndSession)
+    RT(EnumerateSwapchainFormats) RT(CreateReferenceSpace) RT(DestroySpace)
     RT(StringToPath) RT(PathToString) RT(CreateAction) RT(DestroyAction) RT(DestroyActionSet)
     RT(SuggestInteractionProfileBindings) RT(SyncActions) RT(GetCurrentInteractionProfile)
     RT(GetActionStateBoolean) RT(GetActionStateFloat)
@@ -430,7 +454,8 @@ int main(int argc, char** argv) {
     SetEnvironmentVariableA("BITXR_PTT_NOKEY", "1");
     const std::string dcsDir = outDir + "\\dcs";  // its log and bindings
     SetEnvironmentVariableA("BITXR_DCS_DIR", dcsDir.c_str());
-    if (getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
+    // BITXR_HARNESS_PANEL: the stats panel, switched on and off live.
+    if (getenv("BITXR_HARNESS_PANEL") || getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
         writeIni(0);
         SetEnvironmentVariableA("BITXR_CONFIG", timingIni.c_str());
     }
@@ -2250,8 +2275,86 @@ int main(int argc, char** argv) {
         g_loop = false;
     }
 
+    if (getenv("BITXR_HARNESS_PANEL")) {
+        SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "71");
+        XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        proj.viewCount = 2;
+        proj.views = pv;
+        const XrCompositionLayerBaseHeader* layers[] = {(const XrCompositionLayerBaseHeader*)&proj};
+        int noLayerQuads = 0;
+        auto run = [&](int ms, bool empty = false) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < until) {
+                XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fbi);
+                const float c[4] = {};
+                ComPtr<ID3D11RenderTargetView> rtv;
+                D3D11_RENDER_TARGET_VIEW_DESC rd = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_RTV_DIMENSION_TEXTURE2D};
+                g_device->CreateRenderTargetView(scImages[0][0], &rd, &rtv);
+                if (rtv) g_ctx->ClearRenderTargetView(rtv.Get(), c);
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                fei.layerCount = empty ? 0 : 1;
+                fei.layers = layers;
+                CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "panel: xrEndFrame failed");
+                if (empty) noLayerQuads += (int)g_lastQuads.size();
+                g_ctx->Flush();
+                Sleep(11);
+            }
+        };
+        const size_t before = g_fakeSwapchains.size();
+        run(1200);
+        CHECK(g_lastQuads.empty() && g_fakeSwapchains.size() == before, "panel: shown while off");
+        writeIni(0, 0, false, "[panel]\nshow=1\n");
+        run(5000);
+        CHECK(g_lastEnd.layerCount == 2 && g_lastQuads.size() == 1 && g_lastProj.size() == 1,
+              "panel: expected the app's layer and one quad, got %u layers", g_lastEnd.layerCount);
+        if (g_lastQuads.size() == 1) {
+            const XrCompositionLayerQuad& q = g_lastQuads[0];
+            auto& o = q.pose.orientation;
+            auto& at = q.pose.position;
+            // Its front (+z of the quad) points at the head.
+            const float fz[3] = {2 * (o.x * o.z + o.w * o.y), 2 * (o.y * o.z - o.w * o.x), 1 - 2 * (o.x * o.x + o.y * o.y)};
+            const float len = std::sqrt(at.x * at.x + at.y * at.y + at.z * at.z);
+            const float facing = -(fz[0] * at.x + fz[1] * at.y + fz[2] * at.z) / len;
+            printf("panel: at (%.2f %.2f %.2f) m, %.2f x %.2f m, facing the head %.4f\n", at.x, at.y, at.z, q.size.width,
+                   q.size.height, facing);
+            CHECK(at.x < 0 && at.y > 0 && at.z < 0, "panel: not up and to the left");
+            CHECK(facing > 0.999f, "panel: not facing the head");
+            auto* chain = (FakeSwapchain*)q.subImage.swapchain;
+            const uint32_t last = (chain->next + (uint32_t)chain->images.size() - 1) % (uint32_t)chain->images.size();
+            int pw, ph;
+            auto px = readback(chain->images[last].Get(), 0, pw, ph);
+            int bright = 0, board = 0;
+            for (uint32_t v : px) bright += (v >> 24) == 255, board += (v >> 24) == 204;
+            printf("panel: %dx%d, %d opaque text pixels, %d board pixels\n", pw, ph, bright, board);
+            CHECK(bright > 2000 && board > pw * ph / 2, "panel: its picture is empty");
+            CHECK((px[0] >> 24) == 0, "panel: its corner isn't clear");
+            writeBmp(outDir + "\\panel.bmp", px, pw, 0, 0, pw, ph);
+        }
+        run(300, true);
+        CHECK(noLayerQuads == 0, "panel: submitted with a frame that has no layers");
+        writeIni(0);
+        run(1200);
+        CHECK(g_lastQuads.empty() && g_fakeSwapchains.size() == before && g_spaces == 0, "panel: still there after switching it off");
+        // A runtime that won't take the panel: the app's frames must go on.
+        g_refuseQuads = true;
+        writeIni(0, 0, false, "[panel]\nshow=1\n");
+        run(2500);
+        CHECK(g_lastEnd.layerCount == 1 && g_lastQuads.empty() && g_fakeSwapchains.size() == before,
+              "panel: refused by the runtime, but not dropped");
+        g_refuseQuads = false;
+        // Off and on again tries again; left on, the session's end cleans it up.
+        writeIni(0);
+        run(1000);
+        writeIni(0, 0, false, "[panel]\nshow=1\n");
+        run(2500);
+        CHECK(g_lastQuads.size() == 1, "panel: not back after off and on");
+        SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", nullptr);
+    }
+
     for (int i = 0; i < numSc; i++) xrDestroySwapchain(sc[i]);
     xrDestroySession(session);
+    CHECK(g_spaces == 0, "%d reference spaces leaked", g_spaces);
     xrDestroyInstance(instance);
     CHECK(g_fakeSwapchains.empty(), "%zu runtime swapchains leaked", g_fakeSwapchains.size());
 
