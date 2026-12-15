@@ -31,7 +31,7 @@ graphics settings.
 - DCS World in VR through OpenXR (for example Virtual Desktop with VDXR, or
   Quest Link)
 - Any anti-aliasing setting in DCS (MSAA, DLAA or none). Upscaling such as DLSS
-  needs BitXR 0.5.1 or newer; with older versions, turn it off
+  needs BitXR 0.6.0 or newer; with older versions, turn it off
 
 Nothing else to download: no runtimes, no redistributables.
 
@@ -39,7 +39,7 @@ Nothing else to download: no runtimes, no redistributables.
 
 [![Hybrid Analysis: clean](https://img.shields.io/badge/Hybrid%20Analysis-clean-brightgreen)](https://hybrid-analysis.com/sample/f5390614f77acf691a4e4178b342bc6e1c3b1162b146e47a5e7f9b8eaca23d74)
 
-1. Download `BitXR-0.4.5.msi` from the
+1. Download `BitXR-0.6.0.msi` from the
    [Releases page](https://github.com/nir/bitxr/releases).
 2. Run it and click **Install**. If Windows shows "Windows protected your PC",
    click **More info**, then **Run anyway**.
