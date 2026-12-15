@@ -37,7 +37,7 @@ Nothing else to download: no runtimes, no redistributables.
 
 ## Install
 
-[![VirusTotal: clean](https://img.shields.io/badge/VirusTotal-clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/cbffb94392195501e9c512bb4c55c2f6f8cc7348759eb1738af06c5e34b627ec)
+[![Hybrid Analysis: clean](https://img.shields.io/badge/Hybrid%20Analysis-clean-brightgreen)](https://hybrid-analysis.com/sample/f5390614f77acf691a4e4178b342bc6e1c3b1162b146e47a5e7f9b8eaca23d74)
 
 1. Download `BitXR-0.4.5.msi` from the
    [Releases page](https://github.com/nir/bitxr/releases).
