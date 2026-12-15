@@ -2303,7 +2303,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     // then follows its STARTUPINFO, e.g. after SmartScreen's "Run anyway"), and
     // a settings window nobody can see is useless: show it, in front.
     if (screenshot.empty() && (!IsWindowVisible(hwnd) || IsIconic(hwnd))) ShowWindow(hwnd, SW_SHOWNORMAL);
-    if (screenshot.empty()) SetForegroundWindow(hwnd);
+    if (screenshot.empty()) {
+        // Windows refuses the focus to an app its user didn't start directly, such as
+        // from the installer's last page: at least lift the window above the others.
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetForegroundWindow(hwnd);
+    }
     UpdateWindow(hwnd);
 
     IMGUI_CHECKVERSION();
