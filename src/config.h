@@ -81,10 +81,16 @@ struct Config {
     VrsRing fxMid = VrsRing::k1x2;
     VrsRing fxFar = VrsRing::k2x2;
     VrsRing fxEdgeRate = VrsRing::k4x4;
+    // The same while Adaptive has stepped down (perf_inner_rate, perf_mid_rate,
+    // perf_far_rate, perf_edge_rate).
+    VrsRing fxPerfInner = VrsRing::k2x2;
+    VrsRing fxPerfMid = VrsRing::k4x4;
+    VrsRing fxPerfFar = VrsRing::k4x4;
+    VrsRing fxPerfEdge = VrsRing::k4x4;
     // Adaptive ([effects] adaptive_load_high/low in percent, adaptive_quiet_sec):
     // when the running mean of the GPU frame time goes above adaptiveOn x the
-    // display period, foveated SSAO and X step down one rate (full/2x2/4x4 ->
-    // 2x2/4x4/4x4); back up once mean + the step-down's measured saving has
+    // display period, foveated SSAO and X step down to the fxPerf rates
+    // above; back up once mean + the step-down's measured saving has
     // stayed below adaptiveOff x the period for adaptiveQuietSec.
     bool adaptive = true;
     float adaptiveOn = 0.94f;

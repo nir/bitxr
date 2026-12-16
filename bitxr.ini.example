@@ -144,7 +144,7 @@ edge_rate=4x4
 ; with the geometry passes' VRS on or off.
 show_border=0
 ; 1 = adaptive: when the GPU load goes above adaptive_load_high, foveated SSAO
-; and water (X) get coarser (full rate -> 2x2, the rest -> 4x4). The load
+; and water (X) get coarser (the perf_ rates below). The load
 ; is the driver's GPU utilization: the share of the last second the GPU was
 ; busy (so it follows the headset's refresh rate, and time the GPU waits for
 ; the CPU doesn't count). The saving is timed on the passes themselves: for a
@@ -166,6 +166,14 @@ adaptive=1
 adaptive_load_high=94
 adaptive_load_low=92
 adaptive_quiet_sec=1
+; The rates while stepped down (Performance in the overlay): perf_inner_rate
+; inside inner_deg, perf_mid_rate out to outer_deg, perf_far_rate out to
+; edge_deg, perf_edge_rate beyond. Same values as mid_rate above, plus 1x1 for
+; full rate. 2x4 and 4x2 are between 2x2 and 4x4.
+perf_inner_rate=2x2
+perf_mid_rate=4x4
+perf_far_rate=4x4
+perf_edge_rate=4x4
 ; 1 = adaptive stage 2: when stepping down isn't enough, SSAO is skipped too
 ; (as with ssao_off). It watches from 1 s after stepping down; if the load,
 ; averaged over the next second, is still above adaptive_load_high, SSAO goes

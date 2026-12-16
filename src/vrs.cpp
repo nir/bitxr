@@ -244,7 +244,9 @@ void Vrs::configure(const Config& cfg) {
                  cfg.vrsEdge != m_cfg.vrsEdge || cfg.vrsEdgeRate != m_cfg.vrsEdgeRate ||
                  cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterY != m_cfg.vrsCenterY ||
                  cfg.vrsNear != m_cfg.vrsNear || cfg.fxMid != m_cfg.fxMid || cfg.fxFar != m_cfg.fxFar ||
-                 cfg.fxEdgeRate != m_cfg.fxEdgeRate;
+                 cfg.fxEdgeRate != m_cfg.fxEdgeRate || cfg.fxPerfInner != m_cfg.fxPerfInner ||
+                 cfg.fxPerfMid != m_cfg.fxPerfMid || cfg.fxPerfFar != m_cfg.fxPerfFar ||
+                 cfg.fxPerfEdge != m_cfg.fxPerfEdge;
     // vrs_trace: 1 = log the next frame's binds, 2 = the next 3 frames' (once
     // per change of the value); 3 = per-pass GPU timing for as long as it is 3.
     if ((cfg.vrsTrace == 1 || cfg.vrsTrace == 2) && cfg.vrsTrace != m_cfg.vrsTrace)
@@ -444,9 +446,11 @@ void Vrs::fill(Mask& m, int w, int h, int kindIn) {
             if (*r == VrsRing::kRadial) *r = VrsRing::k2x2;
     }
     const bool down = soft && (kindIn & kStepDown);
-    if (down) {  // adaptive, GPU busy: one rate coarser
-        cfg.vrsInnerRate = VrsRing::k2x2;
-        cfg.vrsMid = cfg.vrsFar = VrsRing::k4x4;
+    if (down) {  // adaptive, GPU busy: [effects] perf_*_rate
+        cfg.vrsInnerRate = cfg.fxPerfInner;
+        cfg.vrsMid = cfg.fxPerfMid;
+        cfg.vrsFar = cfg.fxPerfFar;
+        cfg.vrsEdgeRate = cfg.fxPerfEdge;
     }
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int tw = (w + T - 1) / T, th = (h + T - 1) / T;

@@ -1278,6 +1278,31 @@ int main(int argc, char** argv) {
             printf("ssao adaptive, vrs=0, load 99%%: centre %.2f/%.2f (expect 1/1)\n", ach, acv);
             CHECK(ach > 0.95 && acv > 0.95, "ssao adaptive: did nothing with vrs=0");
             endFrame();
+            // The perf_ rates, changed while stepped down: full rate in the centre, 2x4
+            // in the mid ring (2 wide, 4 high: 1x4 columns alike in pairs, 4x4 not).
+            settle("[effects]\nssao_foveate=1\nadaptive=1\nadaptive_load_high=95\nadaptive_load_low=90\nadaptive_ssao_off=0\n"
+                   "perf_inner_rate=1x1\nperf_mid_rate=2x4\n");
+            endFrame();
+            adaptiveFrames(1500);
+            {
+                auto sp5 = centreRate(ach, acv);
+                const int x0 = std::clamp((scx - smid) / 2 - 16, 0, hw - 33) & ~3;
+                const int y0 = std::clamp(scy / 2 - 16, 0, hh - 33) & ~3;
+                int same = 0, cnt = 0;
+                for (int y = y0; y < y0 + 32; y += 4)
+                    for (int x = x0; x < x0 + 32; x += 2, cnt++) {
+                        bool all = true;
+                        for (int j = 0; j < 8; j++)
+                            all = all && sp5[(size_t)(y + j / 2) * hw + x + j % 2] == sp5[(size_t)y * hw + x];
+                        same += all;
+                    }
+                const double m24 = double(same) / cnt, m44 = uniform4(sp5, x0, y0, 32);
+                printf("ssao adaptive, perf 1x1/2x4: centre %.2f/%.2f (expect 0/0), mid 2x4 %.2f (expect 1) 4x4 %.2f (expect 0)\n",
+                       ach, acv, m24, m44);
+                CHECK(ach < 0.05 && acv < 0.05, "ssao adaptive: perf_inner_rate=1x1 not used");
+                CHECK(m24 > 0.95 && m44 < 0.05, "ssao adaptive: perf_mid_rate=2x4 not used");
+            }
+            endFrame();
             iniVrs = true;
             SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", nullptr);
             // Off (wins over foveated).

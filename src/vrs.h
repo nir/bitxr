@@ -129,7 +129,8 @@ private:
 
     // Mask kinds: one eye (left or right), or a side-by-side pair. kSoft +
     // an eye: the SSAO/X mask (the eye mask's rings with the effects'
-    // rates, by default 1x2, 2x2, 4x4). kStepDown + kSoft: coarser (2x2, 4x4, 4x4, 4x4).
+    // rates, by default 1x2, 2x2, 4x4). kStepDown + kSoft: the perf rates (by default
+    // 2x2, 4x4, 4x4, 4x4).
     enum Kind { kLeft = 0, kRight = 1, kPair = 2, kSoft = 4, kStepDown = 8 };
     Mask* maskFor(int w, int h, int kind);   // m_mutex held; creates/updates (render thread only)
     Mask* findMask(int w, int h, int kind);  // m_mutex held; lookup only

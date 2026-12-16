@@ -118,7 +118,8 @@ pass's size from the same rings, with the effects' own rates (`[effects]`
 `mid_rate`, `far_rate`, `edge_rate`): 1x1 inside `inner_deg`, 1x2 out to
 `outer_deg`, 2x2 out to `edge_deg`, 4x4 beyond by default (a 2x2 second ring
 showed SSAO's noise as moire). With `adaptive=1`, while the GPU load is above
-`adaptive_load_high` the mask is coarser (2x2 / 4x4 / 4x4 / 4x4), and the log
+`adaptive_load_high` the mask is coarser (`perf_inner_rate` and so on, by
+default 2x2 / 4x4 / 4x4 / 4x4), and the log
 says "effects: performance mode on". If that isn't enough (the load, averaged
 over a second after a second of settling, is still above `adaptive_load_high`),
 `adaptive_ssao_off=1` skips SSAO too, as `ssao_off` does, until load plus that
@@ -369,6 +370,7 @@ SSAO and water are in `[effects]` (all live):
 | `ssao_foveate`, `water_foveate` | `1`, `1` | Foveate SSAO / water with the soft mask (see Effects: SSAO and water). |
 | `ssao_off`, `water_off` | `0`, `0` | Skip the pass and clear its target. Wins over the foveate key. |
 | `mid_rate`, `far_rate`, `edge_rate` | `1x2`, `2x2`, `4x4` | The foveated effects' rates in the mask's rings, apart from the geometry passes' (same values as in `[mask.binocular]`). |
+| `perf_inner_rate`, `perf_mid_rate`, `perf_far_rate`, `perf_edge_rate` | `2x2`, `4x4`, `4x4`, `4x4` | The same while Adaptive has stepped down, the first inside `inner_deg`. |
 | `show_border` | `0` | Blue lines in the headset where foveated SSAO and water get coarser, orange while stepped down and grey while adaptive has SSAO off. Works with `vrs=0` too. |
 | `adaptive` | `1` | Step the soft mask one rate coarser while the GPU is busy. |
 | `adaptive_load_high`, `adaptive_load_low` | `94`, `92` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |

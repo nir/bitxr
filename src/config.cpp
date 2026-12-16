@@ -154,6 +154,11 @@ Config loadConfig() {
     cfg.fxMid = parseRing(trim(readString(file, L"mid_rate", "1x2", L"effects")), VrsRing::k1x2);
     cfg.fxFar = parseRing(trim(readString(file, L"far_rate", "2x2", L"effects")), VrsRing::k2x2);
     cfg.fxEdgeRate = parseRing(trim(readString(file, L"edge_rate", "4x4", L"effects")), VrsRing::k4x4);
+    cfg.fxPerfInner = parseRing(trim(readString(file, L"perf_inner_rate", "2x2", L"effects")), VrsRing::k2x2);
+    cfg.fxPerfMid = parseRing(trim(readString(file, L"perf_mid_rate", "4x4", L"effects")), VrsRing::k4x4);
+    cfg.fxPerfFar = parseRing(trim(readString(file, L"perf_far_rate", "4x4", L"effects")), VrsRing::k4x4);
+    // Not set (an ini from before 0.6.1): as edge_rate, which counted here too.
+    cfg.fxPerfEdge = parseRing(trim(readString(file, L"perf_edge_rate", toString(cfg.fxEdgeRate), L"effects")), VrsRing::k4x4);
     cfg.adaptive = readString(file, L"adaptive", "1", L"effects") != "0";
     // Percent of the frame budget.
     cfg.adaptiveOn =
@@ -240,10 +245,11 @@ Config loadConfig() {
     }
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
-    logf("config: ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d show_border=%d effects rates %s/%s/%s adaptive=%d "
+    logf("config: ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d show_border=%d effects rates %s/%s/%s perf %s/%s/%s/%s adaptive=%d "
          "(load high %.0f%%, low %.0f%%, quiet %.1fs, ssao off %d)",
          cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
-         toString(cfg.fxEdgeRate), cfg.adaptive, 100 * cfg.adaptiveOn,
+         toString(cfg.fxEdgeRate), toString(cfg.fxPerfInner), toString(cfg.fxPerfMid), toString(cfg.fxPerfFar),
+         toString(cfg.fxPerfEdge), cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);
     logf("config: pacing on=%d live=%d record=%d trace=%d return_immediately=%d max_wait_ms=%.1f max_wait_auto=%d wait_shift_ms=%.1f display_shift_ms=%.1f", cfg.pacingOn,
          cfg.pacingLive, cfg.pacingRecord, cfg.pacingTrace, cfg.pacingReturnNow, cfg.pacingMaxWaitMs,
