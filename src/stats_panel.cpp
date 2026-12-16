@@ -186,7 +186,7 @@ void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
          st.ssaoOff || st.ssaoSkipped ? kAlert : st.stepDown ? kWarn : st.effects ? kGood : kSoft,
          st.ssaoOff       ? "SSAO off"
          : st.ssaoSkipped ? "Adaptive: SSAO off"
-         : st.stepDown    ? "Adaptive: Performance"
+         : st.stepDown    ? (st.perfForce ? "Performance (forced)" : "Adaptive: Performance")
          : !st.effects    ? "Full detail"
          : st.adaptive    ? "Adaptive: Normal"
                           : "Foveated");

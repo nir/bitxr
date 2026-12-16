@@ -756,6 +756,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                     st.ssaoOff = g.cfg.ssaoOff;
                     st.adaptive = g.cfg.adaptive;
                     st.stepDown = Vrs::get().stepDown();
+                    st.perfForce = g.cfg.fxPerfForce;
                     st.ssaoSkipped = Vrs::get().ssaoSkipped();
                     p.onStatus(st);
                 }

@@ -193,6 +193,7 @@ private:
     // [effects] adaptive: the GPU's utilization (the driver's "busy in the last
     // second", in percent), sampled every 250 ms from xrEndFrame.
     std::atomic<bool> m_stepDown{false};
+    bool m_forced = false;  // stepped down by perf_force
     void* m_gpu = nullptr;  // NvPhysicalGpuHandle; null: not found (yet)
     bool m_gpuTried = false;
     bool m_loadOn = false;

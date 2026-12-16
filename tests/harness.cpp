@@ -1303,6 +1303,18 @@ int main(int argc, char** argv) {
                 CHECK(m24 > 0.95 && m44 < 0.05, "ssao adaptive: perf_mid_rate=2x4 not used");
             }
             endFrame();
+            // perf_force: stepped down with Adaptive off or with a low load, and back.
+            SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "60");
+            for (const char* ini : {"adaptive=0\nperf_force=1\n", "adaptive=1\nperf_force=1\n", "adaptive=1\nperf_force=0\n"}) {
+                settle((std::string("[effects]\nssao_foveate=1\n") + ini).c_str());
+                endFrame();
+                adaptiveFrames(700);
+                centreRate(ach, acv);
+                const double want = strstr(ini, "force=1") ? 1 : 0;
+                printf("ssao perf_force=%.0f, %.10s, load 60%%: centre %.2f/%.2f (expect %.0f/%.0f)\n", want, ini, ach, acv, want, want);
+                CHECK(std::abs(ach - want) < 0.05 && std::abs(acv - want) < 0.05, "ssao perf_force: wrong rate in the centre");
+                endFrame();
+            }
             iniVrs = true;
             SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", nullptr);
             // Off (wins over foveated).

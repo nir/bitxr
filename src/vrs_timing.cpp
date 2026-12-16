@@ -309,8 +309,22 @@ double Vrs::readGpuLoad() {
 
 void Vrs::loadTick() {
     // Not vrs=: that is the geometry passes' switch, the effects have their own.
-    const bool want = m_cfg.adaptive && (m_cfg.ssaoFoveate || m_cfg.xFoveate);
+    const bool foveated = m_cfg.ssaoFoveate || m_cfg.xFoveate;
+    const bool want = m_cfg.adaptive && foveated;
     const unsigned long long now = GetTickCount64();
+    if (m_cfg.fxPerfForce && foveated) {  // stepped down for good; Adaptive starts afresh afterwards
+        if (!m_forced) {
+            releaseLoad();
+            m_stepDown = true;
+            m_forced = true;
+            logf("effects: performance mode on (perf_force)");
+        }
+        return;
+    }
+    if (m_forced) {
+        releaseLoad();
+        logf("effects: performance mode off (perf_force ended)");
+    }
     if (!want) {
         if (m_loadOn) {
             if (m_adaptSkip.exchange(false)) logf("effects: adaptive SSAO on (adaptive stopped)");
@@ -483,6 +497,7 @@ unsigned long long Vrs::quietFor(unsigned long long from, double extra, double l
 
 void Vrs::releaseLoad() {
     m_stepDown = false;
+    m_forced = false;
     m_adaptSkip = false;
     m_rawN = 0;
     m_loadOn = false;

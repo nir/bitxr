@@ -87,6 +87,7 @@ struct Config {
     VrsRing fxPerfMid = VrsRing::k4x4;
     VrsRing fxPerfFar = VrsRing::k4x4;
     VrsRing fxPerfEdge = VrsRing::k4x4;
+    bool fxPerfForce = false;  // perf_force: these all the time; Adaptive waits
     // Adaptive ([effects] adaptive_load_high/low in percent, adaptive_quiet_sec):
     // when the running mean of the GPU frame time goes above adaptiveOn x the
     // display period, foveated SSAO and X step down to the fxPerf rates

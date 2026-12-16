@@ -36,7 +36,7 @@ public:
         double gpuLoad = -1;  // percent, the driver's average over a second; -1 = unknown
         float pacingWait = -1;  // [pacing]: the wait BitXR picked, ms; -1 = pacing off
         bool geometry = false, effects = false, ssaoOff = false;  // the switches
-        bool adaptive = false, stepDown = false, ssaoSkipped = false;
+        bool adaptive = false, stepDown = false, perfForce = false, ssaoSkipped = false;
     };
 
     static StatsPanel& get();
