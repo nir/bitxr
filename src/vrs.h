@@ -142,6 +142,9 @@ private:
     bool scenePass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int eyeW,
                    int eyeH) const;
     // SSAO passes (half the scene size): 0 = not one, else which.
+    // One of SSLR's passes (half the scene size, RGBA8), given m_sslrNext.
+    bool sslrPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h, int sceneW,
+                  int sceneH) const;
     enum Ssao { kNotSsao, kSsaoAo, kSsaoBlur };
     Ssao ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
                   int sceneW, int sceneH) const;
@@ -189,6 +192,9 @@ private:
     bool m_ssaoLogged = false;
     std::atomic<bool> m_xFoveate{false}, m_xOff{false};
     bool m_xLogged = false;
+    std::atomic<bool> m_sslrOff{false};
+    bool m_sslrNext = false;  // past the geometry passes' second half, before the lighting: where SSLR is drawn
+    bool m_sslrLogged = false;
     float m_skipClear[4] = {1, 1, 1, 1};  // what a skipped pass's target is cleared to
     // [effects] adaptive: the GPU's utilization (the driver's "busy in the last
     // second", in percent), sampled every 250 ms from xrEndFrame.

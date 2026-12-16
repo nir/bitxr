@@ -1479,6 +1479,84 @@ int main(int argc, char** argv) {
                    x3[0], x3[x3.size() / 2]);
             CHECK(black == x3.size(), "x off: target not all black");
             endFrame();
+            // SSLR: the half-size RGBA8 passes after the geometry's slice 2 are
+            // skipped; the one after slice 0, and everything with it on, is not.
+            {
+                D3D11_TEXTURE2D_DESC td = {};
+                td.Width = cw;
+                td.Height = chh;
+                td.MipLevels = 1;
+                td.ArraySize = 5;
+                td.Format = DXGI_FORMAT_R8G8_UNORM;
+                td.SampleDesc.Count = 1;
+                td.BindFlags = D3D11_BIND_RENDER_TARGET;
+                ComPtr<ID3D11Texture2D> arr, dep, refl, rst;
+                g_device->CreateTexture2D(&td, nullptr, &arr);
+                td.ArraySize = 1;
+                td.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+                td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+                g_device->CreateTexture2D(&td, nullptr, &dep);
+                td.Width = hw;
+                td.Height = hh;
+                td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                td.BindFlags = D3D11_BIND_RENDER_TARGET;
+                g_device->CreateTexture2D(&td, nullptr, &refl);
+                td.BindFlags = 0;
+                td.Usage = D3D11_USAGE_STAGING;
+                td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                g_device->CreateTexture2D(&td, nullptr, &rst);
+                ComPtr<ID3D11RenderTargetView> sl[5], reflRtv;
+                for (UINT i = 0; i < 5; i++) {
+                    D3D11_RENDER_TARGET_VIEW_DESC v = {};
+                    v.Format = DXGI_FORMAT_R8G8_UNORM;
+                    v.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+                    v.Texture2DArray.FirstArraySlice = i;
+                    v.Texture2DArray.ArraySize = 1;
+                    g_device->CreateRenderTargetView(arr.Get(), &v, &sl[i]);
+                }
+                ComPtr<ID3D11DepthStencilView> depV;
+                g_device->CreateDepthStencilView(dep.Get(), nullptr, &depV);
+                g_device->CreateRenderTargetView(refl.Get(), nullptr, &reflRtv);
+                // Draws the pass after the geometry from slice `first`; returns the share of it that is 0.
+                auto zeros = [&](int first) {
+                    ID3D11RenderTargetView* r[5];
+                    for (int i = first; i < 5; i++) r[i - first] = sl[i].Get();
+                    g_ctx->OMSetRenderTargets(5 - first, r, depV.Get());
+                    g_ctx->OMSetRenderTargets(1, reflRtv.GetAddressOf(), nullptr);
+                    const float red[4] = {1, 0, 0, 1};
+                    g_ctx->ClearRenderTargetView(reflRtv.Get(), red);
+                    g_ctx->RSSetViewports(1, &hvp);
+                    g_ctx->VSSetShader(svs.Get(), nullptr, 0);
+                    g_ctx->PSSetShader(sps.Get(), nullptr, 0);
+                    g_ctx->Draw(3, 0);
+                    ID3D11RenderTargetView* none = nullptr;
+                    g_ctx->OMSetRenderTargets(1, &none, nullptr);
+                    g_ctx->CopyResource(rst.Get(), refl.Get());
+                    D3D11_MAPPED_SUBRESOURCE m;
+                    size_t z = 0;
+                    if (SUCCEEDED(g_ctx->Map(rst.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                        for (int y = 0; y < hh; y++)
+                            for (int x = 0; x < hw; x++) z += ((uint32_t*)((uint8_t*)m.pData + (size_t)y * m.RowPitch))[x] == 0;
+                        g_ctx->Unmap(rst.Get(), 0);
+                    }
+                    return double(z) / ((double)hw * hh);
+                };
+                settle("[effects]\nsslr_off=1\n");
+                const double before = zeros(0), off1 = zeros(2), off2 = zeros(2);
+                D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+                UINT nv = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+                g_ctx->RSGetViewports(&nv, vp);
+                endFrame();
+                settle("[effects]\nsslr_off=0\n");
+                const double onAgain = zeros(2);
+                endFrame();
+                printf("ssao run, sslr off: cleared %.4f %.4f (expect 1 1), the other RGBA8 pass %.4f, on again %.4f (expect 0 0)\n",
+                       off1, off2, before, onAgain);
+                CHECK(off1 == 1 && off2 == 1, "sslr off: target not all cleared");
+                CHECK(before < 0.01, "sslr off: the RGBA8 pass before it was skipped too");
+                CHECK(onAgain < 0.01, "sslr: still skipped after switching it on again");
+                CHECK(nv == 1 && vp[0].Width == hvp.Width && vp[0].Height == hvp.Height, "sslr off: the app's viewport was not restored");
+            }
             settle("[effects]\nssao_foveate=0\nwater_foveate=0\nadaptive=0\n");
             endFrame();
         }
@@ -2472,6 +2550,10 @@ int main(int argc, char** argv) {
             keys("17,119", 50);
             keys("0", 600);
             CHECK(ssaoOff() == 1, "keys: the default Ctrl+F8 didn't disable SSAO");
+            keys("17,118", 50);
+            CHECK(g_lastMessages.size() == 1, "keys: no message after Ctrl+F7");
+            keys("0", 600);
+            CHECK(GetPrivateProfileIntA("effects", "sslr_off", 0, timingIni.c_str()) == 1, "keys: the default Ctrl+F7 didn't disable SSLR");
             kf = fopen((timingIni + ".keys").c_str(), "w");
             fputs("[keys]\nssao_off=\n", kf);
             fclose(kf);

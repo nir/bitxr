@@ -269,6 +269,7 @@ void Vrs::configure(const Config& cfg) {
     m_skipping.store(!cfg.vrsSkip.empty());
     m_ssaoFoveate.store(cfg.ssaoFoveate);
     m_ssaoOff.store(cfg.ssaoOff);
+    m_sslrOff.store(cfg.sslrOff);
     m_xFoveate.store(cfg.xFoveate);
     m_xOff.store(cfg.xOff);
     if (shape) m_version++;
@@ -372,7 +373,7 @@ void Vrs::setScene(int w, int h) {
     const int eyeW = m_eyeW.load(), eyeH = m_eyeH.load();
     logf("effects: the 3D scene is rendered at %dx%d, %.0f%% of the eye's %dx%d", w, h, eyeW > 0 ? 100.0 * w / eyeW : 0.0,
          eyeW, eyeH);
-    m_ssaoLogged = m_xLogged = false;  // log the effects' passes again at their new sizes
+    m_ssaoLogged = m_xLogged = m_sslrLogged = false;  // log the effects' passes again at their new sizes
 }
 
 int Vrs::eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how) {
@@ -684,13 +685,14 @@ static const void* depthKeyOf(ID3D11DepthStencilView* dsv) {
 void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                              ID3D11DepthStencilView* dsv) {
     if (!m_ready) return;
-    // vrs=0 and no tracing: four atomic loads per bind, nothing else.
+    // vrs=0 and no tracing: a few atomic loads per bind, nothing else.
     const bool tracing = m_tracing.load(std::memory_order_relaxed);
     const bool timing = m_timing.load(std::memory_order_relaxed);
     if (!tracing && !timing && !m_wanted.load(std::memory_order_relaxed) &&
         m_ctxOn.load(std::memory_order_relaxed) == 0 && !m_ssaoFoveate.load(std::memory_order_relaxed) &&
         !m_ssaoOff.load(std::memory_order_relaxed) && !m_xFoveate.load(std::memory_order_relaxed) &&
-        !m_xOff.load(std::memory_order_relaxed) && !m_skipCtx.load(std::memory_order_relaxed))
+        !m_xOff.load(std::memory_order_relaxed) && !m_sslrOff.load(std::memory_order_relaxed) &&
+        !m_skipCtx.load(std::memory_order_relaxed))
         return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
     const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
@@ -706,6 +708,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     bool doubleWide = false, want = false;
     DXGI_FORMAT fmt0 = DXGI_FORMAT_UNKNOWN;
     ComPtr<ID3D11Texture2D> tex;
+    int slice = -1;         // the one slice of an array drawn to
     char slices[48] = "";  // texture-array views (trace/timing only; they don't get VRS)
     if ((eyeW > 0 || tracing || timing) && n >= 1 && rtvs && rtvs[0]) {
         D3D11_RENDER_TARGET_VIEW_DESC rd;
@@ -741,6 +744,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
                 UINT first = ms ? rd.Texture2DMSArray.FirstArraySlice : rd.Texture2DArray.FirstArraySlice;
                 UINT count = ms ? rd.Texture2DMSArray.ArraySize : rd.Texture2DArray.ArraySize;
                 snprintf(slices, sizeof(slices), " array slice %u+%u of %u", first, count, td.ArraySize);
+                if (count == 1) slice = (int)first;
                 // One slice of an eye-size array: renders like a plain eye target.
                 if (count == 1 && eyeSize(w, h) && arrayTargets) {
                     want = true;
@@ -832,6 +836,23 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         }
         effect = "X";
         fxOff = xOff;
+    }
+    // SSLR is recognised by its place in the frame too: DCS draws the geometry
+    // into the first slices of a scene-size array, later into slices 2 to 4, then
+    // SSLR, then the lighting into [RGBA16F]. Another half-size RGBA8 pass comes
+    // before slice 2 and must not be cleared.
+    if (dsv && slice >= 0 && w == sceneW && h == sceneH) m_sslrNext = slice > 0;
+    if (w == sceneW && h == sceneH && fmt0 == DXGI_FORMAT_R16G16B16A16_FLOAT) m_sslrNext = false;
+    if (m_sslrOff.load(std::memory_order_relaxed) && !effect && sslrPass(n, rtvs, dsv, w, h, sceneW, sceneH)) {
+        if (!m_sslrLogged) {
+            m_sslrLogged = true;
+            logf("effects: SSLR pass found, %dx%d", w, h);
+        }
+        m_skipRtv = rtvs[0];
+        std::fill(std::begin(m_skipClear), std::end(m_skipClear), 0.0f);  // no reflection
+        beginSkip(ctx);
+        ssaoNote = " SSLR skipped";
+        ssaoDecision = "off (SSLR skipped)";
     }
     if (effect) {
         const bool x = effect[0] == 'X';
@@ -978,6 +999,17 @@ bool Vrs::xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilV
     D3D11_RENDER_TARGET_VIEW_DESC rd;
     rtvs[0]->GetDesc(&rd);
     return rd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D;
+}
+
+bool Vrs::sslrPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,
+                   int sceneW, int sceneH) const {
+    // DCS: four passes per eye into one [RGBA8] target at half the scene size,
+    // no depth buffer.
+    if (!m_sslrNext || dsv || n != 1 || !rtvs || !rtvs[0] || sceneW <= 0) return false;
+    if ((w != sceneW / 2 && w != (sceneW + 1) / 2) || (h != sceneH / 2 && h != (sceneH + 1) / 2)) return false;
+    D3D11_RENDER_TARGET_VIEW_DESC rd;
+    rtvs[0]->GetDesc(&rd);
+    return rd.Format == DXGI_FORMAT_R8G8B8A8_UNORM && rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D;
 }
 
 Vrs::Ssao Vrs::ssaoPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,

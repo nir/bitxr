@@ -1833,11 +1833,11 @@ void pageKeys(App& a, float width) {
              "keys too.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
-    const char* names[kKeyActions] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay"};
+    const char* names[kKeysInApp] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay"};
     const float kw = S(130), bx = S(84);
     bool changed = false;
     std::string note;
-    for (int i = 0; i < kKeyActions; i++) {
+    for (int i = 0; i < kKeysInApp; i++) {
         Hotkey& k = c.hotkeys[i];
         ImGui::PushID(i);
         const ImVec2 p = ImGui::GetCursorScreenPos();

@@ -74,6 +74,9 @@ struct Config {
     // (~0.35 ms each). Same modes as SSAO; off clears it to black.
     bool xFoveate = true;
     bool xOff = false;
+    // SSLR (reflections): its four half-size passes per eye skipped, the result
+    // set to "no reflection". Its compute work, if any, still runs.
+    bool sslrOff = false;
     // Show the full-rate region's outer border in the headset as a blue line.
     bool ssaoShowBorder = false;
     // The effects' rates in the mask's rings ([effects] mid_rate, far_rate,
