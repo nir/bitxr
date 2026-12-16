@@ -169,7 +169,8 @@ void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
     put(soft, kSoft, 28, 156, TA_LEFT, "last 200 frames (ms)");
     for (int i = 0; i < 3; i++) {
         put(soft, kSoft, col[i], 122, TA_RIGHT, head[i]);
-        if (t.warm) snprintf(s, sizeof(s), "%.1f", t.frame[i]);
+        // Capped, so that a pause such as loading a mission can't run one column into the next.
+        if (t.warm) snprintf(s, sizeof(s), "%.1f", std::min(t.frame[i], 199.9));
         else strcpy_s(s, "-");
         put(mid, kInk, col[i], 156, TA_RIGHT, s);
     }
