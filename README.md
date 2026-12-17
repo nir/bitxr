@@ -37,9 +37,9 @@ Nothing else to download: no runtimes, no redistributables.
 
 ## Install
 
-[![Hybrid Analysis: clean](https://img.shields.io/badge/Hybrid%20Analysis-clean-brightgreen)](https://hybrid-analysis.com/sample/f5390614f77acf691a4e4178b342bc6e1c3b1162b146e47a5e7f9b8eaca23d74)
+[![Hybrid Analysis: clean](https://img.shields.io/badge/Hybrid%20Analysis-clean-brightgreen)](https://hybrid-analysis.com/sample/632e57256ae0cc555b7d7e7c8291a028e7888c7930013e573ded926bdbaa582d)
 
-1. Download `BitXR-0.6.0.msi` from the
+1. Download `BitXR-0.6.5.msi` from the
    [Releases page](https://github.com/nir/bitxr/releases).
 2. Run it and click **Install**. If Windows shows "Windows protected your PC",
    click **More info**, then **Run anyway**.
