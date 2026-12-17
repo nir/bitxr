@@ -171,8 +171,8 @@ show_border=0
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
 ; show_border draws its lines orange while stepped down (grey with SSAO off).
 adaptive=1
-adaptive_load_high=92
-adaptive_load_low=90
+adaptive_load_high=93
+adaptive_load_low=91
 adaptive_quiet_sec=1
 ; The rates while stepped down (Performance in the overlay): perf_inner_rate
 ; inside inner_deg, perf_mid_rate out to outer_deg, perf_far_rate out to

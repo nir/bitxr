@@ -99,8 +99,8 @@ struct Config {
     // above; back up once mean + the step-down's measured saving has
     // stayed below adaptiveOff x the period for adaptiveQuietSec.
     bool adaptive = true;
-    float adaptiveOn = 0.92f;
-    float adaptiveOff = 0.90f;
+    float adaptiveOn = 0.93f;
+    float adaptiveOff = 0.91f;
     float adaptiveQuietSec = 1.0f;
     // Adaptive stage 2 ([effects] adaptive_ssao_off): when the step-down isn't
     // enough (the load, averaged over a second after a second of settling, is
