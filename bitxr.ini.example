@@ -106,7 +106,7 @@ dump_frame=0
 ; settings app rewrites them as degrees.)
 inner_deg=20
 outer_deg=29
-mid_rate=1x2
+mid_rate=2x1
 far_rate=2x2
 ; Third ring: beyond edge_deg, edge_rate (default 4x4), for the edges of the
 ; view that are hardly seen in the headset. 90 = off.

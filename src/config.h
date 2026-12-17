@@ -25,7 +25,7 @@ struct Config {
     // an object at vrsNear. Ring radii in degrees from the ring centre.
     float vrsInner = 20.0f;  // inside: full rate
     float vrsOuter = 29.0f;  // between inner and outer: vrsMid; beyond: vrsFar
-    VrsRing vrsMid = VrsRing::k1x2;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals
+    VrsRing vrsMid = VrsRing::k2x1;  // radial = 2x1 left/right, 1x2 top/bottom, 2x2 diagonals
     VrsRing vrsFar = VrsRing::k2x2;  // radial here = 4x2 / 2x4 / 4x4
     // Third ring: beyond vrsEdge degrees, vrsEdgeRate (the edges of the view
     // that are hardly seen in the headset).

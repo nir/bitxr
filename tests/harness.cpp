@@ -891,14 +891,14 @@ int main(int argc, char** argv) {
         sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);  // centre: 1x1
         sameness(px, 0, 0, 64, kh, kv);                              // top-left corner: far ring (2x2)
         // Mid ring (default 20..29 degrees), straight left of the centre at 25 degrees,
-        // on the temple side (no nose stretch): 1x2 (vertical pairs shared only).
+        // on the temple side (no nose stretch): 2x1 (horizontal pairs shared only).
         const int midPx = (int)(std::tan(25.0 * 3.14159265 / 180) * std::sqrt(1 + ty * ty) / (l + r) * sw);
         sameness(px, (ecx - midPx - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
         printf("vrs centre  same h/v = %.2f/%.2f (expect 0/0)\n", ch, cv);
-        printf("vrs mid-left same h/v = %.2f/%.2f (expect 0/1, 1x2)\n", mh, mv);
+        printf("vrs mid-left same h/v = %.2f/%.2f (expect 1/0, 2x1)\n", mh, mv);
         printf("vrs corner  same h/v = %.2f/%.2f (expect 1/1, 2x2)\n", kh, kv);
         CHECK(ch < 0.05 && cv < 0.05, "centre is not full rate");
-        CHECK(mh < 0.05 && mv > 0.95, "mid ring is not 1x2");
+        CHECK(mh > 0.95 && mv < 0.05, "mid ring is not 2x1");
         CHECK(kh > 0.95 && kv > 0.95, "corner is not 2x2");
 
         px = drawPass(false);
@@ -958,16 +958,16 @@ int main(int argc, char** argv) {
             px = drawSlice(dsv.Get());  // left eye
             sameness(px, (ecx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
             sameness(px, (ecx - mid - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
-            printf("vrs array slice, left depth: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 0/1)\n", ch,
+            printf("vrs array slice, left depth: centre %.2f/%.2f (expect 0/0), mid-left %.2f/%.2f (expect 1/0)\n", ch,
                    cv, mh, mv);
-            CHECK(ch < 0.05 && cv < 0.05 && mh < 0.05 && mv > 0.95, "array slice: left eye rings wrong");
+            CHECK(ch < 0.05 && cv < 0.05 && mh > 0.95 && mv < 0.05, "array slice: left eye rings wrong");
             px = drawSlice(dsvR.Get());  // right eye: other depth buffer
             const int rcx = (int)sw - ecx;
             sameness(px, (rcx - 32) & ~1, (ecy - 32) & ~1, 64, ch, cv);
             sameness(px, (rcx + mid - 32) & ~1, (ecy - 32) & ~1, 64, mh, mv);
-            printf("vrs array slice, right depth: centre %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 0/1)\n",
+            printf("vrs array slice, right depth: centre %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 1/0)\n",
                    ch, cv, mh, mv);
-            CHECK(ch < 0.05 && cv < 0.05 && mh < 0.05 && mv > 0.95, "array slice: right eye rings wrong");
+            CHECK(ch < 0.05 && cv < 0.05 && mh > 0.95 && mv < 0.05, "array slice: right eye rings wrong");
         }
 
         // Rendering straight into the right eye's swapchain image: the hook knows
@@ -986,7 +986,7 @@ int main(int argc, char** argv) {
             printf("vrs right-eye image: centre same h/v = %.2f/%.2f (expect 0/0), mid-right %.2f/%.2f (expect 0/1)\n",
                    ch, cv, mh, mv);
             CHECK(ch < 0.05 && cv < 0.05, "right eye: centre is not full rate");
-            CHECK(mh < 0.05 && mv > 0.95, "right eye: mid ring is not 1x2");
+            CHECK(mh > 0.95 && mv < 0.05, "right eye: mid ring is not 2x1");
         }
 
         // Eye by drawing order (DCS with MSAA): left eye passes, the left
@@ -1642,7 +1642,7 @@ int main(int argc, char** argv) {
         // positions, so IPD falls back to 63 mm, and vrs_near=0.35 gives a nose
         // margin of 0.0315/0.35 = 0.09 (tan). Rings at 20 and 29 degrees from the
         // centre (13 degrees down). So at 0.42 (tan) left or right of it each eye is
-        // full rate on the nose side (0.42 - 0.09 = 0.33, 18 degrees) but 1x2 (the
+        // full rate on the nose side (0.42 - 0.09 = 0.33, 18 degrees) but 2x1 (the
         // default mid rate) on the temple side (22 degrees), mirrored per eye; at
         // 0.85 on the temple side (40 degrees) it is 2x2.
         if (binoMode && !doubleWide) {
@@ -1667,10 +1667,10 @@ int main(int argc, char** argv) {
             sameness(px, (col(0, 0.42) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
             sameness(px, (col(0, -0.42) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
             sameness(px, (col(0, -0.85) - 16) & ~1, (y - 16) & ~1, 32, kh, kv);
-            printf("vrs binocular left: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 0/1), far temporal "
+            printf("vrs binocular left: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 1/0), far temporal "
                    "%.2f/%.2f (expect 1/1)\n", nh, nv, th2, tv, kh, kv);
             CHECK(nh < 0.05 && nv < 0.05, "binocular: left nasal side not full rate");
-            CHECK(th2 < 0.05 && tv > 0.95, "binocular: left temporal side not 1x2");
+            CHECK(th2 > 0.95 && tv < 0.05, "binocular: left temporal side not 2x1");
             CHECK(kh > 0.95 && kv > 0.95, "binocular: left far temporal not 2x2");
             D3D11_RENDER_TARGET_VIEW_DESC rd = {};
             rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -1680,10 +1680,10 @@ int main(int argc, char** argv) {
             px = drawPassTo(rightRtv.Get(), scImages[1][0], true);
             sameness(px, (col(1, -0.42) - 16) & ~1, (y - 16) & ~1, 32, nh, nv);
             sameness(px, (col(1, 0.42) - 16) & ~1, (y - 16) & ~1, 32, th2, tv);
-            printf("vrs binocular right: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 0/1)\n", nh, nv, th2,
+            printf("vrs binocular right: nasal %.2f/%.2f (expect 0/0), temporal %.2f/%.2f (expect 1/0)\n", nh, nv, th2,
                    tv);
             CHECK(nh < 0.05 && nv < 0.05, "binocular: right nasal side not full rate");
-            CHECK(th2 < 0.05 && tv > 0.95, "binocular: right temporal side not 1x2");
+            CHECK(th2 > 0.95 && tv < 0.05, "binocular: right temporal side not 2x1");
             std::string log;
             if (FILE* f = fopen((outDir + "\\bitxr.log").c_str(), "rb")) {
                 char buf[4096];

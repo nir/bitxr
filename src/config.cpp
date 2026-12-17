@@ -145,7 +145,7 @@ Config loadConfig() {
     };
     cfg.vrsInner = degKey(L"inner_deg", L"inner", 0.922f, 20.0f);
     cfg.vrsOuter = degKey(L"outer_deg", L"outer", 0.922f, 29.0f);
-    cfg.vrsMid = parseRing(maskKey(L"mid_rate", "1x2"), VrsRing::k1x2);
+    cfg.vrsMid = parseRing(maskKey(L"mid_rate", "2x1"), VrsRing::k2x1);
     cfg.vrsFar = parseRing(maskKey(L"far_rate", "2x2"), VrsRing::k2x2);
     cfg.vrsEdge = degKey(L"edge_deg", L"edge_deg", 1.0f, 40.0f);
     cfg.vrsEdgeRate = parseRing(maskKey(L"edge_rate", "4x4"), VrsRing::k4x4);

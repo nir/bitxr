@@ -57,7 +57,7 @@ ring centre):
 | Ring | Default rate |
 | --- | --- |
 | inside `inner_deg` (20°) | 1x1 |
-| up to `outer_deg` (29°) | 1x2 (full horizontal, half vertical resolution) |
+| up to `outer_deg` (29°) | 2x1 (half horizontal, full vertical resolution) |
 | up to `edge_deg` (40°) | 2x2 |
 | beyond `edge_deg` | 4x4 (`edge_deg=90`: none) |
 
@@ -363,7 +363,7 @@ The mask's shape is in `[mask.binocular]`:
 |---|---|---|
 | `inner_deg`, `outer_deg` | `20`, `29` | Ring radii in degrees from the ring centre. 0 to 80. |
 | `edge_deg`, `edge_rate` | `40`, `4x4` | Third ring: beyond `edge_deg`, `edge_rate`. 90 = off. |
-| `mid_rate`, `far_rate` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2`, `4x2`, `2x4` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
+| `mid_rate`, `far_rate` | `2x1`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2`, `4x2`, `2x4` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `center_y_deg` | `-13` | Ring centre, degrees above straight ahead (negative = below). -45 to 45. |
 | `center_x_deg` | `0` | Ring centre, degrees right of straight ahead (negative = left), the same way in both eyes. -45 to 45. |
 | `near` | `0.35` | Nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
