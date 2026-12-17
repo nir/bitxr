@@ -99,8 +99,8 @@ struct Config {
     // above; back up once mean + the step-down's measured saving has
     // stayed below adaptiveOff x the period for adaptiveQuietSec.
     bool adaptive = true;
-    float adaptiveOn = 0.94f;
-    float adaptiveOff = 0.92f;
+    float adaptiveOn = 0.92f;
+    float adaptiveOff = 0.90f;
     float adaptiveQuietSec = 1.0f;
     // Adaptive stage 2 ([effects] adaptive_ssao_off): when the step-down isn't
     // enough (the load, averaged over a second after a second of settling, is
@@ -161,6 +161,9 @@ const char* toString(VrsRing r);
 
 // Reads %LOCALAPPDATA%\bitxr\bitxr.ini; missing keys keep their defaults.
 Config loadConfig();
+// Installs replace bitxr.ini. These few settings go from the old file to the new
+// one: the rings' horizontal offset, the pacing switches, and adaptive_ssao_off=0.
+void carrySettings(const std::wstring& from, const std::wstring& to);
 
 bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName);
 

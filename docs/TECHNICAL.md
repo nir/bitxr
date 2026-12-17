@@ -226,8 +226,10 @@ your user account:
 - `%LOCALAPPDATA%\BitXR\layer\bitxr.dll` and `bitxr.json`, the layer;
 - `%LOCALAPPDATA%\BitXR\BitXR.exe`, a copy of the app;
 - `%LOCALAPPDATA%\BitXR\bitxr.ini`, from `bitxr.ini.example`, replacing an
-  existing one (kept as `bitxr.ini.bak`), except that `[pacing] debug=1`
-  (every switch on the Pacing page) is carried over;
+  existing one (kept as `bitxr.ini.bak`), except that the
+  rings' horizontal offset (`center_x_deg`), the pacing switches (`[pacing]
+  debug`, `return_immediately`, `max_wait_auto`, `max_wait_ms`) and
+  `adaptive_ssao_off=0` are carried over;
 - the manifest under `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`
   (enabled), replacing any other BitXR registration there;
 - a `BitXR` Start menu shortcut and an Apps & features entry.
@@ -240,8 +242,10 @@ from a newer MSI (a major upgrade), removal from Apps & features. The MSI also
 takes over a self-installed BitXR: it overwrites its files (`REINSTALLMODE=emus`,
 so the same version too), removes its Apps & features entry and replaces its
 shortcut, and removes an old oxring registration, entry and shortcut. It
-replaces an existing `bitxr.ini` with `bitxr.ini.example` (without a backup),
-and uninstall keeps it.
+replaces an existing `bitxr.ini` with `bitxr.ini.example`, setting the old one
+aside as `bitxr.ini.old`: the app or the layer, whichever starts first, carries
+the same settings over from it and renames it to `bitxr.ini.bak`. Uninstall
+keeps `bitxr.ini`.
 
 Both leave `push-to-talk.ini` (the push-to-talk switch, key and aircraft) alone.
 
@@ -376,7 +380,7 @@ SSAO and water are in `[effects]` (all live):
 | `perf_force` | `0` | 1: those rates all the time, whatever the GPU load; Adaptive waits. |
 | `show_border` | `0` | Blue lines in the headset where foveated SSAO and water get coarser, orange while stepped down and grey while adaptive has SSAO off. Works with `vrs=0` too. |
 | `adaptive` | `1` | Step the soft mask one rate coarser while the GPU is busy. |
-| `adaptive_load_high`, `adaptive_load_low` | `94`, `92` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |
+| `adaptive_load_high`, `adaptive_load_low` | `92`, `90` | GPU utilization (%) to step down above, and to step back up below (counting what stepping down saved). |
 | `adaptive_quiet_sec` | `1` | How long load plus saving must stay low (from a second after the switch) before stepping back. Raise it if SSAO goes back and forth too often. |
 | `adaptive_ssao_off` | `1` | Stage 2: skip SSAO too when stepping down isn't enough; back once there's room for it, as above. |
 

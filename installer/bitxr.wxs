@@ -77,9 +77,11 @@
       </Component>
       <!-- The settings file, kept on uninstall. For now every install replaces it with the new
            defaults (an old file keeps old defaults written out); the old one goes first, since
-           Windows Installer never overwrites an unversioned file that was changed. -->
+           Windows Installer never overwrites an unversioned file that was changed. It is set aside as
+           bitxr.ini.old, from which BitXR carries a few settings over (config.cpp, carryAfterMsi). -->
       <Component Id="Ini" Guid="BA6A699F-856E-43DB-B769-782AC358513D" Permanent="yes">
-        <RemoveFile Id="OldIni" Name="bitxr.ini" On="install" />
+        <CopyFile Id="OldIni" SourceProperty="INSTALLDIR" SourceName="bitxr.ini" DestinationProperty="INSTALLDIR"
+                  DestinationName="bitxr.ini.old" Delete="yes" />
         <File Id="bitxr.ini" Name="bitxr.ini" Source="$(var.SourceDir)\bitxr.ini.example" />
         <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="ini" Type="integer" Value="1" KeyPath="yes" />
       </Component>

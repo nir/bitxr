@@ -91,9 +91,36 @@ const char* toString(VrsRing r) {
     return "?";
 }
 
+void carrySettings(const std::wstring& from, const std::wstring& to) {
+    static const struct {
+        const wchar_t *section, *key;
+        const char* def;
+    } kKeep[] = {
+        {L"mask.binocular", L"center_x_deg", "0"}, {L"pacing", L"debug", "0"},
+        {L"pacing", L"return_immediately", "0"},   {L"pacing", L"max_wait_auto", "0"},
+        {L"pacing", L"max_wait_ms", "0"},          {L"effects", L"adaptive_ssao_off", "1"},
+    };
+    for (const auto& k : kKeep) {
+        const std::string was = trim(readString(from, k.key, "", k.section));
+        if (was.empty() || was == trim(readString(to, k.key, k.def, k.section))) continue;
+        WritePrivateProfileStringW(k.section, k.key, std::wstring(was.begin(), was.end()).c_str(), to.c_str());
+    }
+}
+
+// The MSI can't copy settings, so it only sets the old file aside.
+static void carryAfterMsi(const std::wstring& file) {
+    const std::wstring old = file + L".old";
+    if (GetFileAttributesW(old.c_str()) == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return;
+    carrySettings(old, file);
+    MoveFileExW(old.c_str(), (file + L".bak").c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
 Config loadConfig() {
     Config cfg;
     std::wstring file = configPath();
+    carryAfterMsi(file);
     if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
         logf("config: %ls not found, using defaults", file.c_str());
     }
@@ -165,8 +192,8 @@ Config loadConfig() {
     cfg.adaptive = readString(file, L"adaptive", "1", L"effects") != "0";
     // Percent of the frame budget.
     cfg.adaptiveOn =
-        std::clamp((float)atof(readString(file, L"adaptive_load_high", "94", L"effects").c_str()), 30.0f, 200.0f) / 100;
-    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "92", L"effects").c_str()) / 100,
+        std::clamp((float)atof(readString(file, L"adaptive_load_high", "92", L"effects").c_str()), 30.0f, 200.0f) / 100;
+    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "90", L"effects").c_str()) / 100,
                                  0.2f, cfg.adaptiveOn);
     cfg.adaptiveQuietSec =
         std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);

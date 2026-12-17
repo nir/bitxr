@@ -171,8 +171,8 @@ show_border=0
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
 ; show_border draws its lines orange while stepped down (grey with SSAO off).
 adaptive=1
-adaptive_load_high=94
-adaptive_load_low=92
+adaptive_load_high=92
+adaptive_load_low=90
 adaptive_quiet_sec=1
 ; The rates while stepped down (Performance in the overlay): perf_inner_rate
 ; inside inner_deg, perf_mid_rate out to outer_deg, perf_far_rate out to
@@ -185,14 +185,6 @@ perf_edge_rate=4x4
 ; 1 = those rates all the time, whatever the GPU load, also with adaptive=0.
 ; Adaptive waits meanwhile, so it doesn't skip SSAO either.
 perf_force=0
-; 1 = adaptive stage 2: when stepping down isn't enough, SSAO is skipped too
-; (as with ssao_off). It watches from 1 s after stepping down; if the load,
-; averaged over the next second, is still above adaptive_load_high, SSAO goes
-; off. Its saving is the SSAO passes' timed cost at coarse, and SSAO comes back
-; once load + saving has stayed below adaptive_load_low for adaptive_quiet_sec.
-; The log says "effects: adaptive SSAO off/on";
-; the settings app's badge shows SSAO OFF. Needs ssao_foveate=1, ssao_off=0.
-adaptive_ssao_off=1
 
 ; ---------------------------------------------------- stats panel in the headset
 ; A small board that floats in your view: frame rate, GPU load, frame times, and
