@@ -1239,10 +1239,12 @@ int main(int argc, char** argv) {
             auto sp3 = centreRate(ach, acv);
             const double ac4 = uniform4(sp3, scx / 2 - 16, scy / 2 - 16, 32);
             const double am4 = uniform4(sp3, (scx - smid) / 2 - 16, scy / 2 - 16, 32);
-            printf("ssao adaptive, load 99%%: centre %.2f/%.2f 4x4 %.2f (expect 1/1, 0), mid 4x4 %.2f (expect 1)\n",
-                   ach, acv, ac4, am4);
-            CHECK(ach > 0.95 && acv > 0.95 && ac4 < 0.05, "ssao adaptive: centre did not step down to 2x2");
-            CHECK(am4 > 0.95, "ssao adaptive: mid ring did not step down to 4x4");
+            double amh, amv;
+            same8(sp3, (scx - smid) / 2 - 16, scy / 2 - 16, 32, amh, amv);
+            printf("ssao adaptive, load 99%%: centre %.2f/%.2f 4x4 %.2f (expect 0/1, 0), mid 2x2 %.2f 4x4 %.2f (expect 1, 0)\n",
+                   ach, acv, ac4, std::min(amh, amv), am4);
+            CHECK(ach < 0.05 && acv > 0.95 && ac4 < 0.05, "ssao adaptive: centre did not step down to 1x2");
+            CHECK(amh > 0.95 && amv > 0.95 && am4 < 0.05, "ssao adaptive: mid ring did not step down to 2x2");
             endFrame();
             adaptiveFrames(2000);  // still 99%: stage 2
             {
@@ -1275,8 +1277,8 @@ int main(int argc, char** argv) {
             endFrame();
             adaptiveFrames(1500);
             centreRate(ach, acv);
-            printf("ssao adaptive, vrs=0, load 99%%: centre %.2f/%.2f (expect 1/1)\n", ach, acv);
-            CHECK(ach > 0.95 && acv > 0.95, "ssao adaptive: did nothing with vrs=0");
+            printf("ssao adaptive, vrs=0, load 99%%: centre %.2f/%.2f (expect 0/1)\n", ach, acv);
+            CHECK(ach < 0.05 && acv > 0.95, "ssao adaptive: did nothing with vrs=0");
             endFrame();
             // The perf_ rates, changed while stepped down: full rate in the centre, 2x4
             // in the mid ring (2 wide, 4 high: 1x4 columns alike in pairs, 4x4 not).
@@ -1311,8 +1313,8 @@ int main(int argc, char** argv) {
                 adaptiveFrames(700);
                 centreRate(ach, acv);
                 const double want = strstr(ini, "force=1") ? 1 : 0;
-                printf("ssao perf_force=%.0f, %.10s, load 60%%: centre %.2f/%.2f (expect %.0f/%.0f)\n", want, ini, ach, acv, want, want);
-                CHECK(std::abs(ach - want) < 0.05 && std::abs(acv - want) < 0.05, "ssao perf_force: wrong rate in the centre");
+                printf("ssao perf_force=%.0f, %.10s, load 60%%: centre %.2f/%.2f (expect 0/%.0f)\n", want, ini, ach, acv, want);
+                CHECK(ach < 0.05 && std::abs(acv - want) < 0.05, "ssao perf_force: wrong rate in the centre");
                 endFrame();
             }
             iniVrs = true;
@@ -1579,11 +1581,30 @@ int main(int argc, char** argv) {
                     }
                     return v;
                 };
-                settle("[effects]\nsslr_compute_off=1\n");
+                settle("[effects]\nsslr_off=1\n");
                 const uint32_t c1 = compute(2, true), c2 = compute(2, false), c3 = compute(0, true);
-                const double passOn = zeros(2);
                 endFrame();
-                settle("[effects]\nsslr_compute_off=0\n", 3);
+                // Stepped down: SSLR goes too, and comes back after it.
+                settle("[effects]\nssao_foveate=1\nperf_force=1\n");
+                endFrame();
+                XrFrameBeginInfo fb2{XR_TYPE_FRAME_BEGIN_INFO};
+                xrBeginFrame(session, &fb2);
+                const uint32_t c5 = compute(2, true);
+                const double passPerf = zeros(2);
+                endFrame();
+                // Near the limit Adaptive times the passes at full rate, SSLR's too.
+                SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", "92");
+                settle("[effects]\nssao_foveate=1\nadaptive=1\nadaptive_load_high=95\nadaptive_load_low=90\n");
+                endFrame();
+                for (int i = 0; i < 60; i++) {
+                    XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                    xrBeginFrame(session, &fbi);
+                    compute(2, true);
+                    endFrame();
+                    Sleep(50);
+                }
+                SetEnvironmentVariableA("BITXR_FAKE_GPU_LOAD", nullptr);
+                settle("[effects]\nsslr_off=0\n", 3);
                 const uint32_t c4 = compute(2, true);
                 for (int i = 0; i < 20; i++) {
                     endFrame();
@@ -1592,9 +1613,10 @@ int main(int argc, char** argv) {
                     compute(2, true);
                 }
                 endFrame();
-                printf("sslr compute off: %08x (expect 0), scene-size %08x, before SSLR %08x, on %08x (expect ffffffff), pass cleared %.2f (expect 0)\n",
-                       c1, c2, c3, c4, passOn);
-                CHECK(c1 == 0 && c2 == ~0u && c3 == ~0u && c4 == ~0u && passOn < 0.01, "sslr compute: skipped the wrong ones");
+                printf("sslr compute off: %08x (expect 0), scene-size %08x, before SSLR %08x, on %08x (expect ffffffff); stepped down %08x, pass cleared %.2f (expect 0, 1)\n",
+                       c1, c2, c3, c4, c5, passPerf);
+                CHECK(c1 == 0 && c2 == ~0u && c3 == ~0u && c4 == ~0u, "sslr compute: skipped the wrong ones");
+                CHECK(c5 == 0 && passPerf == 1, "sslr: not skipped while stepped down");
                 settle("[effects]\nsslr_off=1\n");
                 const double before = zeros(0), off1 = zeros(2), off2 = zeros(2);
                 D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
@@ -2608,9 +2630,6 @@ int main(int argc, char** argv) {
             CHECK(g_lastMessages.size() == 1, "keys: no message after Ctrl+F7");
             keys("0", 600);
             CHECK(GetPrivateProfileIntA("effects", "sslr_off", 0, timingIni.c_str()) == 1, "keys: the default Ctrl+F7 didn't disable SSLR");
-            keys("17,117", 50);
-            keys("0", 600);
-            CHECK(GetPrivateProfileIntA("effects", "sslr_compute_off", 0, timingIni.c_str()) == 1, "keys: the default Ctrl+F6 didn't work");
             kf = fopen((timingIni + ".keys").c_str(), "w");
             fputs("[keys]\nssao_off=\n", kf);
             fclose(kf);

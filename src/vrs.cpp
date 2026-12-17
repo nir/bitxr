@@ -98,7 +98,7 @@ void STDMETHODCALLTYPE hookVP(ID3D11DeviceContext* ctx, UINT n, const D3D11_VIEW
     t_vpDepth--;
 }
 
-// Compute work: timed and listed by vrs_trace, SSLR's skipped by sslr_compute_off.
+// Compute work: timed and listed by vrs_trace, SSLR's skipped along with its passes.
 using PFN_Dispatch = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT);
 using PFN_DispatchIndirect = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
 thread_local int t_csDepth = 0;
@@ -305,7 +305,6 @@ void Vrs::configure(const Config& cfg) {
     m_ssaoFoveate.store(cfg.ssaoFoveate);
     m_ssaoOff.store(cfg.ssaoOff);
     m_sslrOff.store(cfg.sslrOff);
-    m_sslrComputeOff.store(cfg.sslrComputeOff);
     m_xFoveate.store(cfg.xFoveate);
     m_xOff.store(cfg.xOff);
     if (shape) m_version++;
@@ -728,7 +727,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         m_ctxOn.load(std::memory_order_relaxed) == 0 && !m_ssaoFoveate.load(std::memory_order_relaxed) &&
         !m_ssaoOff.load(std::memory_order_relaxed) && !m_xFoveate.load(std::memory_order_relaxed) &&
         !m_xOff.load(std::memory_order_relaxed) && !m_sslrOff.load(std::memory_order_relaxed) &&
-        !m_sslrComputeOff.load(std::memory_order_relaxed) && !m_skipCtx.load(std::memory_order_relaxed))
+        !m_skipCtx.load(std::memory_order_relaxed))
         return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
     const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
@@ -879,7 +878,8 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     // before slice 2 and must not be cleared.
     if (dsv && slice >= 0 && w == sceneW && h == sceneH) m_sslrNext = slice > 0;
     if (w == sceneW && h == sceneH && fmt0 == DXGI_FORMAT_R16G16B16A16_FLOAT) m_sslrNext = false;
-    if (tracing || timing || m_sslrComputeOff.load(std::memory_order_relaxed)) {
+    bool sslr = false, sslrTimed = false;
+    {
         int p = m_phase.load(std::memory_order_relaxed);
         if (dsv && slice >= 0 && w == sceneW && h == sceneH) {
             p = slice > 0 ? kGeometry2 : kGeometry;
@@ -887,14 +887,16 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         } else if (w == sceneW && h == sceneH && fmt0 == DXGI_FORMAT_R16G16B16A16_FLOAT) {
             p = kLighting;
         } else if (p >= kGeometry2 && p < kLighting) {
-            if (sslrPass(n, rtvs, dsv, w, h, sceneW, sceneH))
+            if ((sslr = sslrPass(n, rtvs, dsv, w, h, sceneW, sceneH)))
                 p = std::clamp(p + 1, (int)kSslr1, (int)kSslr4);
             else if (Ssao k = ssaoPass(n, rtvs, dsv, w, h, sceneW, sceneH))
                 p = k == kSsaoAo ? kAo : kAoBlur;
         }
         m_phase.store(p, std::memory_order_relaxed);
+        sslrTimed = sslr || p == kSslr1;  // its compute work comes after the first pass's next bind
     }
-    if (m_sslrOff.load(std::memory_order_relaxed) && !effect && sslrPass(n, rtvs, dsv, w, h, sceneW, sceneH)) {
+    if (sslrSkipped()) sslrTimed = false;
+    if (sslr && sslrSkipped()) {
         if (!m_sslrLogged) {
             m_sslrLogged = true;
             logf("effects: SSLR pass found, %dx%d", w, h);
@@ -928,7 +930,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         }
     }
     // Adaptive's pass timing: an effect pass runs from its bind to the next bind.
-    if (m_fxCur.disjoint) fxBind(ctx, effect && !fxOff, effect && effect[0] != 'X');
+    if (m_fxCur.disjoint) fxBind(ctx, (effect && !fxOff) || sslrTimed, effect && effect[0] != 'X');
     // A swapchain image bound as a target: the app is writing that eye's final
     // image, so (for the drawing-order rule) what follows is the next eye.
     if (want && tex && !m_imageEye.empty()) {
@@ -1093,10 +1095,10 @@ bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
     if (!m_ready) return false;
     const bool tracing = m_tracing.load(std::memory_order_relaxed), timing = m_timing.load(std::memory_order_relaxed);
     const int phase = m_phase.load(std::memory_order_relaxed);
-    // Suspected: after SSAO and up to the lighting, where SSLR's passes are, and
-    // writing 2D textures of at most half the scene's size, as SSLR's are.
-    const bool place = phase >= kAoBlur && phase <= kSslr4;
-    const bool off = m_sslrComputeOff.load(std::memory_order_relaxed) && place;
+    // SSLR's: between its passes, writing 2D textures of at most half the scene's
+    // size. DCS makes mips 1 to 3 of its result there, after the first pass.
+    const bool place = phase >= kSslr1 && phase <= kSslr4;
+    const bool off = place && sslrSkipped();
     if (!tracing && !timing && !off) return false;
     std::lock_guard lock(m_mutex);
     ComPtr<ID3D11UnorderedAccessView> uav[D3D11_PS_CS_UAV_REGISTER_COUNT];
@@ -1118,8 +1120,8 @@ bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
         halfSize = halfSize && (w > 0 ? w <= (sceneW + 1) / 2 && h <= (sceneH + 1) / 2
                                 : d.ViewDimension == D3D11_UAV_DIMENSION_BUFFER);
     }
-    const bool suspect = place && textures > 0 && halfSize && ctx == m_sceneCtx;
-    const bool skip = off && suspect;
+    const bool sslr = place && textures > 0 && halfSize && ctx == m_sceneCtx;
+    const bool skip = off && sslr;
     if (tracing || timing) {
         static const char* const kAfter[] = {"other",  "geometry", "geometry 2", "AO",     "SSAO",
                                              "SSLR 1", "SSLR 2",   "SSLR 3",     "SSLR 4", "lighting"};
@@ -1135,7 +1137,7 @@ bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
             describeView(s.Get(), d.Format, mipOf(d), ins, sizeof(ins), w, h);
         }
         snprintf(key, sizeof(key), "compute after %s, %s:%s from%s%s%s", kAfter[phase], size, outs, ins,
-                 suspect ? " SUSPECTED" : "", skip ? " skipped" : "");
+                 sslr ? " (SSLR)" : "", skip ? " skipped" : "");
         if (tracing) {
             ComPtr<ID3D11ComputeShader> cs;
             ctx->CSGetShader(&cs, nullptr, nullptr);
@@ -1146,7 +1148,7 @@ bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
     if (!skip) return false;
     if (!m_computeLogged) {
         m_computeLogged = true;
-        logf("effects: suspected SSLR compute found, writes%s", outs);
+        logf("effects: SSLR compute found, writes%s", outs);
     }
     const UINT zero[4] = {};
     for (auto& u : uav) {  // no stale reflections; buffers are left alone

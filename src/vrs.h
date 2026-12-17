@@ -116,7 +116,7 @@ public:
     bool onSetViewports(ID3D11DeviceContext* ctx, UINT n, const D3D11_VIEWPORT* vps);
 
     // Dispatch hooks, before the call: names it for vrs_trace, and returns true
-    // if it must not run (sslr_compute_off). groups null = DispatchIndirect.
+    // if it must not run (SSLR's, while that is skipped). groups null = DispatchIndirect.
     bool onDispatch(ID3D11DeviceContext* ctx, const UINT* groups);
     void afterDispatch(ID3D11DeviceContext* ctx);
 
@@ -200,13 +200,15 @@ private:
     std::atomic<bool> m_sslrOff{false};
     bool m_sslrNext = false;  // past the geometry passes' second half, before the lighting: where SSLR is drawn
     bool m_sslrLogged = false;
-    // Where in an eye's frame DCS is, to name compute work by and to find SSLR's
-    // (kept only with vrs_trace or sslr_compute_off).
+    // Where in an eye's frame DCS is, to name compute work by and to find SSLR's.
     enum Phase { kOther, kGeometry, kGeometry2, kAo, kAoBlur, kSslr1, kSslr2, kSslr3, kSslr4, kLighting };
-    std::atomic<bool> m_sslrComputeOff{false};
     std::atomic<int> m_phase{kOther};
     ID3D11DeviceContext* m_sceneCtx = nullptr;  // the context the geometry was drawn on
     bool m_computeLogged = false;
+    // Off with sslr_off, and whenever stepped down (Adaptive's both stages, perf_force).
+    bool sslrSkipped() const {
+        return m_sslrOff.load(std::memory_order_relaxed) || m_stepDown.load(std::memory_order_relaxed);
+    }
     std::string m_bindKey;                      // vrs_trace=3: the last bind's pass type, which goes on after a Dispatch
     ID3D11DeviceContext* m_bindCtx = nullptr;
     float m_skipClear[4] = {1, 1, 1, 1};  // what a skipped pass's target is cleared to
@@ -221,7 +223,7 @@ private:
     int m_loadSamples = 0;
     double m_loadMean = 0;  // running mean of the samples, percent
     // While stepped down: what full quality would cost is the current load plus
-    // the saving: the SSAO and water passes' GPU time at full rate minus at
+    // the saving: the SSAO, SSLR and water passes' GPU time at full rate minus at
     // coarse (timed, see m_fx*), in points of load. Without timing results, the
     // load before stepping down minus the load 1.5 s later (at most 12 points).
     // At least 3 points: the two are timed in different scenes.

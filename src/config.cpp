@@ -148,7 +148,6 @@ Config loadConfig() {
     cfg.ssaoFoveate = readString(file, L"ssao_foveate", "1", L"effects") != "0";
     cfg.ssaoOff = readString(file, L"ssao_off", "0", L"effects") != "0";
     cfg.sslrOff = readString(file, L"sslr_off", "0", L"effects") != "0";
-    cfg.sslrComputeOff = readString(file, L"sslr_compute_off", "0", L"effects") != "0";
     // The water pass ("X" in the log); its keys were x_foveate / x_off.
     cfg.xFoveate = readString(file, L"water_foveate", readString(file, L"x_foveate", "1", L"effects").c_str(), L"effects") != "0";
     cfg.xOff = readString(file, L"water_off", readString(file, L"x_off", "0", L"effects").c_str(), L"effects") != "0";
@@ -156,9 +155,9 @@ Config loadConfig() {
     cfg.fxMid = parseRing(trim(readString(file, L"mid_rate", "1x2", L"effects")), VrsRing::k1x2);
     cfg.fxFar = parseRing(trim(readString(file, L"far_rate", "2x2", L"effects")), VrsRing::k2x2);
     cfg.fxEdgeRate = parseRing(trim(readString(file, L"edge_rate", "4x4", L"effects")), VrsRing::k4x4);
-    cfg.fxPerfInner = parseRing(trim(readString(file, L"perf_inner_rate", "2x2", L"effects")), VrsRing::k2x2);
-    cfg.fxPerfMid = parseRing(trim(readString(file, L"perf_mid_rate", "4x4", L"effects")), VrsRing::k4x4);
-    cfg.fxPerfFar = parseRing(trim(readString(file, L"perf_far_rate", "4x4", L"effects")), VrsRing::k4x4);
+    cfg.fxPerfInner = parseRing(trim(readString(file, L"perf_inner_rate", "1x2", L"effects")), VrsRing::k1x2);
+    cfg.fxPerfMid = parseRing(trim(readString(file, L"perf_mid_rate", "2x2", L"effects")), VrsRing::k2x2);
+    cfg.fxPerfFar = parseRing(trim(readString(file, L"perf_far_rate", "2x4", L"effects")), VrsRing::k2x4);
     // Not set (an ini from before 0.6.1): as edge_rate, which counted here too.
     cfg.fxPerfEdge = parseRing(trim(readString(file, L"perf_edge_rate", toString(cfg.fxEdgeRate), L"effects")), VrsRing::k4x4);
     cfg.fxPerfForce = readString(file, L"perf_force", "0", L"effects") != "0";
@@ -252,9 +251,9 @@ Config loadConfig() {
     }
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
-    logf("config: ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d sslr_off=%d sslr_compute_off=%d show_border=%d effects rates %s/%s/%s perf %s/%s/%s/%s force=%d adaptive=%d "
+    logf("config: ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d sslr_off=%d show_border=%d effects rates %s/%s/%s perf %s/%s/%s/%s force=%d adaptive=%d "
          "(load high %.0f%%, low %.0f%%, quiet %.1fs, ssao off %d)",
-         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.sslrOff, cfg.sslrComputeOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
+         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.sslrOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
          toString(cfg.fxEdgeRate), toString(cfg.fxPerfInner), toString(cfg.fxPerfMid), toString(cfg.fxPerfFar),
          toString(cfg.fxPerfEdge), cfg.fxPerfForce, cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);

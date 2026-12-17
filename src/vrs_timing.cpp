@@ -339,7 +339,7 @@ void Vrs::loadTick() {
         m_loadSamples = 0;
         m_lastSample = 0;
         m_loadWindowStart = now;
-        logf("effects: adaptive on; steps foveated SSAO/X down when the GPU load goes above %.0f%%, back when load + "
+        logf("effects: adaptive on; steps foveated SSAO/X down and skips SSLR when the GPU load goes above %.0f%%, back when load + "
              "the measured saving stays under %.0f%% for %.1f s%s",
              100 * m_cfg.adaptiveOn, 100 * m_cfg.adaptiveOff, m_cfg.adaptiveQuietSec,
              m_cfg.adaptiveSsaoOff ? "; skips SSAO too when that isn't enough" : "");
@@ -394,7 +394,7 @@ void Vrs::loadSample(double pct) {
             const double full = m_fxSsaoMs[0] + m_fxXMs[0], coarse = m_fxSsaoMs[1] + m_fxXMs[1];
             const double timed = fxPts(full - coarse, m_fxFps[1]);
             m_saving = std::clamp(timed, kMinSaving, 30.0);
-            logf("effects: performance mode saves %.1f points of GPU load (SSAO %.3f -> %.3f ms, water %.3f -> %.3f ms "
+            logf("effects: performance mode saves %.1f points of GPU load (SSAO %.3f -> %.3f ms, water and SSLR %.3f -> %.3f ms "
                  "per frame at %.0f fps, timed%s)",
                  timed, m_fxSsaoMs[0], m_fxSsaoMs[1], m_fxXMs[0], m_fxXMs[1], m_fxFps[1],
                  timed < kMinSaving ? "; counted as 3" : "");
@@ -623,7 +623,7 @@ void Vrs::fxFinish(unsigned long long now, bool cut) {
         m_fxHave[mode] = true;
         m_fxAt[mode] = now;
         m_fxNew = true;
-        logf("effects: timed at %s: SSAO %.3f ms, water %.3f ms per frame (%d frames, %.0f fps%s)",
+        logf("effects: timed at %s: SSAO %.3f ms, water and SSLR %.3f ms per frame (%d frames, %.0f fps%s)",
              mode ? "coarse" : "full rate", m_fxSsaoMs[mode], m_fxXMs[mode], m_fxFrames, m_fxFps[mode],
              cut ? ", cut short" : "");
     } else {

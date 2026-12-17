@@ -134,10 +134,9 @@ ssao_off=0
 water_foveate=1
 water_off=0
 ; SSLR (reflections; on in DCS's graphics settings): 1 = its four passes per eye
-; at half the eye size skipped, their result cleared. Live.
+; at half the eye size and their compute work skipped, the result cleared. Live.
+; Skipped in Performance too, whatever this says (see adaptive).
 sslr_off=0
-; Experiment: 1 = also skip the compute work suspected to be SSLR's. Live.
-sslr_compute_off=0
 ; The foveated effects' rates, in the same rings as [mask.binocular] but apart
 ; from the geometry passes' rates: mid_rate out to outer_deg, far_rate out to
 ; edge_deg, edge_rate beyond. Same values as there. 1x2 in the second ring
@@ -150,13 +149,13 @@ edge_rate=4x4
 ; with the geometry passes' VRS on or off.
 show_border=0
 ; 1 = adaptive: when the GPU load goes above adaptive_load_high, foveated SSAO
-; and water (X) get coarser (the perf_ rates below). The load
+; and water (X) get coarser (the perf_ rates below) and SSLR is skipped. The load
 ; is the driver's GPU utilization: the share of the last second the GPU was
 ; busy (so it follows the headset's refresh rate, and time the GPU waits for
 ; the CPU doesn't count). The saving is timed on the passes themselves: for a
 ; second the first time the load nears adaptive_load_high (6 points under
 ; it), and for a second starting a second after each switch, GPU timestamps
-; go around the SSAO and water passes. Each window replaces the last number
+; go around the SSAO, SSLR and water passes. Each window replaces the last number
 ; for its rate (full or coarse), and their time at full rate minus at coarse,
 ; per second, is the saving in points
 ; (without timing results: the load before stepping down minus 1.5 s later).
@@ -176,9 +175,9 @@ adaptive_quiet_sec=1
 ; inside inner_deg, perf_mid_rate out to outer_deg, perf_far_rate out to
 ; edge_deg, perf_edge_rate beyond. Same values as mid_rate above, plus 1x1 for
 ; full rate. 2x4 and 4x2 are between 2x2 and 4x4.
-perf_inner_rate=2x2
-perf_mid_rate=4x4
-perf_far_rate=4x4
+perf_inner_rate=1x2
+perf_mid_rate=2x2
+perf_far_rate=2x4
 perf_edge_rate=4x4
 ; 1 = those rates all the time, whatever the GPU load, also with adaptive=0.
 ; Adaptive waits meanwhile, so it doesn't skip SSAO either.
@@ -239,8 +238,7 @@ auto_retry_sec=60
 ; geometry=Ctrl+F10
 ; pacing=Ctrl+F11
 ; overlay=Ctrl+F12
-; sslr_off=Ctrl+F7     (this and the next: not on the Keyboard page)
-; sslr_compute_off=Ctrl+F6
+; sslr_off=Ctrl+F7     (not on the Keyboard page)
 ;   These are the defaults; nothing after the = means no keys. Ctrl, Alt and Shift, any or none, then F1 to F12, A to Z, 0 to 9, Num 0 to
 ;   Num 9, Num ., Num /, Num *, Num -, Num +, Left, Right, Up, Down, Insert,
 ;   Delete, Home, End, Page Up or Page Down. DCS gets the keys too.

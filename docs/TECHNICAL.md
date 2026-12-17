@@ -119,7 +119,7 @@ pass's size from the same rings, with the effects' own rates (`[effects]`
 `outer_deg`, 2x2 out to `edge_deg`, 4x4 beyond by default (a 2x2 second ring
 showed SSAO's noise as moire). With `adaptive=1`, while the GPU load is above
 `adaptive_load_high` the mask is coarser (`perf_inner_rate` and so on, by
-default 2x2 / 4x4 / 4x4 / 4x4), and the log
+default 1x2 / 2x2 / 2x4 / 4x4) and SSLR is skipped, and the log
 says "effects: performance mode on". If that isn't enough (the load, averaged
 over a second after a second of settling, is still above `adaptive_load_high`),
 `adaptive_ssao_off=1` skips SSAO too, as `ssao_off` does, until load plus that
@@ -128,7 +128,7 @@ off". The savings are timed on the passes: for a second the first time the
 load nears `adaptive_load_high` (6 points under it), and for a second starting
 a second after each switch (each window replacing the last number for its
 rate, full or coarse), GPU timestamps go around the
-SSAO and water passes on the immediate context (read back frames later,
+SSAO, SSLR and water passes on the immediate context (read back frames later,
 without waiting), and their time at full rate minus at coarse, per second, is
 the saving in points of load ("effects: timed at ..."), counted as 3 at
 least because the two are timed in different scenes. Stepping back needs
@@ -369,10 +369,9 @@ SSAO and water are in `[effects]` (all live):
 |---|---|---|
 | `ssao_foveate`, `water_foveate` | `1`, `1` | Foveate SSAO / water with the soft mask (see Effects: SSAO and water). |
 | `ssao_off`, `water_off` | `0`, `0` | Skip the pass and clear its target. Wins over the foveate key. |
-| `sslr_off` | `0` | Skip SSLR's four half-size passes per eye and clear their target. Flipped by `sslr_off` in `keyboard.ini` (Ctrl+F7), which the app doesn't show. |
-| `sslr_compute_off` | `0` | Experiment: also skip compute work suspected to be SSLR's: between SSAO and the lighting, writing 2D textures of at most half the scene size, which are cleared. Ctrl+F6, likewise. |
+| `sslr_off` | `0` | Skip SSLR's four half-size passes per eye and the compute work that makes their target's mips, and clear it. Also skipped while stepped down. Flipped by `sslr_off` in `keyboard.ini` (Ctrl+F7), which the app doesn't show. |
 | `mid_rate`, `far_rate`, `edge_rate` | `1x2`, `2x2`, `4x4` | The foveated effects' rates in the mask's rings, apart from the geometry passes' (same values as in `[mask.binocular]`). |
-| `perf_inner_rate`, `perf_mid_rate`, `perf_far_rate`, `perf_edge_rate` | `2x2`, `4x4`, `4x4`, `4x4` | The same while Adaptive has stepped down, the first inside `inner_deg`. |
+| `perf_inner_rate`, `perf_mid_rate`, `perf_far_rate`, `perf_edge_rate` | `1x2`, `2x2`, `2x4`, `4x4` | The same while Adaptive has stepped down, the first inside `inner_deg`. |
 | `perf_force` | `0` | 1: those rates all the time, whatever the GPU load; Adaptive waits. |
 | `show_border` | `0` | Blue lines in the headset where foveated SSAO and water get coarser, orange while stepped down and grey while adaptive has SSAO off. Works with `vrs=0` too. |
 | `adaptive` | `1` | Step the soft mask one rate coarser while the GPU is busy. |

@@ -74,11 +74,10 @@ struct Config {
     // (~0.35 ms each). Same modes as SSAO; off clears it to black.
     bool xFoveate = true;
     bool xOff = false;
-    // SSLR (reflections): its four half-size passes per eye skipped, the result
-    // set to "no reflection". Its compute work, if any, still runs.
+    // SSLR (reflections): its four half-size passes per eye and the
+    // compute work that makes its mips skipped, the result set to "no
+    // reflection". Skipped while stepped down (fxPerf) too.
     bool sslrOff = false;
-    // Experiment: skip the compute work suspected to be SSLR's (Vrs::onDispatch).
-    bool sslrComputeOff = false;
     // Show the full-rate region's outer border in the headset as a blue line.
     bool ssaoShowBorder = false;
     // The effects' rates in the mask's rings ([effects] mid_rate, far_rate,
@@ -88,9 +87,9 @@ struct Config {
     VrsRing fxEdgeRate = VrsRing::k4x4;
     // The same while Adaptive has stepped down (perf_inner_rate, perf_mid_rate,
     // perf_far_rate, perf_edge_rate).
-    VrsRing fxPerfInner = VrsRing::k2x2;
-    VrsRing fxPerfMid = VrsRing::k4x4;
-    VrsRing fxPerfFar = VrsRing::k4x4;
+    VrsRing fxPerfInner = VrsRing::k1x2;
+    VrsRing fxPerfMid = VrsRing::k2x2;
+    VrsRing fxPerfFar = VrsRing::k2x4;
     VrsRing fxPerfEdge = VrsRing::k4x4;
     bool fxPerfForce = false;  // perf_force: these all the time; Adaptive waits
     // Adaptive ([effects] adaptive_load_high/low in percent, adaptive_quiet_sec):

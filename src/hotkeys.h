@@ -16,11 +16,11 @@ namespace bitxr {
 
 struct Config;
 
-enum HotkeyAction { kKeySsaoOff, kKeyEffects, kKeyGeometry, kKeyPacing, kKeyOverlay, kKeySslrOff, kKeySslrCompute, kKeyActions };
+enum HotkeyAction { kKeySsaoOff, kKeyEffects, kKeyGeometry, kKeyPacing, kKeyOverlay, kKeySslrOff, kKeyActions };
 inline constexpr int kKeysInApp = kKeySslrOff;  // those from here on are in keyboard.ini only, not on the Keyboard page
 // Names in keyboard.ini, and what counts for those not in it (an empty value = none).
-inline constexpr const wchar_t* kHotkeyIni[kKeyActions] = {L"ssao_off", L"ssao_water", L"geometry", L"pacing", L"overlay", L"sslr_off", L"sslr_compute_off"};
-inline constexpr const char* kHotkeyDefault[kKeyActions] = {"Ctrl+F8", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F12", "Ctrl+F7", "Ctrl+F6"};
+inline constexpr const wchar_t* kHotkeyIni[kKeyActions] = {L"ssao_off", L"ssao_water", L"geometry", L"pacing", L"overlay", L"sslr_off"};
+inline constexpr const char* kHotkeyDefault[kKeyActions] = {"Ctrl+F8", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F12", "Ctrl+F7"};
 
 struct HotkeyName {
     const char* name;
