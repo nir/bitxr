@@ -135,13 +135,14 @@ void WaitShift::gpuDone(uint64_t frame, int64_t qpc) {
 void WaitShift::addSlack(uint64_t frame) {
     Done& d = m_done[frame % 16];
     if (d.frame != frame || !d.qpc || !d.display) return;
+    // Back up at twice the usual climb: 5 ms in 10 s with auto_climb_ms=0.5.
     // The two clocks start at different times. That doesn't matter: only changes count.
     const double slack = double(d.display) / 1e6 - double(d.qpc) * 1000.0 / double(m_freq);
     d = {};
     m_gpuN++;
     if (m_overload) return;  // no wait then anyway
     const double before = m_lateRoom.room();
-    const bool changed = m_lateRoom.add(slack, double(m_last.predictedDisplayPeriod) / 1e6, top(), m_climb);
+    const bool changed = m_lateRoom.add(slack, double(m_last.predictedDisplayPeriod) / 1e6, top(), 2 * m_climb);
     m_gpuLate = std::max(m_gpuLate, m_lateRoom.late());
     if (!changed) return;
     m_room = float(m_lateRoom.room());
@@ -191,7 +192,7 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
 void WaitShift::autoStep(int64_t now) {
     const int n = m_spareN;
     std::sort(m_spare, m_spare + n);
-    float old = m_autoWait;
+    const float old = m_autoWait;
     const double fall = m_fall, climb = m_climb, most = top(), usual = m_beat ? level() : 0;
     double w = old;
     const char* what = "steady";
@@ -199,7 +200,6 @@ void WaitShift::autoStep(int64_t now) {
     if (m_missed) why = "missed refresh";
     else if (m_uneven * 100 > 3 * n) why = "uneven start rhythm";
     else if (m_led * 20 > n) why = "the runtime was ready before the wait was over";
-    if (why && !m_short) old = std::min(old, maxWaitNow());  // with room for late frames, a shorter wait was tried
     if (m_short > 0) {
         // Overload: beat() has taken the wait away already, so this says nothing
         // about the wait.
@@ -207,6 +207,11 @@ void WaitShift::autoStep(int64_t now) {
         m_badRow = m_goodRow = 0;
         if (m_dip) w = m_settled;
         m_dip = false;
+    } else if (why && maxWaitNow() < old - 0.05f) {
+        // The wait is shorter already, for late GPU frames: that says nothing
+        // about the one to go back to.
+        what = "shorter for frames the GPU finishes late, not counted";
+        m_badRow = m_goodRow = 0;
     } else if (why) {
         m_goodRow = 0;
         m_badRow++;
