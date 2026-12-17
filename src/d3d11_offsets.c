@@ -8,6 +8,14 @@ size_t bitxr_vtbl_OMSetRenderTargets(void) {
     return offsetof(ID3D11DeviceContextVtbl, OMSetRenderTargets) / sizeof(void*);
 }
 
+size_t bitxr_vtbl_Dispatch(void) {
+    return offsetof(ID3D11DeviceContextVtbl, Dispatch) / sizeof(void*);
+}
+
+size_t bitxr_vtbl_DispatchIndirect(void) {
+    return offsetof(ID3D11DeviceContextVtbl, DispatchIndirect) / sizeof(void*);
+}
+
 size_t bitxr_vtbl_RSSetViewports(void) {
     return offsetof(ID3D11DeviceContextVtbl, RSSetViewports) / sizeof(void*);
 }

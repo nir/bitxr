@@ -1157,8 +1157,8 @@ int main(int argc, char** argv) {
                 horiz = double(hs) / cnt;
                 vert = double(vsm) / cnt;
             };
-            auto settle = [&](const char* extra) {
-                writeIni(0, 0, false, extra);
+            auto settle = [&](const char* extra, int trace = 0) {
+                writeIni(trace, 0, false, extra);
                 for (int i = 0; i < 12; i++) {
                     Sleep(100);
                     XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
@@ -1541,6 +1541,60 @@ int main(int argc, char** argv) {
                     }
                     return double(z) / ((double)hw * hh);
                 };
+                // Compute after it: writes 1 to a half-size (suspected) or a
+                // scene-size target (not); returns the target's first pixel.
+                const char* csrc = "RWTexture2D<float4> o : register(u0); [numthreads(8,8,1)] void cs(uint3 i : SV_DispatchThreadID) { o[i.xy] = 1; }";
+                ComPtr<ID3DBlob> cb;
+                D3DCompile(csrc, strlen(csrc), nullptr, nullptr, nullptr, "cs", "cs_5_0", 0, 0, &cb, &se);
+                ComPtr<ID3D11ComputeShader> ccs;
+                g_device->CreateComputeShader(cb->GetBufferPointer(), cb->GetBufferSize(), nullptr, &ccs);
+                auto compute = [&](int first, bool half) {
+                    D3D11_TEXTURE2D_DESC ud = {};
+                    ud.Width = half ? hw : cw;
+                    ud.Height = half ? hh : chh;
+                    ud.MipLevels = ud.ArraySize = 1;
+                    ud.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    ud.SampleDesc.Count = 1;
+                    ud.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+                    ComPtr<ID3D11Texture2D> ut, us;
+                    g_device->CreateTexture2D(&ud, nullptr, &ut);
+                    ud.BindFlags = 0;
+                    ud.Usage = D3D11_USAGE_STAGING;
+                    ud.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    g_device->CreateTexture2D(&ud, nullptr, &us);
+                    ComPtr<ID3D11UnorderedAccessView> uv;
+                    g_device->CreateUnorderedAccessView(ut.Get(), nullptr, &uv);
+                    zeros(first);  // geometry, then the half-size pass
+                    g_ctx->CSSetShader(ccs.Get(), nullptr, 0);
+                    g_ctx->CSSetUnorderedAccessViews(0, 1, uv.GetAddressOf(), nullptr);
+                    g_ctx->Dispatch((ud.Width + 7) / 8, (ud.Height + 7) / 8, 1);
+                    ID3D11UnorderedAccessView* noUav = nullptr;
+                    g_ctx->CSSetUnorderedAccessViews(0, 1, &noUav, nullptr);
+                    g_ctx->CopyResource(us.Get(), ut.Get());
+                    D3D11_MAPPED_SUBRESOURCE m;
+                    uint32_t v = 0x55;
+                    if (SUCCEEDED(g_ctx->Map(us.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+                        v = *(uint32_t*)m.pData;
+                        g_ctx->Unmap(us.Get(), 0);
+                    }
+                    return v;
+                };
+                settle("[effects]\nsslr_compute_off=1\n");
+                const uint32_t c1 = compute(2, true), c2 = compute(2, false), c3 = compute(0, true);
+                const double passOn = zeros(2);
+                endFrame();
+                settle("[effects]\nsslr_compute_off=0\n", 3);
+                const uint32_t c4 = compute(2, true);
+                for (int i = 0; i < 20; i++) {
+                    endFrame();
+                    XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+                    xrBeginFrame(session, &fbi);
+                    compute(2, true);
+                }
+                endFrame();
+                printf("sslr compute off: %08x (expect 0), scene-size %08x, before SSLR %08x, on %08x (expect ffffffff), pass cleared %.2f (expect 0)\n",
+                       c1, c2, c3, c4, passOn);
+                CHECK(c1 == 0 && c2 == ~0u && c3 == ~0u && c4 == ~0u && passOn < 0.01, "sslr compute: skipped the wrong ones");
                 settle("[effects]\nsslr_off=1\n");
                 const double before = zeros(0), off1 = zeros(2), off2 = zeros(2);
                 D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
@@ -2554,6 +2608,9 @@ int main(int argc, char** argv) {
             CHECK(g_lastMessages.size() == 1, "keys: no message after Ctrl+F7");
             keys("0", 600);
             CHECK(GetPrivateProfileIntA("effects", "sslr_off", 0, timingIni.c_str()) == 1, "keys: the default Ctrl+F7 didn't disable SSLR");
+            keys("17,117", 50);
+            keys("0", 600);
+            CHECK(GetPrivateProfileIntA("effects", "sslr_compute_off", 0, timingIni.c_str()) == 1, "keys: the default Ctrl+F6 didn't work");
             kf = fopen((timingIni + ".keys").c_str(), "w");
             fputs("[keys]\nssao_off=\n", kf);
             fclose(kf);

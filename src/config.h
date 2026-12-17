@@ -77,6 +77,8 @@ struct Config {
     // SSLR (reflections): its four half-size passes per eye skipped, the result
     // set to "no reflection". Its compute work, if any, still runs.
     bool sslrOff = false;
+    // Experiment: skip the compute work suspected to be SSLR's (Vrs::onDispatch).
+    bool sslrComputeOff = false;
     // Show the full-rate region's outer border in the headset as a blue line.
     bool ssaoShowBorder = false;
     // The effects' rates in the mask's rings ([effects] mid_rate, far_rate,

@@ -3,7 +3,7 @@
 // While it is on, the render-target hook ends a timestamp query in the app's
 // own command stream at every bind, on whatever context the app binds on
 // (immediate or deferred). A pass's GPU time is the gap from its bind to the
-// next bind on the same context; the last pass on the immediate context ends
+// next bind (or Dispatch) on the same context; the last pass on the immediate context ends
 // at a timestamp bitxr adds in xrEndFrame. Results are read back frames later
 // without waiting, summed per pass type over an interval, and logged.
 //
@@ -29,11 +29,11 @@ namespace {
 constexpr size_t kMaxStampsPerFrame = 4096;
 constexpr size_t kMaxQueries = 64 * 1024;
 constexpr int kMaxAge = 30;      // frames to wait for a frame's results before giving up
-constexpr int kMaxLines = 40;    // pass types listed per summary
+constexpr int kMaxLines = 100;   // pass types listed per summary
 constexpr double kMaxGapMs = 1000.0;  // longer gaps are not a pass (e.g. a context reused much later)
 }  // namespace
 
-void Vrs::stampBind(ID3D11DeviceContext* ctx, const char* key) {
+void Vrs::stampBind(ID3D11DeviceContext* ctx, const char* key, bool resumed) {
     if (!m_cur.disjoint) return;
     auto known = m_timedCtx.find(ctx);
     if (known == m_timedCtx.end()) {
@@ -76,7 +76,7 @@ void Vrs::stampBind(ID3D11DeviceContext* ctx, const char* key) {
         m_typeIdx[key] = k;
     }
     ctx->End(q.Get());
-    m_cur.stamps.push_back({std::move(q), ctx, k});
+    m_cur.stamps.push_back({std::move(q), ctx, k, resumed});
 }
 
 void Vrs::endFrame() {
@@ -177,7 +177,7 @@ void Vrs::collectTiming(ID3D11DeviceContext* imm, bool) {
                 double d = double(tn - t[j]) * toMs;
                 if (d > kMaxGapMs) return;
                 ms[f.stamps[j].key] += d;
-                binds[f.stamps[j].key]++;
+                binds[f.stamps[j].key] += !f.stamps[j].resumed;
                 total += d;
             };
             std::unordered_map<ID3D11DeviceContext*, size_t> prev;  // last stamp per context
@@ -199,7 +199,7 @@ void Vrs::collectTiming(ID3D11DeviceContext* imm, bool) {
                     m_tUnclosed++;  // last pass of a deferred context: no end stamp
             }
             for (size_t k = 0; k < ms.size(); k++) {
-                if (!binds[k]) continue;
+                if (!binds[k] && ms[k] <= 0) continue;
                 PassType& p = m_types[k];
                 p.binds += binds[k];
                 p.frames++;

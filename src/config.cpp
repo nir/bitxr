@@ -148,6 +148,7 @@ Config loadConfig() {
     cfg.ssaoFoveate = readString(file, L"ssao_foveate", "1", L"effects") != "0";
     cfg.ssaoOff = readString(file, L"ssao_off", "0", L"effects") != "0";
     cfg.sslrOff = readString(file, L"sslr_off", "0", L"effects") != "0";
+    cfg.sslrComputeOff = readString(file, L"sslr_compute_off", "0", L"effects") != "0";
     // The water pass ("X" in the log); its keys were x_foveate / x_off.
     cfg.xFoveate = readString(file, L"water_foveate", readString(file, L"x_foveate", "1", L"effects").c_str(), L"effects") != "0";
     cfg.xOff = readString(file, L"water_off", readString(file, L"x_off", "0", L"effects").c_str(), L"effects") != "0";
@@ -251,9 +252,9 @@ Config loadConfig() {
     }
     logf("config: downsample=%d downsample_scale=%.3f dump_frame=%d", cfg.downsample, cfg.downsampleScale,
          cfg.dumpFrame);
-    logf("config: ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d sslr_off=%d show_border=%d effects rates %s/%s/%s perf %s/%s/%s/%s force=%d adaptive=%d "
+    logf("config: ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d sslr_off=%d sslr_compute_off=%d show_border=%d effects rates %s/%s/%s perf %s/%s/%s/%s force=%d adaptive=%d "
          "(load high %.0f%%, low %.0f%%, quiet %.1fs, ssao off %d)",
-         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.sslrOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
+         cfg.ssaoFoveate, cfg.ssaoOff, cfg.xFoveate, cfg.xOff, cfg.sslrOff, cfg.sslrComputeOff, cfg.ssaoShowBorder, toString(cfg.fxMid), toString(cfg.fxFar),
          toString(cfg.fxEdgeRate), toString(cfg.fxPerfInner), toString(cfg.fxPerfMid), toString(cfg.fxPerfFar),
          toString(cfg.fxPerfEdge), cfg.fxPerfForce, cfg.adaptive, 100 * cfg.adaptiveOn,
          100 * cfg.adaptiveOff, cfg.adaptiveQuietSec, cfg.adaptiveSsaoOff);

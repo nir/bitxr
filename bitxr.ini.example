@@ -36,7 +36,8 @@ vrs_array_targets=1
 
 ; Diagnostics, live. 1 = log every render-target bind of the next frame, 2 =
 ; of the next 3 frames (size, formats, depth, names, VRS decision); change the
-; value to log again. 3 = per-pass GPU timing: a timestamp at every bind,
+; value to log again. Compute work is listed too, with what it writes and reads.
+; 3 = one frame's list, then per-pass GPU timing: a timestamp at every bind,
 ; summed per pass type and logged every stats interval (ms per frame and share
 ; of the frame), until you set it to something else. Only 3 adds work to DCS's
 ; rendering (small); 0 adds none.
@@ -135,6 +136,8 @@ water_off=0
 ; SSLR (reflections; on in DCS's graphics settings): 1 = its four passes per eye
 ; at half the eye size skipped, their result cleared. Live.
 sslr_off=0
+; Experiment: 1 = also skip the compute work suspected to be SSLR's. Live.
+sslr_compute_off=0
 ; The foveated effects' rates, in the same rings as [mask.binocular] but apart
 ; from the geometry passes' rates: mid_rate out to outer_deg, far_rate out to
 ; edge_deg, edge_rate beyond. Same values as there. 1x2 in the second ring
@@ -236,7 +239,8 @@ auto_retry_sec=60
 ; geometry=Ctrl+F10
 ; pacing=Ctrl+F11
 ; overlay=Ctrl+F12
-; sslr_off=Ctrl+F7     (not on the Keyboard page)
+; sslr_off=Ctrl+F7     (this and the next: not on the Keyboard page)
+; sslr_compute_off=Ctrl+F6
 ;   These are the defaults; nothing after the = means no keys. Ctrl, Alt and Shift, any or none, then F1 to F12, A to Z, 0 to 9, Num 0 to
 ;   Num 9, Num ., Num /, Num *, Num -, Num +, Left, Right, Up, Down, Insert,
 ;   Delete, Home, End, Page Up or Page Down. DCS gets the keys too.

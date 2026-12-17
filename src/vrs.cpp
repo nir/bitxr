@@ -18,6 +18,8 @@
 extern "C" size_t bitxr_vtbl_OMSetRenderTargets(void);
 extern "C" size_t bitxr_vtbl_OMSetRenderTargetsAndUnorderedAccessViews(void);
 extern "C" size_t bitxr_vtbl_RSSetViewports(void);
+extern "C" size_t bitxr_vtbl_Dispatch(void);
+extern "C" size_t bitxr_vtbl_DispatchIndirect(void);
 
 namespace bitxr {
 
@@ -56,7 +58,7 @@ struct Variant {
     void* target = nullptr;  // function in d3d11.dll
     void* orig = nullptr;    // MinHook trampoline
 };
-Variant g_rt[kMaxVariants], g_rtuav[kMaxVariants], g_vp[kMaxVariants];
+Variant g_rt[kMaxVariants], g_rtuav[kMaxVariants], g_vp[kMaxVariants], g_cs[kMaxVariants], g_csi[kMaxVariants];
 thread_local int t_vpDepth = 0;
 std::mutex g_hookMutex;
 bool g_mhReady = false;
@@ -96,6 +98,34 @@ void STDMETHODCALLTYPE hookVP(ID3D11DeviceContext* ctx, UINT n, const D3D11_VIEW
     t_vpDepth--;
 }
 
+// Compute work: timed and listed by vrs_trace, SSLR's skipped by sslr_compute_off.
+using PFN_Dispatch = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT);
+using PFN_DispatchIndirect = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
+thread_local int t_csDepth = 0;
+
+template <class F>
+void dispatched(ID3D11DeviceContext* ctx, const UINT* groups, F&& call) {
+    const bool ours = !t_bypass && t_csDepth == 0;
+    if (ours && Vrs::get().onDispatch(ctx, groups)) return;
+    t_csDepth++;
+    call();
+    t_csDepth--;
+    if (ours) Vrs::get().afterDispatch(ctx);
+}
+template <int I>
+void STDMETHODCALLTYPE hookCS(ID3D11DeviceContext* ctx, UINT x, UINT y, UINT z) {
+    const UINT groups[3] = {x, y, z};
+    dispatched(ctx, groups, [&] { reinterpret_cast<PFN_Dispatch>(g_cs[I].orig)(ctx, x, y, z); });
+}
+template <int I>
+void STDMETHODCALLTYPE hookCSI(ID3D11DeviceContext* ctx, ID3D11Buffer* args, UINT offset) {
+    dispatched(ctx, nullptr, [&] { reinterpret_cast<PFN_DispatchIndirect>(g_csi[I].orig)(ctx, args, offset); });
+}
+void* const kCSHooks[kMaxVariants] = {(void*)hookCS<0>, (void*)hookCS<1>, (void*)hookCS<2>,
+                                      (void*)hookCS<3>, (void*)hookCS<4>, (void*)hookCS<5>};
+void* const kCSIHooks[kMaxVariants] = {(void*)hookCSI<0>, (void*)hookCSI<1>, (void*)hookCSI<2>,
+                                       (void*)hookCSI<3>, (void*)hookCSI<4>, (void*)hookCSI<5>};
+
 void* const kVPHooks[kMaxVariants] = {(void*)hookVP<0>, (void*)hookVP<1>, (void*)hookVP<2>,
                                       (void*)hookVP<3>, (void*)hookVP<4>, (void*)hookVP<5>};
 void* const kRTHooks[kMaxVariants] = {(void*)hookRT<0>, (void*)hookRT<1>, (void*)hookRT<2>,
@@ -134,6 +164,8 @@ bool hookContext(ID3D11DeviceContext* ctx) {
     void* rt = vtbl[bitxr_vtbl_OMSetRenderTargets()];
     void* rtuav = vtbl[bitxr_vtbl_OMSetRenderTargetsAndUnorderedAccessViews()];
     void* vp = vtbl[bitxr_vtbl_RSSetViewports()];
+    void* cs = vtbl[bitxr_vtbl_Dispatch()];
+    void* csi = vtbl[bitxr_vtbl_DispatchIndirect()];
     std::lock_guard lock(g_hookMutex);
     if (!g_mhReady) {
         MH_STATUS st = MH_Initialize();
@@ -149,6 +181,8 @@ bool hookContext(ID3D11DeviceContext* ctx) {
     }
     bool ok = hookVariant(g_rt, kRTHooks, rt, "OMSetRenderTargets");
     ok = hookVariant(g_vp, kVPHooks, vp, "RSSetViewports") && ok;
+    hookVariant(g_cs, kCSHooks, cs, "Dispatch");  // VRS works without these two
+    hookVariant(g_csi, kCSIHooks, csi, "DispatchIndirect");
     return hookVariant(g_rtuav, kRTUAVHooks, rtuav, "OMSetRenderTargetsAndUnorderedAccessViews") && ok;
 }
 
@@ -251,6 +285,7 @@ void Vrs::configure(const Config& cfg) {
     // per change of the value); 3 = per-pass GPU timing for as long as it is 3.
     if ((cfg.vrsTrace == 1 || cfg.vrsTrace == 2) && cfg.vrsTrace != m_cfg.vrsTrace)
         m_traceLeft = cfg.vrsTrace == 1 ? 1 : 3;
+    if (cfg.vrsTrace == 3 && m_cfg.vrsTrace != 3) m_traceLeft = 1;  // the order, along with the times
     m_timingWanted = cfg.vrsTrace == 3;
     m_cfg = cfg;
     m_wanted.store(cfg.vrs, std::memory_order_relaxed);
@@ -270,6 +305,7 @@ void Vrs::configure(const Config& cfg) {
     m_ssaoFoveate.store(cfg.ssaoFoveate);
     m_ssaoOff.store(cfg.ssaoOff);
     m_sslrOff.store(cfg.sslrOff);
+    m_sslrComputeOff.store(cfg.sslrComputeOff);
     m_xFoveate.store(cfg.xFoveate);
     m_xOff.store(cfg.xOff);
     if (shape) m_version++;
@@ -373,7 +409,7 @@ void Vrs::setScene(int w, int h) {
     const int eyeW = m_eyeW.load(), eyeH = m_eyeH.load();
     logf("effects: the 3D scene is rendered at %dx%d, %.0f%% of the eye's %dx%d", w, h, eyeW > 0 ? 100.0 * w / eyeW : 0.0,
          eyeW, eyeH);
-    m_ssaoLogged = m_xLogged = m_sslrLogged = false;  // log the effects' passes again at their new sizes
+    m_ssaoLogged = m_xLogged = m_sslrLogged = m_computeLogged = false;  // log the effects' passes again at their new sizes
 }
 
 int Vrs::eyeOf(ID3D11Texture2D* tex, const void* depthKey, const char** how) {
@@ -692,7 +728,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         m_ctxOn.load(std::memory_order_relaxed) == 0 && !m_ssaoFoveate.load(std::memory_order_relaxed) &&
         !m_ssaoOff.load(std::memory_order_relaxed) && !m_xFoveate.load(std::memory_order_relaxed) &&
         !m_xOff.load(std::memory_order_relaxed) && !m_sslrOff.load(std::memory_order_relaxed) &&
-        !m_skipCtx.load(std::memory_order_relaxed))
+        !m_sslrComputeOff.load(std::memory_order_relaxed) && !m_skipCtx.load(std::memory_order_relaxed))
         return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
     const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
@@ -843,6 +879,21 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     // before slice 2 and must not be cleared.
     if (dsv && slice >= 0 && w == sceneW && h == sceneH) m_sslrNext = slice > 0;
     if (w == sceneW && h == sceneH && fmt0 == DXGI_FORMAT_R16G16B16A16_FLOAT) m_sslrNext = false;
+    if (tracing || timing || m_sslrComputeOff.load(std::memory_order_relaxed)) {
+        int p = m_phase.load(std::memory_order_relaxed);
+        if (dsv && slice >= 0 && w == sceneW && h == sceneH) {
+            p = slice > 0 ? kGeometry2 : kGeometry;
+            m_sceneCtx = ctx;
+        } else if (w == sceneW && h == sceneH && fmt0 == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+            p = kLighting;
+        } else if (p >= kGeometry2 && p < kLighting) {
+            if (sslrPass(n, rtvs, dsv, w, h, sceneW, sceneH))
+                p = std::clamp(p + 1, (int)kSslr1, (int)kSslr4);
+            else if (Ssao k = ssaoPass(n, rtvs, dsv, w, h, sceneW, sceneH))
+                p = k == kSsaoAo ? kAo : kAoBlur;
+        }
+        m_phase.store(p, std::memory_order_relaxed);
+    }
     if (m_sslrOff.load(std::memory_order_relaxed) && !effect && sslrPass(n, rtvs, dsv, w, h, sceneW, sceneH)) {
         if (!m_sslrLogged) {
             m_sslrLogged = true;
@@ -952,6 +1003,8 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
                      w, h, samples, slices, fmts, depth, names, ssaoNote[0] ? "" : on ? " VRS" : want ? " full rate" : "",
                      ssaoNote);
             stampBind(ctx, key);
+            m_bindKey = key;
+            m_bindCtx = ctx;
         }
     }
     if (tracing) {
@@ -999,6 +1052,117 @@ bool Vrs::xPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilV
     D3D11_RENDER_TARGET_VIEW_DESC rd;
     rtvs[0]->GetDesc(&rd);
     return rd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D;
+}
+
+// " 576x566 [RGBA8]", " 576x566 mip 2 [R16F]", " 64x64x64 3D [..]" or " buffer";
+// w, h: of the 2D texture (that mip), else 0.
+static void describeView(ID3D11View* view, DXGI_FORMAT f, UINT mip, char* out, size_t size, int& w, int& h) {
+    ComPtr<ID3D11Resource> res;
+    view->GetResource(&res);
+    ComPtr<ID3D11Texture2D> t2;
+    ComPtr<ID3D11Texture3D> t3;
+    char fmt[24] = "", at[16] = "";
+    appendFmt(fmt, sizeof(fmt), f);
+    if (mip) snprintf(at, sizeof(at), " mip %u", mip);
+    w = h = 0;
+    const size_t len = strlen(out);
+    if (SUCCEEDED(res.As(&t2))) {
+        D3D11_TEXTURE2D_DESC d;
+        t2->GetDesc(&d);
+        w = (int)std::max(1u, d.Width >> mip);
+        h = (int)std::max(1u, d.Height >> mip);
+        char arr[16] = "";
+        if (d.ArraySize > 1) snprintf(arr, sizeof(arr), " of %u", d.ArraySize);
+        snprintf(out + len, size - len, " %dx%d%s%s [%s]", w, h, arr, at, fmt);
+    } else if (SUCCEEDED(res.As(&t3))) {
+        D3D11_TEXTURE3D_DESC d;
+        t3->GetDesc(&d);
+        snprintf(out + len, size - len, " %ux%ux%u 3D%s [%s]", d.Width, d.Height, d.Depth, at, fmt);
+    } else {
+        snprintf(out + len, size - len, " buffer");
+    }
+}
+
+static UINT mipOf(const D3D11_SHADER_RESOURCE_VIEW_DESC& d) {
+    return d.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D        ? d.Texture2D.MostDetailedMip
+           : d.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DARRAY ? d.Texture2DArray.MostDetailedMip
+                                                                   : 0;
+}
+
+bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
+    if (!m_ready) return false;
+    const bool tracing = m_tracing.load(std::memory_order_relaxed), timing = m_timing.load(std::memory_order_relaxed);
+    const int phase = m_phase.load(std::memory_order_relaxed);
+    // Suspected: after SSAO and up to the lighting, where SSLR's passes are, and
+    // writing 2D textures of at most half the scene's size, as SSLR's are.
+    const bool place = phase >= kAoBlur && phase <= kSslr4;
+    const bool off = m_sslrComputeOff.load(std::memory_order_relaxed) && place;
+    if (!tracing && !timing && !off) return false;
+    std::lock_guard lock(m_mutex);
+    ComPtr<ID3D11UnorderedAccessView> uav[D3D11_PS_CS_UAV_REGISTER_COUNT];
+    ctx->CSGetUnorderedAccessViews(0, (UINT)std::size(uav), uav[0].GetAddressOf());
+    char outs[160] = "";
+    int textures = 0;
+    const int sceneW = m_sceneW ? m_sceneW.load() : m_eyeW.load(), sceneH = m_sceneW ? m_sceneH.load() : m_eyeH.load();
+    bool halfSize = true;
+    for (auto& u : uav) {
+        if (!u) continue;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC d;
+        u->GetDesc(&d);
+        const UINT mip = d.ViewDimension == D3D11_UAV_DIMENSION_TEXTURE2D        ? d.Texture2D.MipSlice
+                         : d.ViewDimension == D3D11_UAV_DIMENSION_TEXTURE2DARRAY ? d.Texture2DArray.MipSlice
+                                                                                 : 0;
+        int w, h;
+        describeView(u.Get(), d.Format, mip, outs, sizeof(outs), w, h);
+        textures += w > 0;
+        halfSize = halfSize && (w > 0 ? w <= (sceneW + 1) / 2 && h <= (sceneH + 1) / 2
+                                : d.ViewDimension == D3D11_UAV_DIMENSION_BUFFER);
+    }
+    const bool suspect = place && textures > 0 && halfSize && ctx == m_sceneCtx;
+    const bool skip = off && suspect;
+    if (tracing || timing) {
+        static const char* const kAfter[] = {"other",  "geometry", "geometry 2", "AO",     "SSAO",
+                                             "SSLR 1", "SSLR 2",   "SSLR 3",     "SSLR 4", "lighting"};
+        char size[40] = "indirect", ins[160] = "", key[480];
+        if (groups) snprintf(size, sizeof(size), "%ux%ux%u", groups[0], groups[1], groups[2]);
+        ComPtr<ID3D11ShaderResourceView> srv[8];
+        ctx->CSGetShaderResources(0, (UINT)std::size(srv), srv[0].GetAddressOf());
+        for (auto& s : srv) {
+            if (!s) continue;
+            D3D11_SHADER_RESOURCE_VIEW_DESC d;
+            s->GetDesc(&d);
+            int w, h;
+            describeView(s.Get(), d.Format, mipOf(d), ins, sizeof(ins), w, h);
+        }
+        snprintf(key, sizeof(key), "compute after %s, %s:%s from%s%s%s", kAfter[phase], size, outs, ins,
+                 suspect ? " SUSPECTED" : "", skip ? " skipped" : "");
+        if (tracing) {
+            ComPtr<ID3D11ComputeShader> cs;
+            ctx->CSGetShader(&cs, nullptr, nullptr);
+            logf("trace f%d #%d: %s; shader %p ctx %p", m_traceFrame, ++m_bindIdx, key, (void*)cs.Get(), (void*)ctx);
+        }
+        if (timing) stampBind(ctx, key);
+    }
+    if (!skip) return false;
+    if (!m_computeLogged) {
+        m_computeLogged = true;
+        logf("effects: suspected SSLR compute found, writes%s", outs);
+    }
+    const UINT zero[4] = {};
+    for (auto& u : uav) {  // no stale reflections; buffers are left alone
+        if (!u) continue;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC d;
+        u->GetDesc(&d);
+        if (d.ViewDimension != D3D11_UAV_DIMENSION_BUFFER) ctx->ClearUnorderedAccessViewUint(u.Get(), zero);
+    }
+    if (timing && ctx == m_bindCtx) stampBind(ctx, m_bindKey.c_str(), true);
+    return true;
+}
+
+void Vrs::afterDispatch(ID3D11DeviceContext* ctx) {
+    if (!m_ready || !m_timing.load(std::memory_order_relaxed)) return;
+    std::lock_guard lock(m_mutex);
+    if (ctx == m_bindCtx) stampBind(ctx, m_bindKey.c_str(), true);
 }
 
 bool Vrs::sslrPass(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, int w, int h,

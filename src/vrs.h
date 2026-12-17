@@ -115,6 +115,11 @@ public:
     // 1x1 viewport instead, so the pass's draws shade one pixel).
     bool onSetViewports(ID3D11DeviceContext* ctx, UINT n, const D3D11_VIEWPORT* vps);
 
+    // Dispatch hooks, before the call: names it for vrs_trace, and returns true
+    // if it must not run (sslr_compute_off). groups null = DispatchIndirect.
+    bool onDispatch(ID3D11DeviceContext* ctx, const UINT* groups);
+    void afterDispatch(ID3D11DeviceContext* ctx);
+
 private:
     struct Mask {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> tex;
@@ -157,7 +162,7 @@ private:
     void setRates(ID3D11DeviceContext* ctx, bool on, ID3D11NvShadingRateResourceView_V1* srrv);
     void releaseMasks();
     // Per-pass GPU timing (vrs_trace=3), see vrs_timing.cpp. m_mutex held.
-    void stampBind(ID3D11DeviceContext* ctx, const char* key);
+    void stampBind(ID3D11DeviceContext* ctx, const char* key, bool resumed = false);
     void collectTiming(ID3D11DeviceContext* imm, bool final);
     void logTiming(double seconds);
     void releaseTiming();
@@ -195,6 +200,15 @@ private:
     std::atomic<bool> m_sslrOff{false};
     bool m_sslrNext = false;  // past the geometry passes' second half, before the lighting: where SSLR is drawn
     bool m_sslrLogged = false;
+    // Where in an eye's frame DCS is, to name compute work by and to find SSLR's
+    // (kept only with vrs_trace or sslr_compute_off).
+    enum Phase { kOther, kGeometry, kGeometry2, kAo, kAoBlur, kSslr1, kSslr2, kSslr3, kSslr4, kLighting };
+    std::atomic<bool> m_sslrComputeOff{false};
+    std::atomic<int> m_phase{kOther};
+    ID3D11DeviceContext* m_sceneCtx = nullptr;  // the context the geometry was drawn on
+    bool m_computeLogged = false;
+    std::string m_bindKey;                      // vrs_trace=3: the last bind's pass type, which goes on after a Dispatch
+    ID3D11DeviceContext* m_bindCtx = nullptr;
     float m_skipClear[4] = {1, 1, 1, 1};  // what a skipped pass's target is cleared to
     // [effects] adaptive: the GPU's utilization (the driver's "busy in the last
     // second", in percent), sampled every 250 ms from xrEndFrame.
@@ -309,6 +323,7 @@ private:
         Microsoft::WRL::ComPtr<ID3D11Query> q;
         ID3D11DeviceContext* ctx;
         int key;
+        bool resumed;  // the same pass, after a Dispatch
     };
     struct TimedFrame {
         Microsoft::WRL::ComPtr<ID3D11Query> disjoint, end;  // on the immediate context
