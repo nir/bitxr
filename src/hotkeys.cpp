@@ -85,6 +85,10 @@ const char* flip(int action, Config& c) {
             c.ssaoOff = !c.ssaoOff;
             save({{fx, L"ssao_off", c.ssaoOff}});
             return c.ssaoOff ? "SSAO: Disabled" : "SSAO: Enabled";
+        case kKeySslrOff:
+            c.sslrOff = !c.sslrOff;
+            save({{fx, L"sslr_off", c.sslrOff}});
+            return c.sslrOff ? "SSLR: Disabled" : "SSLR: Enabled";
         case kKeyPacing:
             c.pacingReturnNow = !c.pacingReturnNow;
             if (c.pacingReturnNow) {

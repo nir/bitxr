@@ -2626,6 +2626,18 @@ int main(int argc, char** argv) {
             keys("17,119", 50);
             keys("0", 600);
             CHECK(ssaoOff() == 1, "keys: the default Ctrl+F8 didn't disable SSAO");
+            auto sslrOff = [&] { return GetPrivateProfileIntA("effects", "sslr_off", 0, timingIni.c_str()); };
+            keys("17,118", 50);
+            keys("0", 600);
+            CHECK(sslrOff() == 0, "keys: Ctrl+F7 works without being in keyboard.ini");
+            kf = fopen((timingIni + ".keys").c_str(), "w");
+            fputs("[keys]\nsslr_off=Ctrl+F7\n", kf);
+            fclose(kf);
+            keys("0", 1000);
+            keys("17,118", 50);
+            CHECK(g_lastMessages.size() == 1, "keys: no message after Ctrl+F7");
+            keys("0", 600);
+            CHECK(sslrOff() == 1, "keys: Ctrl+F7 in keyboard.ini didn't disable SSLR");
             kf = fopen((timingIni + ".keys").c_str(), "w");
             fputs("[keys]\nssao_off=\n", kf);
             fclose(kf);

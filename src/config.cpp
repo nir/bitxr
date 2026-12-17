@@ -199,6 +199,10 @@ Config loadConfig() {
     const std::wstring keysFile = keysConfigPath();  // made by the app with the first change
     for (int i = 0; i < kKeyActions; i++)
         cfg.hotkeys[i] = parseHotkey(trim(readString(keysFile, kHotkeyIni[i], kHotkeyDefault[i], L"keys")));
+    // The app doesn't show the keys after kKeysInApp, so one chosen there wins.
+    for (int i = kKeysInApp; i < kKeyActions; i++)
+        for (int j = 0; j < kKeysInApp; j++)
+            if (cfg.hotkeys[i] == cfg.hotkeys[j]) cfg.hotkeys[i] = {};
     const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
     cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";
     cfg.pttKey = pttKey(trim(readString(pttFile, L"key", "Space", L"ptt")).c_str()).name;
