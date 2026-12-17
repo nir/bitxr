@@ -536,6 +536,32 @@ void softText(const char* text) {
     ImGui::PopStyleColor();
 }
 
+// A paragraph of soft text that starts with a few bold words.
+void leadText(float width, const char* lead, const char* text) {
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const float lineH = ImGui::GetTextLineHeight();
+    // Not CalcTextSize, which rounds each word up and spreads the line.
+    auto widthOf = [](const char* a, const char* b) {
+        return ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0, a, b).x;
+    };
+    float x = 0, y = 0;
+    for (const char* run : {lead, text}) {
+        const bool bold = run == lead;
+        ImGui::PushFont(bold ? g_bodyBold : g_body);
+        for (const char* w = run; *w;) {
+            const char* e = w;
+            while (*e && *e != ' ') e++;
+            const float ww = widthOf(w, e);
+            if (x > 0 && x + ww > width) x = 0, y += lineH;
+            ImGui::GetWindowDrawList()->AddText(ImVec2(p0.x + x, p0.y + y), bold ? kInk : kInkSoft, w, e);
+            x += ww + widthOf(" ", nullptr);
+            w = *e ? e + 1 : e;
+        }
+        ImGui::PopFont();
+    }
+    ImGui::Dummy(ImVec2(width, y + lineH));
+}
+
 // Segmented pill control; returns the new index.
 int segmented(const char* id, const char* const* items, int count, int current) {
     ImGui::PushID(id);
@@ -1002,7 +1028,7 @@ void pageAbout(App&, float width) {
     endCard(c);
 }
 
-// With the OpenXR layer not installed or disabled, the Geometry and SSAO & water switches do nothing in DCS:
+// With the OpenXR layer not installed or disabled, the Geometry and Effects switches do nothing in DCS:
 // they are greyed out, and this box floats over the middle of the page to say what to do.
 // It is drawn only (no item), so it takes no clicks.
 void layerNotice(const App& a) {
@@ -1225,10 +1251,15 @@ void pageEffects(App& a, float width) {
     CardScope card = beginCard(width);
     float inner = width - 2 * padX();
     ImGui::PushFont(g_title);
-    ImGui::TextUnformatted("SSAO & water");
+    ImGui::TextUnformatted("Effects");
     ImGui::PopFont();
-    softText("DCS draws screen space ambient occlusion (SSAO, when enabled in DCS) and water as separate passes after the geometry "
-             "passes. BitXR softens them the same way.");
+    softText("DCS adds some effects on top of the scene it has drawn. They take a good share of your GPU's time, and "
+             "BitXR can win much of it back with little visible difference.");
+    leadText(inner, "Screen space ambient occlusion (SSAO)",
+             "darkens the places that less light reaches, both inside the cockpit and on the ground. It gives the whole "
+             "picture depth and makes the lighting far more realistic, above all when you fly low.");
+    leadText(inner, "Screen space local reflections (SSLR)", "add reflections of what is already in view. The effect is subtle.");
+    leadText(inner, "Water", "is drawn separately too.");
     // With the OpenXR layer off (or not installed) these switches do nothing in DCS: grey them out (layerNotice
     // says what to do), as on the Geometry page.
     const bool layerOn = a.reg.found && a.reg.enabled;
@@ -1236,8 +1267,8 @@ void pageEffects(App& a, float width) {
     // One switch for both effects (the ini keeps a key for each).
     const bool fov = c.ssaoFoveate || c.xFoveate;
     if (switchRow("##fxfov", "Foveate SSAO and water",
-                  "The same areas as on the Geometry page: full detail, VRS x2, VRS x4 and VRS x16. "
-                  "Hard to tell apart from full detail.",
+                  "Full detail at the centre of your view, softer toward the edges. Hard to tell apart from full detail "
+                  "everywhere.",
                   fov, inner, layerOn)) {
         c.ssaoFoveate = c.xFoveate = !fov;
         writeIni(a);
@@ -1245,7 +1276,8 @@ void pageEffects(App& a, float width) {
         if (c.ssaoOff && !fov) a.status += " (Turn off SSAO is on, and wins for SSAO.)";
     }
     if (switchRow("##ssaooff", "Turn off SSAO",
-                  "Similar to turning SSAO off in the DCS settings, without leaving the flight.",
+                  "Saves the most GPU time, but the lighting looks noticeably flatter. Works like the SSAO setting in "
+                  "DCS, without leaving the flight.",
                   c.ssaoOff, inner, layerOn)) {
         c.ssaoOff = !c.ssaoOff;
         writeIni(a);
@@ -1257,11 +1289,9 @@ void pageEffects(App& a, float width) {
     // ini only).
     const char* adaptiveTitle = "Adaptive";
     const ImVec2 adaptiveAt = ImGui::GetCursorScreenPos();
-    char adaptiveDesc[260];
-    snprintf(adaptiveDesc, sizeof(adaptiveDesc),
-             "When the GPU load goes above %.0f%%, foveated SSAO and water get one step coarser, and if that isn't "
-             "enough, SSAO turns off, until full quality fits again under %.0f%%.",
-             100 * c.adaptiveOn, 100 * c.adaptiveOff);
+    const char* adaptiveDesc =
+        "When your GPU can't keep up, BitXR lightens the effects until it can. SSAO turns off only as a last resort, "
+        "and full quality returns as soon as there is room for it.";
     const bool adaptiveClicked = switchRow("##adaptive", adaptiveTitle, adaptiveDesc, c.adaptive, inner, layerOn);
     {
         const bool live = c.adaptive && a.dcs && a.log.fresh && a.log.attached;
@@ -1282,12 +1312,12 @@ void pageEffects(App& a, float width) {
     }
     divider(inner);
     if (switchRow("##ssaoborder", "Show mask in headset",
-                  "Blue lines where foveated SSAO and water get coarser (to VRS x2, VRS x4, then VRS x16): orange in performance mode, grey with SSAO off. "
-                  "Turn it off to fly.",
+                  "Draws lines in your headset where the effects start to soften. They turn orange in performance mode "
+                  "and grey while SSAO is off. Turn this off to fly.",
                   c.ssaoShowBorder, inner, layerOn)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
         writeIni(a);
-        a.status = c.ssaoShowBorder ? "Your headset now shows where SSAO and water get coarser." : "Lines hidden in the headset.";
+        a.status = c.ssaoShowBorder ? "Your headset now shows where the effects soften." : "Lines hidden in the headset.";
     }
     endCard(card);
     layerNotice(a);
@@ -1833,11 +1863,11 @@ void pageKeys(App& a, float width) {
              "keys too.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
-    const char* names[kKeysInApp] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay"};
+    const char* names[kKeyActions] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay"};
     const float kw = S(130), bx = S(84);
     bool changed = false;
     std::string note;
-    for (int i = 0; i < kKeysInApp; i++) {
+    for (int i = 0; i < kKeyActions; i++) {
         Hotkey& k = c.hotkeys[i];
         ImGui::PushID(i);
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1926,7 +1956,7 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Geometry", Page::kFoveation, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "SSAO & water", Page::kEffects, navW - S(36));
+    navItem(a, "Effects", Page::kEffects, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Pacing", Page::kPacing, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));

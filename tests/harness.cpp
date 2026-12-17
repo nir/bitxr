@@ -2626,10 +2626,6 @@ int main(int argc, char** argv) {
             keys("17,119", 50);
             keys("0", 600);
             CHECK(ssaoOff() == 1, "keys: the default Ctrl+F8 didn't disable SSAO");
-            keys("17,118", 50);
-            CHECK(g_lastMessages.size() == 1, "keys: no message after Ctrl+F7");
-            keys("0", 600);
-            CHECK(GetPrivateProfileIntA("effects", "sslr_off", 0, timingIni.c_str()) == 1, "keys: the default Ctrl+F7 didn't disable SSLR");
             kf = fopen((timingIni + ".keys").c_str(), "w");
             fputs("[keys]\nssao_off=\n", kf);
             fclose(kf);

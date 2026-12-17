@@ -182,7 +182,7 @@ void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
         put(soft, c, kW - 28, y, TA_RIGHT, value);
     };
     line(204, "Geometry", st.geometry ? kGood : kSoft, st.geometry ? "Foveated" : "Full detail");
-    line(236, "SSAO and water",
+    line(236, "Effects",
          st.ssaoOff || st.ssaoSkipped ? kAlert : st.stepDown ? kWarn : st.effects ? kGood : kSoft,
          st.ssaoOff       ? "SSAO off"
          : st.ssaoSkipped ? "Adaptive: SSAO off"

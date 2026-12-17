@@ -307,7 +307,7 @@ else stays in the ini.
   your headset's field of view from the log once DCS has run with BitXR, Quest 3
   values until then. **Reset to defaults** puts the mask back to BitXR's
   defaults.
-- **SSAO & water:** **Foveate SSAO and water** (`ssao_foveate` and `water_foveate`
+- **Effects:** **Foveate SSAO and water** (`ssao_foveate` and `water_foveate`
   together), **Turn off SSAO** (`ssao_off`), **Adaptive** (`adaptive`, with a badge
   from the log: NORMAL, PERFORMANCE while stepped down, SSAO OFF while stage 2
   skips SSAO; the switch covers both stages, and `adaptive_ssao_off=0` in the
@@ -369,7 +369,7 @@ SSAO and water are in `[effects]` (all live):
 |---|---|---|
 | `ssao_foveate`, `water_foveate` | `1`, `1` | Foveate SSAO / water with the soft mask (see Effects: SSAO and water). |
 | `ssao_off`, `water_off` | `0`, `0` | Skip the pass and clear its target. Wins over the foveate key. |
-| `sslr_off` | `0` | Skip SSLR's four half-size passes per eye and the compute work that makes their target's mips, and clear it. Also skipped while stepped down. Flipped by `sslr_off` in `keyboard.ini` (Ctrl+F7), which the app doesn't show. |
+| `sslr_off` | `0` | Skip SSLR's four half-size passes per eye and the compute work that makes their target's mips, and clear it. Also skipped while stepped down. |
 | `mid_rate`, `far_rate`, `edge_rate` | `1x2`, `2x2`, `4x4` | The foveated effects' rates in the mask's rings, apart from the geometry passes' (same values as in `[mask.binocular]`). |
 | `perf_inner_rate`, `perf_mid_rate`, `perf_far_rate`, `perf_edge_rate` | `1x2`, `2x2`, `2x4`, `4x4` | The same while Adaptive has stepped down, the first inside `inner_deg`. |
 | `perf_force` | `0` | 1: those rates all the time, whatever the GPU load; Adaptive waits. |

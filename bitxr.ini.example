@@ -238,7 +238,6 @@ auto_retry_sec=60
 ; geometry=Ctrl+F10
 ; pacing=Ctrl+F11
 ; overlay=Ctrl+F12
-; sslr_off=Ctrl+F7     (not on the Keyboard page)
 ;   These are the defaults; nothing after the = means no keys. Ctrl, Alt and Shift, any or none, then F1 to F12, A to Z, 0 to 9, Num 0 to
 ;   Num 9, Num ., Num /, Num *, Num -, Num +, Left, Right, Up, Down, Insert,
 ;   Delete, Home, End, Page Up or Page Down. DCS gets the keys too.

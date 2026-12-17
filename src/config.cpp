@@ -158,7 +158,7 @@ Config loadConfig() {
     cfg.fxPerfInner = parseRing(trim(readString(file, L"perf_inner_rate", "1x2", L"effects")), VrsRing::k1x2);
     cfg.fxPerfMid = parseRing(trim(readString(file, L"perf_mid_rate", "2x2", L"effects")), VrsRing::k2x2);
     cfg.fxPerfFar = parseRing(trim(readString(file, L"perf_far_rate", "2x4", L"effects")), VrsRing::k2x4);
-    // Not set (an ini from before 0.6.1): as edge_rate, which counted here too.
+    // Not set (an ini from before 0.6.5): as edge_rate, which counted here too.
     cfg.fxPerfEdge = parseRing(trim(readString(file, L"perf_edge_rate", toString(cfg.fxEdgeRate), L"effects")), VrsRing::k4x4);
     cfg.fxPerfForce = readString(file, L"perf_force", "0", L"effects") != "0";
     cfg.adaptive = readString(file, L"adaptive", "1", L"effects") != "0";
@@ -199,10 +199,6 @@ Config loadConfig() {
     const std::wstring keysFile = keysConfigPath();  // made by the app with the first change
     for (int i = 0; i < kKeyActions; i++)
         cfg.hotkeys[i] = parseHotkey(trim(readString(keysFile, kHotkeyIni[i], kHotkeyDefault[i], L"keys")));
-    // The app doesn't show the keys after kKeysInApp, so one chosen there wins.
-    for (int i = kKeysInApp; i < kKeyActions; i++)
-        for (int j = 0; j < kKeysInApp; j++)
-            if (cfg.hotkeys[i] == cfg.hotkeys[j]) cfg.hotkeys[i] = {};
     const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
     cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";
     cfg.pttKey = pttKey(trim(readString(pttFile, L"key", "Space", L"ptt")).c_str()).name;
