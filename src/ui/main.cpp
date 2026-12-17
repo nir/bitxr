@@ -605,8 +605,6 @@ struct App {
     uint64_t iniTime = 0;  // settingsTime() after our last read or write
     bool pending = false;  // edits not yet written
     double lastWrite = 0;
-    std::string status = "Changes take effect right away, even in flight.";
-    std::string statusTitle = "Settings saved";
     LayerReg reg;
     InstallState inst;
     bool deleteSelf = false;  // uninstalled from the installed copy: its exe goes when the app closes
@@ -697,11 +695,6 @@ void writeIni(App& a) {
     a.iniTime = settingsTime();
     a.pending = false;
     a.lastWrite = now();
-    a.statusTitle = "Saved";
-    a.status = !a.reg.enabled                     ? "The BitXR OpenXR layer is disabled; enable it on Home to use this."
-               : a.dcs && a.log.fresh && a.log.attached ? "Applied in DCS."
-               : a.dcs                            ? "Restart DCS to load the BitXR layer."
-                                                  : "Ready for your next flight.";
 }
 
 // The mask's shape as BitXR ships it (Config's defaults).
@@ -733,8 +726,6 @@ void poll(App& a) {
     uint64_t ft = settingsTime();
     if (ft != a.iniTime && !a.pending) {
         loadFromDisk(a);
-        a.statusTitle = "Settings reloaded";
-        a.status = "The settings were changed outside the app; showing the new values.";
     }
     LayerReg reg = readLayerReg();
     if (reg.found != a.reg.found || reg.valueName != a.reg.valueName || msiInstalled() != a.inst.msi)
@@ -808,25 +799,19 @@ void updatePreview(App& a) {
 #ifndef BITXR_MSI
 enum InstallMode { kInstall, kUpdate, kFinish };
 
+void showError(const wchar_t* what, const std::string& err) {
+    MessageBoxW(GetActiveWindow(), (std::wstring(what) + L"\n\n" + widen(err)).c_str(), L"BitXR", MB_ICONERROR);
+}
+
 void runInstall(App& a, InstallMode mode) {
     std::string err = installLayer();
     if (err.empty()) loadFromDisk(a);  // install replaced bitxr.ini
     a.reg = readLayerReg();
     a.inst = checkInstall(a.reg);
-    if (!err.empty()) {
-        a.statusTitle = mode == kInstall ? "Couldn't install" : mode == kUpdate ? "Couldn't update" : "Couldn't finish";
-        a.status = err;
-    } else if (mode == kUpdate) {
-        a.statusTitle = "Layer updated";
-        a.status = "The new version loads the next time DCS starts.";
-    } else if (mode == kFinish) {
-        a.statusTitle = "Installed";
-        a.status = "BitXR is in the Start menu and in Apps & features now.";
-    } else {
-        a.statusTitle = "BitXR installed";
-        a.status = "The layer is enabled. Start DCS to use it.";
+    if (!err.empty())
+        showError(mode == kInstall ? L"Couldn't install BitXR." : mode == kUpdate ? L"Couldn't update BitXR." : L"Couldn't finish installing BitXR.", err);
+    else if (mode == kInstall)
         loadFromDisk(a);  // the settings file may be new
-    }
 }
 
 bool confirmUninstall(HWND owner) {
@@ -842,17 +827,10 @@ void runUninstall(App& a) {
     std::string err = uninstallLayer(&selfDelete);
     a.reg = readLayerReg();
     a.inst = checkInstall(a.reg);
-    if (!err.empty()) {
-        a.statusTitle = "Couldn't uninstall";
-        a.status = err;
-    } else {
-        // From the installed copy, the app stays open; its own file goes when
-        // it closes, unless BitXR is installed again by then.
-        if (selfDelete) a.deleteSelf = true;
-        a.statusTitle = "BitXR uninstalled";
-        a.status = selfDelete ? "DCS starts without the layer now. Your settings file stays. This app is removed when you close it."
-                              : "DCS starts without the layer now. Your settings file stays.";
-    }
+    if (!err.empty())
+        showError(L"Couldn't uninstall BitXR.", err);
+    else if (selfDelete)
+        a.deleteSelf = true;  // from the installed copy, the app stays open; its own file goes when it closes, unless BitXR is installed again by then
 }
 #endif
 
@@ -980,8 +958,6 @@ void pageHome(App& a, float width) {
                       "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts.",
                       a.reg.enabled, true, inner)) {
             if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
-            a.statusTitle = a.reg.enabled ? "Layer enabled" : "Layer disabled";
-            a.status = a.dcs ? "Restart DCS for this to take effect." : "Takes effect the next time DCS starts.";
         }
     }
     endCard(c);
@@ -1122,7 +1098,6 @@ void pageFoveation(App& a, float width) {
     if (labelledSwitch("##vrs", vrsLabel, c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
         c.vrs = !c.vrs;
         writeIni(a);
-        a.status = c.vrs ? "The geometry passes are foveated." : "The geometry passes are back to full detail everywhere.";
     }
     softText("The geometry passes draw the 3D world: terrain, aircraft, clouds and the cockpit. BitXR shades them in "
              "larger blocks of pixels toward the periphery, so outlines stay sharp and only textures and shading soften.");
@@ -1164,7 +1139,6 @@ void pageFoveation(App& a, float width) {
                            layerOn)) {
             c.vrsDebug = !c.vrsDebug;
             writeIni(a);
-            a.status = c.vrsDebug ? "Your headset now shows the rings in color." : "Rings hidden in the headset.";
         }
         if (hov)
             a.helpNext = "Show mask in headset: colors the rings in your headset like the preview, so you can see "
@@ -1215,6 +1189,16 @@ void pageFoveation(App& a, float width) {
         c.vrsEdge = std::round(c.vrsEdge);
         c.vrsCenterY = std::round(c.vrsCenterY);
         a.pending = true;
+    }
+    {
+        const char* label = "Reset to defaults";
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (button("reset", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(4)), layerOn && !isDefaultMask(c), true)) {
+            resetMask(c);
+            writeIni(a);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(4) + S(38)));
+        ImGui::Dummy(ImVec2(0, 0));
     }
     endCard(card);
     layerNotice(a);
@@ -1272,8 +1256,6 @@ void pageEffects(App& a, float width) {
                   fov, inner, layerOn)) {
         c.ssaoFoveate = c.xFoveate = !fov;
         writeIni(a);
-        a.status = !fov ? "SSAO and water are now foveated." : "SSAO and water are back to full detail everywhere.";
-        if (c.ssaoOff && !fov) a.status += " (Turn off SSAO is on, and wins for SSAO.)";
     }
     if (switchRow("##ssaooff", "Turn off SSAO",
                   "Saves the most GPU time, but the lighting looks noticeably flatter. Works like the SSAO setting in "
@@ -1281,7 +1263,6 @@ void pageEffects(App& a, float width) {
                   c.ssaoOff, inner, layerOn)) {
         c.ssaoOff = !c.ssaoOff;
         writeIni(a);
-        a.status = c.ssaoOff ? "SSAO is off." : c.ssaoFoveate ? "SSAO is on again, foveated." : "SSAO is on again.";
     }
     divider(inner);
     // Adaptive, with the live state as a badge after its title: NORMAL (grey),
@@ -1307,8 +1288,6 @@ void pageEffects(App& a, float width) {
     if (adaptiveClicked) {
         c.adaptive = !c.adaptive;
         writeIni(a);
-        a.status = c.adaptive ? "Adaptive is on." : "Adaptive is off.";
-        if (c.adaptive && !fov) a.status += " It needs Foveate SSAO and water.";
     }
     divider(inner);
     if (switchRow("##ssaoborder", "Show mask in headset",
@@ -1317,7 +1296,6 @@ void pageEffects(App& a, float width) {
                   c.ssaoShowBorder, inner, layerOn)) {
         c.ssaoShowBorder = !c.ssaoShowBorder;
         writeIni(a);
-        a.status = c.ssaoShowBorder ? "Your headset now shows where the effects soften." : "Lines hidden in the headset.";
     }
     endCard(card);
     layerNotice(a);
@@ -1384,7 +1362,6 @@ void pageOverlay(App& a, float width) {
                   inner, layerOn)) {
         c.panelShow = !c.panelShow;
         writeIni(a);
-        a.status = c.panelShow ? "The overlay shows in your headset." : "The overlay is hidden.";
     }
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
@@ -1431,7 +1408,6 @@ void pagePacing(App& a, float width) {
         c.pacingReturnNow = !c.pacingReturnNow;
         if (c.pacingReturnNow) c.pacingMaxWaitAuto = true;
         writeIni(a);
-        a.status = c.pacingReturnNow ? "BitXR times the frames." : "The headset's software times the frames, as usual.";
     }
     softText("DCS can stutter in VR even when the frame rate is steady. It waits for the headset's software to say when "
              "to start each frame, and that signal doesn't always come at even intervals. BitXR can time the frames "
@@ -1458,7 +1434,6 @@ void pagePacingDebug(App& a, float width) {
                   "Times every frame and writes a summary to the log every 10 seconds.", c.pacingOn, inner, layerOn)) {
         c.pacingOn = !c.pacingOn;
         writeIni(a);
-        a.status = c.pacingOn ? "Measuring frame pacing." : "Frame pacing is no longer measured.";
     }
     divider(inner);
     if (switchRow("##pacingnow", "Return from xrWaitFrame immediately",
@@ -1468,7 +1443,6 @@ void pagePacingDebug(App& a, float width) {
                   c.pacingReturnNow, inner, layerOn)) {
         c.pacingReturnNow = !c.pacingReturnNow;
         writeIni(a);
-        a.status = c.pacingReturnNow ? "DCS no longer waits for the headset's go-ahead." : "DCS waits for the headset as usual.";
     }
     // Greyed out, not hidden, while the switch above is off.
     divider(inner);
@@ -1479,7 +1453,6 @@ void pagePacingDebug(App& a, float width) {
                   c.pacingMaxWaitAuto, inner, layerOn && c.pacingReturnNow)) {
         c.pacingMaxWaitAuto = !c.pacingMaxWaitAuto;
         writeIni(a);
-        a.status = c.pacingMaxWaitAuto ? "BitXR picks the wait." : "The wait is the one you set.";
     }
     if (c.pacingReturnNow && c.pacingMaxWaitAuto) {
         // The slider follows the wait BitXR picked.
@@ -1506,7 +1479,6 @@ void pagePacingDebug(App& a, float width) {
                   c.pacingRecord, inner, layerOn && c.pacingOn)) {
         c.pacingRecord = !c.pacingRecord;
         writeIni(a);
-        a.status = c.pacingRecord ? "Recording every frame." : "Recording stopped.";
     }
     divider(inner);
     if (switchRow("##pacingtrace", "Trace DCS's OpenXR calls",
@@ -1516,7 +1488,6 @@ void pagePacingDebug(App& a, float width) {
                   c.pacingTrace, inner, layerOn)) {
         c.pacingTrace = !c.pacingTrace;
         writeIni(a);
-        a.status = c.pacingTrace ? "Tracing DCS's OpenXR calls." : "Tracing stopped.";
     }
     divider(inner);
     if (switchRow("##pacinglive", "Show live stats",
@@ -1525,7 +1496,6 @@ void pagePacingDebug(App& a, float width) {
                   c.pacingLive, inner, layerOn && c.pacingOn)) {
         c.pacingLive = !c.pacingLive;
         writeIni(a);
-        a.status = c.pacingLive ? "Live stats on." : "Live stats off.";
     }
     if (c.pacingOn && c.pacingLive) {
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() - S(10));  // closer to the switch's description
@@ -1761,9 +1731,6 @@ void pagePtt(App& a, float width) {
                   "aircraft below.", c.ptt, inner, layerOn)) {
         c.ptt = !c.ptt;
         writeIni(a);
-        a.status = !c.ptt  ? "Push-to-talk is off."
-                   : a.dcs ? "Push-to-talk is on. If nothing shows here in VR, restart DCS."
-                           : "Push-to-talk is on. Start DCS to use it.";
     }
     divider(inner);
     {
@@ -1812,7 +1779,6 @@ void pagePtt(App& a, float width) {
         if (toggle("##pttaircraft", onHere, layerOn && flying)) {
             c.pttAircraft[profile] = !onHere;
             writeIni(a);
-            a.status = std::string("Push-to-talk is ") + (onHere ? "off" : "on") + " in the " + profile + ".";
         }
         ImGui::SetCursorScreenPos(after);
         ImGui::Dummy(ImVec2(0, 0));
@@ -1839,7 +1805,6 @@ void pagePtt(App& a, float width) {
               pressed ? kPeach : kGrey, pressed ? rgb(255, 255, 255) : kGreyText, bw);
         if (keyPicker("##pttkey", c.pttKey, kPttKeys, ImVec2(p.x + inner - kw, p.y + S(4)), kw, layerOn)) {
             writeIni(a);
-            a.status = "Set push-to-talk in SRS to " + c.pttKey + " as well.";
         }
         ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(4) + kh)));
         ImGui::Dummy(ImVec2(0, 0));
@@ -1979,15 +1944,14 @@ void drawFrame(App& a) {
         ImGui::PopStyleColor();
     }
 
-    // Content above the bottom bar (scrolls if the window is too small).
-    float barH = S(70);
+    // The page (scrolls if the window is too small).
     float contentX = navW + S(18), contentW = io.DisplaySize.x - contentX - S(18);
     float w = contentW - S(4);
     a.help = a.helpNext;
     a.helpNext = nullptr;
     float top = S(16);
     ImGui::SetCursorPos(ImVec2(contentX, top));
-    ImGui::BeginChild("content", ImVec2(contentW + S(12), std::max(S(60), io.DisplaySize.y - barH - S(12) - top)),
+    ImGui::BeginChild("content", ImVec2(contentW + S(12), std::max(S(60), io.DisplaySize.y - top)),
                       ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     if (a.page == Page::kHome)
         pageHome(a, w);
@@ -2006,44 +1970,6 @@ void drawFrame(App& a) {
     else
         pageAbout(a, w);
     ImGui::EndChild();
-
-    // Bottom bar.
-    ImVec2 b0(contentX, io.DisplaySize.y - barH);
-    ImVec2 b1(contentX + w, io.DisplaySize.y - S(14));  // same right edge as the cards
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(ImVec2(b0.x + S(1), b0.y + S(3)), ImVec2(b1.x + S(1), b1.y + S(3)), shadow(), S(kCardR));
-    dl->AddRectFilled(b0, b1, kCard, S(kCardR));
-    dl->AddRect(b0, b1, kCardEdge, S(kCardR));
-    ImGui::SetCursorScreenPos(ImVec2(b0.x + padX(), b0.y + (b1.y - b0.y - 2 * ImGui::GetTextLineHeightWithSpacing()) * 0.5f + S(2)));
-    ImGui::BeginGroup();
-    ImGui::PushFont(g_bodyBold);
-    ImGui::TextUnformatted(a.statusTitle.c_str());
-    ImGui::PopFont();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
-    ImGui::TextUnformatted(a.status.c_str());
-    ImGui::PopStyleColor();
-    ImGui::EndGroup();
-    // Reset the selected mask's shape (Foveation page only).
-    bool canReset = a.page == Page::kFoveation && !isDefaultMask(a.cfg) && a.reg.found && a.reg.enabled;
-    if (a.page == Page::kFoveation) {
-        const char* label = "Reset to defaults";
-        ImGui::PushFont(g_bodyBold);
-        ImVec2 ts = ImGui::CalcTextSize(label);
-        float bh = S(42), bw = ts.x + S(44);
-        ImVec2 bp(b1.x - S(18) - bw, b0.y + (b1.y - b0.y - bh) * 0.5f);
-        ImGui::SetCursorScreenPos(bp);
-        ImGui::InvisibleButton("reset", ImVec2(bw, bh));
-        bool hov = canReset && ImGui::IsItemHovered();
-        dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh), canReset ? (hov ? kPeachHot : kPeach) : kGrey, S(kCtrlR));
-        dl->AddText(ImVec2(bp.x + S(22), bp.y + (bh - ts.y) * 0.5f), canReset ? rgb(255, 255, 255) : kGreyText, label);
-        ImGui::PopFont();
-        if (canReset && ImGui::IsItemClicked()) {
-            resetMask(a.cfg);
-            writeIni(a);
-            a.statusTitle = "Defaults restored";
-            a.status = "The rings are back to BitXR's defaults.";
-        }
-    }
     ImGui::End();
 }
 
