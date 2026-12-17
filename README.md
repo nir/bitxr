@@ -18,10 +18,10 @@ graphics settings.
 &nbsp;
 
 <p float="left" align="center">
-    <a href="https://github.com/user-attachments/assets/87148a6c-12a4-402d-8fa6-2cfd2d95b1d5"><img alt="Spitfire over Normandy, BitXR off: 84 fps" width="400" src="https://github.com/user-attachments/assets/87148a6c-12a4-402d-8fa6-2cfd2d95b1d5" /></a>
-    <a href="https://github.com/user-attachments/assets/48cfb946-c77e-4a4d-8ad4-d9f98c6b4852"><img alt="Spitfire over Normandy, BitXR on: 106 fps" width="400" src="https://github.com/user-attachments/assets/48cfb946-c77e-4a4d-8ad4-d9f98c6b4852" /></a>
+    <a href="https://github.com/user-attachments/assets/996b9cbc-7fb4-45da-976c-7a86cf65a114"><img alt="Spitfire over Normandy, BitXR off: 63 fps" width="400" src="https://github.com/user-attachments/assets/996b9cbc-7fb4-45da-976c-7a86cf65a114" /></a>
+    <a href="https://github.com/user-attachments/assets/b6294612-e9ca-4d9c-af98-1df2cabfeb45"><img alt="Spitfire over Normandy, BitXR on: 72 fps" width="400" src="https://github.com/user-attachments/assets/b6294612-e9ca-4d9c-af98-1df2cabfeb45" /></a>
     <br>
-    <sub>Same flight, same view: 84 fps with BitXR off (left), 106 fps with BitXR on (right). Click to zoom.</sub>
+    <sub>Same view on a 72 Hz headset. Without foveated rendering (left): 63 fps at 98% GPU load. With foveated rendering (right): a full 72 fps at 91%, and GPU headroom to spare. Click to zoom.</sub>
 </p>
 
 ## What you need
