@@ -215,7 +215,8 @@ size=1
 ; wait set by hand. BitXR.exe's Install and Update keep this one.
 debug=0
 ; The next four are for the wait BitXR picks by itself.
-; The longest it may get, in ms. A longer wait means less delay between your
+; The longest it may get, in ms, at 72 Hz. At a higher refresh rate it is shorter
+; by as much as a refresh is: 10 ms become 8 at 90 Hz and 6 at 120 Hz. A longer wait means less delay between your
 ; controls and the picture, but leaves DCS less of each frame for its own work.
 ; 0 to 20.
 auto_max_ms=10

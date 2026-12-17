@@ -2208,6 +2208,52 @@ int main(int argc, char** argv) {
         std::atomic<int> ahead{1};
         std::atomic<int> drawMs{4};
         std::atomic<int> workMs{2};             // the waiting thread's own work in each frame
+        // Every 5th frame gives the GPU this many ms more to do ([pacing] max_wait_auto
+        // makes room for such frames, late_room.h).
+        std::atomic<int> gpuHitMs{0};
+        ComPtr<ID3D11ComputeShader> busyCs;
+        ComPtr<ID3D11UnorderedAccessView> busyUav;
+        double busyPerMs = 0;  // dispatches
+        {
+            const char* src = "RWBuffer<float> o : register(u0); [numthreads(32,32,1)] void cs(uint3 i : SV_DispatchThreadID) {"
+                              " float x = i.x; [loop] for (int k = 0; k < 3000; k++) x = sin(x + i.y); o[i.x % 64] = x; }";
+            ComPtr<ID3DBlob> blob;
+            ComPtr<ID3DBlob> errors;
+            if (FAILED(D3DCompile(src, strlen(src), nullptr, nullptr, nullptr, "cs", "cs_5_0", 0, 0, &blob, &errors))) {
+                printf("FAIL: loop: compute shader: %s\n", errors ? (const char*)errors->GetBufferPointer() : "?");
+                return 1;
+            }
+            g_device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &busyCs);
+            D3D11_BUFFER_DESC bd{64 * 4, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS};
+            ComPtr<ID3D11Buffer> buf;
+            g_device->CreateBuffer(&bd, nullptr, &buf);
+            D3D11_UNORDERED_ACCESS_VIEW_DESC vd{DXGI_FORMAT_R32_FLOAT, D3D11_UAV_DIMENSION_BUFFER};
+            vd.Buffer.NumElements = 64;
+            g_device->CreateUnorderedAccessView(buf.Get(), &vd, &busyUav);
+        }
+        auto gpuBusy = [&](int dispatches) {
+            g_ctx->CSSetShader(busyCs.Get(), nullptr, 0);
+            g_ctx->CSSetUnorderedAccessViews(0, 1, busyUav.GetAddressOf(), nullptr);
+            for (int i = 0; i < dispatches; i++) g_ctx->Dispatch(1, 1, 1);
+            g_ctx->Flush();
+        };
+        {   // How much of that is a millisecond on this GPU.
+            D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT};
+            ComPtr<ID3D11Query> q;
+            g_device->CreateQuery(&qd, &q);
+            auto time = [&](int dispatches) {
+                const auto t = std::chrono::steady_clock::now();
+                gpuBusy(dispatches);
+                g_ctx->End(q.Get());
+                while (g_ctx->GetData(q.Get(), nullptr, 0, 0) == S_FALSE) YieldProcessor();
+                return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+            };
+            int n = 1;
+            time(1);
+            while (n < (1 << 20) && time(n) < 10) n *= 2;
+            busyPerMs = n / time(n);
+            printf("loop: %.2f dispatches take the GPU 1 ms\n", busyPerMs);
+        }
         std::atomic<int> hitMs{0}, hitEvery{0};  // now and then it calls xrWaitFrame that much later
         std::atomic<int> waitJumps{0};  // the wait changed by more than 3 ms from one frame to the next
         std::atomic<int> starts{0}, unevenStarts{0}, unevenShown{0};
@@ -2225,6 +2271,7 @@ int main(int argc, char** argv) {
                 XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
                 if (XR_FAILED(xrBeginFrame(session, &fbi))) failed++;
                 Sleep(drawMs);
+                if (const int ms = gpuHitMs; ms && ended % 5 == 0) gpuBusy(std::max(1, int(ms * busyPerMs)));
                 XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
                 fei.displayTime = display;
                 if (XR_FAILED(xrEndFrame(session, &fei))) failed++;
@@ -2293,7 +2340,7 @@ int main(int argc, char** argv) {
             }
             const double fps = (ended - from) * 1000.0 / ms;
             printf("loop %-34s %.1f fps\n", what, fps);
-            CHECK(fps < 78, "loop: faster than the headset (%s)", what);
+            CHECK(fps < 1.08e9 / g_periodNs, "loop: faster than the headset (%s)", what);
             CHECK(fps > least, "loop: too slow (%s)", what);
         };
         set("shifts", 1);
@@ -2437,6 +2484,34 @@ int main(int argc, char** argv) {
         drawMs = 4;  // and back, with no climb from the bottom
         runFor(5500, "auto wait, in time again", 60);
         CHECK(avgWait(1000, "auto wait, in time again", 68) > 5, "loop: the auto wait didn't come back after an overload");
+        // The GPU finishes some frames 7 ms late: frames still come and start on
+        // time, but the wait makes room. And back once that is over.
+        set("auto_climb_ms", 2);
+        runFor(5000, "auto wait, at its most", 65);
+        const double most = avgWait(1000, "auto wait, at its most", 68);
+        gpuHitMs = 7;
+        runFor(4500, "auto wait, GPU late", 65);
+        const double roomy = avgWait(1500, "auto wait, GPU late", 68);
+        gpuHitMs = 0;
+        CHECK(roomy > 0.5 && roomy < most - 3, "loop: no room for late GPU frames (%.1f ms, %.1f before)", roomy, most);
+        runFor(13000, "auto wait, GPU in time again", 65);
+        const double again = avgWait(1000, "auto wait, GPU in time again", 68);
+        CHECK(again > most - 1.5, "loop: the wait didn't come back after late GPU frames (%.1f ms, %.1f before)", again, most);
+        // A higher refresh rate: the longest wait shrinks with it.
+        for (const int hz : {90, 120}) {
+            g_periodNs = 1000000000 / hz;
+            drawMs = 3;
+            workMs = 1;
+            runFor(6000, hz == 90 ? "auto wait, 90 Hz" : "auto wait, 120 Hz", hz * 0.85);
+            const double w = avgWait(1500, "auto wait, higher rate", hz * 0.93);
+            const double top = 10 * 72.0 / hz;
+            CHECK(w > top * 0.5 && w < top + 0.6, "loop: the auto wait is %.1f ms at %d Hz, at most %.1f allowed", w, hz, top);
+        }
+        g_periodNs = 13888889;
+        drawMs = 4;
+        workMs = 2;
+        set("auto_climb_ms", 0.5);
+        runFor(1500, "72 Hz again", 50);
         set("max_wait_auto", 0);
         set("return_immediately", 0);
         g_rtSteady = false;

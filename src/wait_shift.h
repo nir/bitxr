@@ -37,6 +37,9 @@
 //   With [pacing] max_wait_auto=1 BitXR picks that wait (autoStep): it climbs
 // until frames start unevenly in two checks in a row, falls a little, remembers
 // that limit, and tries more again only after a while.
+//   When the GPU finishes frames later than usual, Auto's wait gives way to them
+// (late_room.h). Its longest wait is for 72 Hz, and shorter at a higher refresh
+// rate by as much as a refresh is.
 //
 // 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
 // shift that takes a frame or so: until the runtime has everything it needs to
@@ -44,6 +47,7 @@
 //
 // A summary goes to the log every 10 seconds while the shift isn't 0.
 
+#include <d3d11.h>
 #include <openxr/openxr.h>
 
 #include <atomic>
@@ -52,6 +56,8 @@
 #include <functional>
 #include <mutex>
 #include <string>
+
+#include "late_room.h"
 
 namespace bitxr {
 
@@ -69,7 +75,7 @@ public:
     void setMaxWait(float ms, bool automatic);  // with setImmediate; ms clamped to 0..10
     // For the automatic wait: falls to this share of itself, climbs this many ms
     // every 2 s, and tries more than the last limit after this many seconds.
-    // Never longer than maxMs.
+    // Never longer than maxMs at 72 Hz, less at a higher rate (top()).
     void setAuto(float fall, float climbMs, float retrySec, float maxMs);
     // The longest wait now in force, for the settings app; < 0: no limit (the runtime decides).
     float maxWaitNow() const;
@@ -89,6 +95,8 @@ public:
     };
     // Is the frame now being handed in one that went through the worker?
     bool endingEarlyFrame();
+    // At the app's xrEndFrame, first: notes when the GPU is done with the frame.
+    void markGpu(ID3D11DeviceContext* context);
     // Before the runtime's xrEndFrame. beforeBlocking runs if this has to wait.
     End beforeEnd(BeginFn next, const std::function<void()>& beforeBlocking);
     // After the runtime's xrEndFrame (or instead of it, for a dropped frame).
@@ -112,6 +120,10 @@ private:
     void autoReset();                                                               // m_mutex held
     int64_t beat(int64_t called);  // when to let the app go (QPC); m_mutex held
     void watchOverload(int64_t called);  // m_mutex held
+    void gpuDone(uint64_t frame, int64_t qpc);
+    void addSlack(uint64_t frame);  // m_mutex held
+    void setPeriod();               // from m_last; m_mutex held
+    float top() const { return m_autoMax.load(std::memory_order_relaxed) * m_scale.load(std::memory_order_relaxed); }
     double level() const;          // the usual wait until the beat, ms; m_mutex held
     bool isEarly(uint64_t frame) const { return m_early[frame % 16] == frame; }
 
@@ -121,6 +133,8 @@ private:
     std::atomic<bool> m_auto{false};
     std::atomic<float> m_autoWait{0};  // picked by autoStep
     std::atomic<float> m_fall{0.9f}, m_climb{0.5f}, m_retrySec{60}, m_autoMax{10};
+    std::atomic<float> m_scale{1};  // the headset's refresh / 72 Hz's, at most 1
+    std::atomic<float> m_room{0};   // what Auto gives up of top() for frames the GPU finishes late
     int64_t m_freq = 0;
 
     std::mutex m_mutex;
@@ -162,8 +176,18 @@ private:
     Given m_given[16];
 
     AutoWaitShared* m_shm = nullptr;  // pacing_shared.h
+    // Each frame's display time and when the GPU was done with it, by number % 16.
+    struct Done {
+        uint64_t frame = 0;
+        int64_t display = 0, qpc = 0;
+    };
+    Done m_done[16];
+    LateRoom m_lateRoom;
+    int m_hz = 72;
+    int m_gpuN = 0;  // for the log: frames measured
+    double m_gpuLate = 0;
     // autoFrame: the frames since the last step (about 2 s).
-    static constexpr int kAutoFrames = 144;
+    static constexpr int kAutoFrames = 480;
     float m_spare[kAutoFrames] = {};
     int m_spareN = 0, m_lateEnds = 0, m_missed = 0, m_uneven = 0, m_led = 0, m_short = 0;
     int m_badRow = 0, m_goodRow = 0;         // steps in a row with and without trouble
@@ -183,7 +207,7 @@ private:
     double m_spareAvg = 5;   // time in hand at xrEndFrame, over the last 8 frames or so
     // Overload: the app's calls fall behind the headset's refresh. No wait until
     // the app has kept up for a while again.
-    static constexpr int kSlips = 72;
+    static constexpr int kSlips = 240;  // m_hz of them are used: the last second
     float m_slips[kSlips] = {};  // how much later than one refresh each of the last calls came, in refreshes
     int m_slipAt = 0;
     int64_t m_lastCall = 0, m_overloadEnd = 0;

@@ -805,6 +805,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
         out.layers = withPanel.data();
         out.layerCount = (uint32_t)withPanel.size();
     }
+    WaitShift::get().markGpu(context);
     WaitShift::End end = WaitShift::get().beforeEnd(g.next.BeginFrame, [&] {
         if (context) context->Flush();
     });

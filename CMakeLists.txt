@@ -77,6 +77,7 @@ add_library(bitxr SHARED
   src/pacing.cpp
   src/pacing_record.cpp
   src/wait_shift.cpp
+  src/gpu_done.cpp
   src/display_shift.cpp
   src/call_trace.cpp
   src/dump.cpp
