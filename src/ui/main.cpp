@@ -1181,8 +1181,8 @@ void pageFoveation(App& a, float width) {
                     "instruments.",
                     "##cy", &c.vrsCenterY, -25.0f, 25.0f, "%.0f\xC2\xB0", inner, layerOn);
     ch |= sliderRow(a, "Horizontal offset",
-                    "Horizontal offset: moves the mask left (negative) or right, the same way in both eyes. Use it if the "
-                    "rings don't look centred in your headset.",
+                    "Horizontal offset: moves the mask left (negative) or right. Use it if the rings look off-centre, for "
+                    "example because the facial interface sits unevenly on your face.",
                     "##cx", &c.vrsCenterX, -15.0f, 15.0f, "%.0f\xC2\xB0", inner, layerOn);
     ch |= sliderRow(a, "Instrument panel distance",
                     "Instrument panel distance: set it to how far away your instrument panel is, so it looks equally "
