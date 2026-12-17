@@ -42,14 +42,14 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
     const bool doubleWide = kind == kMaskPair;
     const int T = kTile;
     int eyeW = doubleWide ? w / 2 : w;
-    // Rings are angles (degrees) from the ring centre, a direction center_y degrees
-    // up from straight ahead. They don't depend on the runtime's FOV or resolution,
+    // Rings are angles (degrees) from the ring centre, a direction center_x degrees
+    // right of and center_y degrees up from straight ahead, the same in both eyes. They don't depend on the runtime's FOV or resolution,
     // so cropping the view (e.g. VD's FOV tangents) leaves them where they are.
     constexpr float kDeg = 3.14159265f / 180.0f;
-    const float cyT = std::tan(cfg.vrsCenterY * kDeg);
+    const float cxT = std::tan(cfg.vrsCenterX * kDeg), cyT = std::tan(cfg.vrsCenterY * kDeg);
     const float cosInner = std::cos(cfg.vrsInner * kDeg), cosOuter = std::cos(cfg.vrsOuter * kDeg);
     const float cosEdge = std::cos(cfg.vrsEdge * kDeg);
-    const float cn = 1.0f / std::sqrt(1.0f + cyT * cyT);  // normalises the centre direction (0, cyT, 1)
+    const float cn = 1.0f / std::sqrt(1.0f + cxT * cxT + cyT * cyT);  // normalises the centre direction (cxT, cyT, 1)
     float margin = 0.5f * g.ipd / cfg.vrsNear;
     for (int ty = 0; ty < th; ty++)
         for (int tx = 0; tx < tw; tx++) {
@@ -60,11 +60,12 @@ void fillBinocular(const Config& cfg, const MaskGeometry& g, std::vector<uint8_t
             float dirX = t[0] + (x / eyeW) * (t[1] - t[0]);
             float dirY = t[2] - (y / h) * (t[2] - t[3]);
             float s = eye == 0 ? 1.0f : -1.0f;  // +: towards the nose
-            float a = s * dirX;
+            float a = s * (dirX - cxT);
             a -= std::clamp(a, 0.0f, margin);
             float dx = s * a, dy = dirY - cyT;  // for radial: the direction away from the centre
             // Cosine of the angle between this (nose-shifted) direction and the centre.
-            float c = (dirY * cyT + 1.0f) * cn / std::sqrt(a * a + dirY * dirY + 1.0f);
+            float vx = cxT + dx;
+            float c = (vx * cxT + dirY * cyT + 1.0f) * cn / std::sqrt(vx * vx + dirY * dirY + 1.0f);
             uint8_t rate = ringRate(cfg.vrsInnerRate, dx, dy, false);
             if (c <= cosEdge && cfg.vrsEdge < 90.0f)
                 rate = ringRate(cfg.vrsEdgeRate, dx, dy, true);

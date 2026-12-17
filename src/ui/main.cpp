@@ -658,6 +658,7 @@ void writeIni(App& a) {
     put(L"outer_deg", c.vrsOuter, disk.vrsOuter, "%.0f");
     put(L"edge_deg", c.vrsEdge, disk.vrsEdge, "%.0f");
     put(L"center_y_deg", c.vrsCenterY, disk.vrsCenterY, "%.0f");
+    put(L"center_x_deg", c.vrsCenterX, disk.vrsCenterX, "%.0f");
     put(L"near", c.vrsNear, disk.vrsNear, "%.2f");
     if (c.vrsMid != disk.vrsMid) writeKey(sec, L"mid_rate", toString(c.vrsMid));
     if (c.vrsFar != disk.vrsFar) writeKey(sec, L"far_rate", toString(c.vrsFar));
@@ -706,6 +707,7 @@ void resetMask(Config& c) {
     c.vrsMid = d.vrsMid;
     c.vrsFar = d.vrsFar;
     c.vrsCenterY = d.vrsCenterY;
+    c.vrsCenterX = d.vrsCenterX;
     c.vrsNear = d.vrsNear;
 }
 
@@ -714,7 +716,7 @@ bool isDefaultMask(const Config& c) {
     resetMask(d);
     auto eq = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
     return eq(c.vrsInner, d.vrsInner) && eq(c.vrsOuter, d.vrsOuter) && eq(c.vrsEdge, d.vrsEdge) && c.vrsMid == d.vrsMid && c.vrsFar == d.vrsFar &&
-           eq(c.vrsCenterY, d.vrsCenterY) && eq(c.vrsNear, d.vrsNear);
+           eq(c.vrsCenterX, d.vrsCenterX) && eq(c.vrsCenterY, d.vrsCenterY) && eq(c.vrsNear, d.vrsNear);
 }
 
 void poll(App& a) {
@@ -747,7 +749,7 @@ void updatePreview(App& a) {
     const Config& c = a.cfg;
     char key[256];
     snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %.3f %d %d %.3f %.3f %.4f %f", eyeW, eyeH,
-             (int)c.vrs, c.vrsInner, c.vrsOuter, c.vrsEdge, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterY, c.vrsNear,
+             (int)c.vrs, c.vrsInner, c.vrsOuter, c.vrsEdge, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterX, c.vrsCenterY, c.vrsNear,
              geo.ipd, geo.tan[0][0]);
     if (key == a.previewKey && a.previewSrv) return;
     a.previewKey = key;
@@ -1178,6 +1180,10 @@ void pageFoveation(App& a, float width) {
                     "Vertical offset: moves the mask down (negative) or up. Most pilots look slightly down at their "
                     "instruments.",
                     "##cy", &c.vrsCenterY, -25.0f, 25.0f, "%.0f\xC2\xB0", inner, layerOn);
+    ch |= sliderRow(a, "Horizontal offset",
+                    "Horizontal offset: moves the mask left (negative) or right, the same way in both eyes. Use it if the "
+                    "rings don't look centred in your headset.",
+                    "##cx", &c.vrsCenterX, -15.0f, 15.0f, "%.0f\xC2\xB0", inner, layerOn);
     ch |= sliderRow(a, "Instrument panel distance",
                     "Instrument panel distance: set it to how far away your instrument panel is, so it looks equally "
                     "sharp in both eyes. Lower widens the full detail area toward the nose.",
@@ -1188,6 +1194,7 @@ void pageFoveation(App& a, float width) {
         c.vrsOuter = std::round(c.vrsOuter);
         c.vrsEdge = std::round(c.vrsEdge);
         c.vrsCenterY = std::round(c.vrsCenterY);
+        c.vrsCenterX = std::round(c.vrsCenterX);
         a.pending = true;
     }
     {

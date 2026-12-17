@@ -276,7 +276,7 @@ void Vrs::configure(const Config& cfg) {
     std::lock_guard lock(m_mutex);
     bool shape = cfg.vrsInner != m_cfg.vrsInner || cfg.vrsOuter != m_cfg.vrsOuter || cfg.vrsMid != m_cfg.vrsMid ||
                  cfg.vrsEdge != m_cfg.vrsEdge || cfg.vrsEdgeRate != m_cfg.vrsEdgeRate ||
-                 cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterY != m_cfg.vrsCenterY ||
+                 cfg.vrsFar != m_cfg.vrsFar || cfg.vrsCenterX != m_cfg.vrsCenterX || cfg.vrsCenterY != m_cfg.vrsCenterY ||
                  cfg.vrsNear != m_cfg.vrsNear || cfg.fxMid != m_cfg.fxMid || cfg.fxFar != m_cfg.fxFar ||
                  cfg.fxEdgeRate != m_cfg.fxEdgeRate || cfg.fxPerfInner != m_cfg.fxPerfInner ||
                  cfg.fxPerfMid != m_cfg.fxPerfMid || cfg.fxPerfFar != m_cfg.fxPerfFar ||

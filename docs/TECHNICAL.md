@@ -302,7 +302,7 @@ else stays in the ini.
   card holds a preview of both eyes with a colour legend, a **Show mask
   in headset** switch (`vrs_debug`, the rate tint in the headset, live) and sliders for
   `[mask.binocular]`: **Full detail** (`inner_deg`), **VRS x2**
-  (`outer_deg`), **VRS x4** (`edge_deg`), **Vertical offset** (`center_y_deg`)
+  (`outer_deg`), **VRS x4** (`edge_deg`), **Vertical offset** (`center_y_deg`), **Horizontal offset** (`center_x_deg`)
   and **Instrument panel distance** (`near`). The rates stay in the ini. It uses
   your headset's field of view from the log once DCS has run with BitXR, Quest 3
   values until then. **Reset to defaults** puts the mask back to BitXR's
@@ -361,6 +361,7 @@ The mask's shape is in `[mask.binocular]`:
 | `edge_deg`, `edge_rate` | `40`, `4x4` | Third ring: beyond `edge_deg`, `edge_rate`. 90 = off. |
 | `mid_rate`, `far_rate` | `1x2`, `2x2` | `1x1`, `radial`, `1x2` (full horizontal, half vertical), `2x1`, `2x2`, `4x2`, `2x4` or `4x4` (radial in the far ring means 4x2/2x4/4x4). |
 | `center_y_deg` | `-13` | Ring centre, degrees above straight ahead (negative = below). -45 to 45. |
+| `center_x_deg` | `0` | Ring centre, degrees right of straight ahead (negative = left), the same way in both eyes. -45 to 45. |
 | `near` | `0.35` | Nearest distance in metres that gets the same rate in both eyes. Smaller = wider full-rate region towards the nose. 0.2 to 100. |
 
 SSAO and water are in `[effects]` (all live):

@@ -123,6 +123,7 @@ Config loadConfig() {
     cfg.vrsEdge = degKey(L"edge_deg", L"edge_deg", 1.0f, 40.0f);
     cfg.vrsEdgeRate = parseRing(maskKey(L"edge_rate", "4x4"), VrsRing::k4x4);
     cfg.vrsCenterY = degKey(L"center_y_deg", L"center_y", 2 * 0.922f, -13.0f);
+    cfg.vrsCenterX = (float)atof(readString(file, L"center_x_deg", "0", L"mask.binocular").c_str());
     cfg.vrsNear = (float)atof(maskKey(L"near", "0.35").c_str());
     cfg.vrsRequireDepth = readString(file, L"vrs_require_depth", "1") != "0";
     cfg.vrsArrayTargets = readString(file, L"vrs_array_targets", "1") != "0";
@@ -235,14 +236,15 @@ Config loadConfig() {
     cfg.vrsEdge = std::clamp(cfg.vrsEdge, cfg.vrsOuter, 90.0f);
     cfg.vrsDebugAlpha = std::clamp(cfg.vrsDebugAlpha, 0.01f, 1.0f);
     cfg.vrsCenterY = std::clamp(cfg.vrsCenterY, -45.0f, 45.0f);
+    cfg.vrsCenterX = std::isfinite(cfg.vrsCenterX) ? std::clamp(cfg.vrsCenterX, -45.0f, 45.0f) : 0.0f;
     cfg.downsampleScale = std::clamp(cfg.downsampleScale, 0.25f, 1.0f);
     cfg.vrsNear = std::clamp(cfg.vrsNear, 0.2f, 100.0f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
     logf("config: vrs=%d inner=%.1fdeg outer=%.1fdeg mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
-         "center_y=%.1fdeg near=%.2f",
+         "center_x=%.1fdeg center_y=%.1fdeg near=%.2f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,
-         cfg.vrsDebugAlpha, cfg.vrsCenterY, cfg.vrsNear);
+         cfg.vrsDebugAlpha, cfg.vrsCenterX, cfg.vrsCenterY, cfg.vrsNear);
     {
         std::string skip;
         for (auto& s : cfg.vrsSkip) skip += (skip.empty() ? "" : ",") + s;

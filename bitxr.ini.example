@@ -114,6 +114,9 @@ far_rate=2x2
 edge_deg=40
 edge_rate=4x4
 center_y_deg=-13
+; The same to the side: degrees right of straight ahead (negative = left), the
+; same way in both eyes, for rings that don't look centred in the headset.
+center_x_deg=0
 ; Nearest distance (metres) that matches in both eyes. Cockpit dials are
 ; around 0.35-0.8 m; smaller = more full-rate area towards the nose.
 near=0.35

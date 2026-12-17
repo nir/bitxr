@@ -33,6 +33,7 @@ struct Config {
     VrsRing vrsEdgeRate = VrsRing::k4x4;
     // Ring centre: degrees up from straight ahead (negative = down).
     float vrsCenterY = -13.0f;
+    float vrsCenterX = 0.0f;  // degrees right of straight ahead, the same in both eyes
     // Only apply to render targets that have a depth buffer bound (skips most
     // post-processing and UI passes).
     bool vrsRequireDepth = true;

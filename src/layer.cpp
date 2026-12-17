@@ -415,9 +415,9 @@ void applyLiveConfig(const Config& n) {
     }
     logf("config: live now stats_interval_sec=%.1f", c.statsIntervalSec);
     logf("config: live now vrs=%d inner=%.1fdeg outer=%.1fdeg mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
-         "center_y=%.1fdeg near=%.2f",
+         "center_x=%.1fdeg center_y=%.1fdeg near=%.2f",
          c.vrs, c.vrsInner, c.vrsOuter, toString(c.vrsMid), toString(c.vrsFar), c.vrsRequireDepth, c.vrsArrayTargets, c.vrsDebug,
-         c.vrsDebugAlpha, c.vrsCenterY, c.vrsNear);
+         c.vrsDebugAlpha, c.vrsCenterX, c.vrsCenterY, c.vrsNear);
     logf("config: live now ssao_foveate=%d ssao_off=%d water_foveate=%d water_off=%d sslr_off=%d show_border=%d adaptive=%d", c.ssaoFoveate,
          c.ssaoOff, c.xFoveate, c.xOff, c.sslrOff, c.ssaoShowBorder, c.adaptive);
 }
