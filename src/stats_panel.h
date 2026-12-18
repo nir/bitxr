@@ -2,7 +2,8 @@
 // The stats panel ([panel]): a small board of numbers that floats in the
 // headset, for judging what a setting saves without another tool. Frame rate,
 // GPU load, frame times, and what BitXR is doing right now. The numbers roll on
-// when a setting changes; they never start over.
+// when a setting changes; they never start over. With [panel] memory=1 it is
+// taller and also says how full the memory is.
 //
 // It is an OpenXR quad layer of its own, submitted on top of the app's layers
 // and fixed to the head: nothing is drawn into the app's images, so foveation
@@ -26,6 +27,7 @@
 
 #include "config.h"
 #include "head_quad.h"
+#include "mem_info.h"
 
 namespace bitxr {
 
@@ -57,9 +59,9 @@ public:
     void shutdown();     // stops the worker
 
 private:
-    static constexpr int kW = 500, kH = 336;
+    static constexpr int kW = 500, kH = 336, kTallH = 418;  // kTallH: with the memory lines
     struct Text {  // what the worker draws
-        bool haveLoad = false, warm = false;
+        bool haveLoad = false, warm = false, memory = false;
         double fps = 0, load = 0, frame[3] = {};  // frame: p50, p95, max
         Status st;
     };
@@ -69,9 +71,12 @@ private:
     };
     void clear();  // forgets what was measured
     void worker();
-    void draw(const Text& t, std::vector<uint32_t>& px);
+    struct Swapping {  // on the DCS line
+        double mbs = 0, strength = 0;  // strength: 1 = full colour, fading to 0 = not there
+    };
+    void draw(const Text& t, const MemInfo::Reading& mem, const Swapping& swap, std::vector<uint32_t>& px);  // kW x kTallH, clear below
 
-    bool m_on = false;
+    bool m_on = false, m_memory = false;
     float m_xDeg = -14, m_yDeg = 4, m_scale = 1;
 
     std::deque<float> m_frames;  // ms, the last kFrames
@@ -79,7 +84,7 @@ private:
     int64_t m_lastEnd = 0, m_freq = 1;
     uint64_t m_lastStatus = 0, m_lastText = 0;
 
-    HeadQuad m_quad{"panel", kW, kH};
+    HeadQuad m_quad{"panel", kW, kTallH};
 
     // Worker.
     std::thread m_thread;
@@ -88,6 +93,7 @@ private:
     bool m_stop = false, m_haveText = false, m_havePx = false;
     Text m_text;
     std::vector<uint32_t> m_px;  // RGBA, premultiplied
+    int m_pxH = kH;              // the rows of m_px that count
 };
 
 }  // namespace bitxr

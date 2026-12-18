@@ -202,18 +202,21 @@ const XrCompositionLayerBaseHeader* HeadQuad::at(float xDeg, float yDeg, float w
     if (!m_haveImage) return nullptr;
     // On a sphere around the head, turned to face it.
     const float rad = 3.14159265f / 180.0f;
-    const float yaw = -xDeg * rad, pitch = yDeg * rad;
+    const int h = m_shownH ? m_shownH : m_h;
+    // A taller picture grows downward: yDeg is the middle of one m_anchorH tall.
+    const float down = m_anchorH ? widthM * float(h - m_anchorH) / float(2 * m_w) / kDistance : 0.0f;
+    const float yaw = -xDeg * rad, pitch = yDeg * rad - down;
     const float cy = std::cos(yaw / 2), sy = std::sin(yaw / 2), cp = std::cos(pitch / 2), sp = std::sin(pitch / 2);
     m_quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     m_quad.space = m_space;
     m_quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
     m_quad.subImage.swapchain = m_chain;
-    m_quad.subImage.imageRect = {{0, 0}, {m_w, m_h}};
+    m_quad.subImage.imageRect = {{0, 0}, {m_w, h}};
     m_quad.subImage.imageArrayIndex = 0;
     m_quad.pose.orientation = {cy * sp, sy * cp, -sy * sp, cy * cp};
     m_quad.pose.position = {-std::sin(yaw) * std::cos(pitch) * kDistance, std::sin(pitch) * kDistance,
                             -std::cos(yaw) * std::cos(pitch) * kDistance};
-    m_quad.size = {widthM, widthM * float(m_h) / float(m_w)};
+    m_quad.size = {widthM, widthM * float(h) / float(m_w)};
     return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&m_quad);
 }
 

@@ -47,12 +47,15 @@ public:
     bool ready() const { return m_haveImage; }
     bool pending() const { return m_acquired >= 0; }  // upload() again: the image wasn't free yet
     bool upload(ID3D11DeviceContext* imm, std::vector<uint32_t>& px);  // true once the picture is in
+    // Shows only the picture's top h rows. Taller than anchorH, it grows downward.
+    void setShown(int h, int anchorH) { m_shownH = h, m_anchorH = anchorH; }
     // xDeg right and yDeg up from straight ahead, turned to face the head.
     const XrCompositionLayerBaseHeader* at(float xDeg, float yDeg, float widthM);
 
 private:
     const char* m_name;
     const int m_w, m_h;
+    int m_shownH = 0, m_anchorH = 0;  // 0 = all of it, centred
     XrInstance m_instance = XR_NULL_HANDLE;
     PFN_xrGetInstanceProcAddr m_gipa = nullptr;
     XrSession m_session = XR_NULL_HANDLE;

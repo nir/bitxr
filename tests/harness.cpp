@@ -2634,6 +2634,53 @@ int main(int argc, char** argv) {
             CHECK((px[0] >> 24) == 0, "panel: its corner isn't clear");
             writeBmp(outDir + "\\panel.bmp", px, pw, 0, 0, pw, ph);
         }
+        // The memory lines: the same swapchain, more of it shown, and the top edge stays.
+        if (g_lastQuads.size() == 1) {
+            const XrCompositionLayerQuad was = g_lastQuads[0];
+            CHECK(was.subImage.imageRect.extent.height == 336, "panel: %d rows shown, not 336", was.subImage.imageRect.extent.height);
+            iniVrs = false;
+            SetEnvironmentVariableA("BITXR_FAKE_SWAP", "888");
+            writeIni(0, 0, false, "[panel]\nshow=1\nmemory=1\n");
+            for (int i = 0; i < 70; i++) {
+                run(100);
+                if (g_lastQuads.size() != 1) break;
+            }
+            CHECK(g_lastQuads.size() == 1, "panel: gone with the memory lines");
+            if (g_lastQuads.size() == 1) {
+                const XrCompositionLayerQuad& q = g_lastQuads[0];
+                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 418,
+                      "panel: %d rows shown with the memory lines, not 418", q.subImage.imageRect.extent.height);
+                auto top = [](const XrCompositionLayerQuad& p) {
+                    return std::asin(p.pose.position.y / 1.2f) + p.size.height / 2 / 1.2f;
+                };
+                CHECK(std::fabs(top(q) - top(was)) < 0.005f, "panel: its top moved by %.3f rad", top(q) - top(was));
+                // The brightest pixel where "Swapping" is: full, half gone while it fades, then nothing.
+                auto swapping = [&](const char* bmp) {
+                    auto* chain = (FakeSwapchain*)g_lastQuads.at(0).subImage.swapchain;
+                    const uint32_t last = (chain->next + (uint32_t)chain->images.size() - 1) % (uint32_t)chain->images.size();
+                    int pw, ph, red = 0;
+                    auto px = readback(chain->images[last].Get(), 0, pw, ph);
+                    for (int y = 325; y < 355; y++)
+                        for (int x = 250; x < pw - 10; x++) red = std::max(red, int(px[(size_t)y * pw + x] & 255));
+                    writeBmp(outDir + "\\" + bmp, px, pw, 0, 0, pw, ph);
+                    return red;
+                };
+                const int full = swapping("panel_memory.bmp");
+                SetEnvironmentVariableA("BITXR_FAKE_SWAP", "0");
+                run(8000);
+                const int fading = swapping("panel_fading.bmp");
+                run(4500);
+                const int gone = swapping("panel_swap_over.bmp");
+                printf("panel: swapping %d, fading %d, gone %d\n", full, fading, gone);
+                CHECK(full > 240 && fading < full - 40 && fading > gone + 20 && gone < 40, "panel: swapping doesn't show and fade");
+            }
+            SetEnvironmentVariableA("BITXR_FAKE_SWAP", nullptr);
+            iniVrs = true;
+            writeIni(0, 0, false, "[panel]\nshow=1\n");
+            run(2500);
+            CHECK(g_lastQuads.size() == 1 && g_lastQuads[0].subImage.imageRect.extent.height == 336,
+                  "panel: still tall without the memory lines");
+        }
         // Switching settings or moving the panel must not make it blink: the
         // same swapchain, with numbers in it, on every frame.
         if (g_lastQuads.size() == 1) {

@@ -192,15 +192,16 @@ Config loadConfig() {
     cfg.adaptive = readString(file, L"adaptive", "1", L"effects") != "0";
     // Percent of the frame budget.
     cfg.adaptiveOn =
-        std::clamp((float)atof(readString(file, L"adaptive_load_high", "93", L"effects").c_str()), 30.0f, 200.0f) / 100;
-    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "91", L"effects").c_str()) / 100,
+        std::clamp((float)atof(readString(file, L"adaptive_load_high", "94", L"effects").c_str()), 30.0f, 200.0f) / 100;
+    cfg.adaptiveOff = std::clamp((float)atof(readString(file, L"adaptive_load_low", "92", L"effects").c_str()) / 100,
                                  0.2f, cfg.adaptiveOn);
     cfg.adaptiveQuietSec =
         std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);
     cfg.adaptiveSsaoOff = readString(file, L"adaptive_ssao_off", "1", L"effects") != "0";
     cfg.panelShow = readString(file, L"show", "0", L"panel") != "0";
-    cfg.panelXDeg = std::clamp((float)atof(readString(file, L"x_deg", "-14", L"panel").c_str()), -45.0f, 45.0f);
-    cfg.panelYDeg = std::clamp((float)atof(readString(file, L"y_deg", "4", L"panel").c_str()), -45.0f, 45.0f);
+    cfg.panelMemory = readString(file, L"memory", "0", L"panel") != "0";
+    cfg.panelXDeg = std::clamp((float)atof(readString(file, L"x_deg", "-16", L"panel").c_str()), -45.0f, 45.0f);
+    cfg.panelYDeg = std::clamp((float)atof(readString(file, L"y_deg", "2", L"panel").c_str()), -45.0f, 45.0f);
     cfg.panelScale = std::clamp((float)atof(readString(file, L"size", "1", L"panel").c_str()), 0.4f, 3.0f);
     cfg.pacingDebug = readString(file, L"debug", "0", L"pacing") != "0";
     cfg.pacingOn = readString(file, L"on", "0", L"pacing") != "0";
@@ -289,7 +290,7 @@ Config loadConfig() {
     logf("config: pacing on=%d live=%d record=%d trace=%d return_immediately=%d max_wait_ms=%.1f max_wait_auto=%d wait_shift_ms=%.1f display_shift_ms=%.1f", cfg.pacingOn,
          cfg.pacingLive, cfg.pacingRecord, cfg.pacingTrace, cfg.pacingReturnNow, cfg.pacingMaxWaitMs,
          cfg.pacingMaxWaitAuto, cfg.pacingWaitShiftMs, cfg.pacingDisplayShiftMs);
-    logf("config: panel=%d x=%.0fdeg y=%.0fdeg size=%.2f", cfg.panelShow, cfg.panelXDeg, cfg.panelYDeg, cfg.panelScale);
+    logf("config: panel=%d memory=%d x=%.0fdeg y=%.0fdeg size=%.2f", cfg.panelShow, cfg.panelMemory, cfg.panelXDeg, cfg.panelYDeg, cfg.panelScale);
     std::string keys;
     for (int i = 0; i < kKeyActions; i++)
         if (cfg.hotkeys[i].bound()) keys += " " + utf8(kHotkeyIni[i]) + "=" + toString(cfg.hotkeys[i]);

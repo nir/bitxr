@@ -99,8 +99,8 @@ struct Config {
     // above; back up once mean + the step-down's measured saving has
     // stayed below adaptiveOff x the period for adaptiveQuietSec.
     bool adaptive = true;
-    float adaptiveOn = 0.93f;
-    float adaptiveOff = 0.91f;
+    float adaptiveOn = 0.94f;
+    float adaptiveOff = 0.92f;
     float adaptiveQuietSec = 1.0f;
     // Adaptive stage 2 ([effects] adaptive_ssao_off): when the step-down isn't
     // enough (the load, averaged over a second after a second of settling, is
@@ -110,7 +110,8 @@ struct Config {
     // The stats panel in the headset ([panel], live; stats_panel.h). Where it is:
     // degrees right of and above straight ahead; its size, 1 = about 16 degrees wide.
     bool panelShow = false;
-    float panelXDeg = -14.0f, panelYDeg = 4.0f, panelScale = 1.0f;
+    bool panelMemory = false;  // the memory lines too (mem_info.h)
+    float panelXDeg = -16.0f, panelYDeg = 2.0f, panelScale = 1.0f;
 
     // Keyboard shortcuts for the switches (keyboard.ini, live; hotkeys.h).
     Hotkeys hotkeys;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(bitxr VERSION 0.6.5 LANGUAGES C CXX)
+project(bitxr VERSION 0.6.7 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -73,7 +73,7 @@ add_library(bitxr SHARED
   src/vrs.cpp
   src/mask.cpp
   src/vrs_timing.cpp
-  src/stats_panel.cpp src/head_quad.cpp src/key_message.cpp
+  src/stats_panel.cpp src/mem_info.cpp src/head_quad.cpp src/key_message.cpp
   src/pacing.cpp
   src/pacing_record.cpp
   src/wait_shift.cpp

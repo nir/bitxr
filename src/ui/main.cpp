@@ -116,7 +116,8 @@ void applyTheme(const std::wstring& name) {
 }
 
 // Debug tint colours per rate, as in the layer's overlay and mask PNGs.
-const ImU32 kRateColour[7] = {rgb(70, 74, 72),   rgb(64, 96, 230),  rgb(70, 186, 92), rgb(236, 206, 60),
+// By rate: 1x1, 2x1, 1x2, 2x2, 4x2, 2x4, 4x4. 2x1 and 1x2 are both "VRS x2" in the legend.
+const ImU32 kRateColour[7] = {rgb(70, 74, 72),   rgb(70, 186, 92),  rgb(70, 186, 92), rgb(236, 206, 60),
                               rgb(240, 140, 40), rgb(240, 140, 40), rgb(240, 140, 40)};
 
 ImFont *g_body, *g_bodyBold, *g_title, *g_small;
@@ -671,6 +672,7 @@ void writeIni(App& a) {
     if (c.adaptiveSsaoOff != disk.adaptiveSsaoOff)
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
     if (c.panelShow != disk.panelShow) writeKey(L"panel", L"show", c.panelShow ? "1" : "0");
+    if (c.panelMemory != disk.panelMemory) writeKey(L"panel", L"memory", c.panelMemory ? "1" : "0");
     if (std::fabs(c.panelXDeg - disk.panelXDeg) > 1e-4f) writeKey(L"panel", L"x_deg", fmt("%.0f", c.panelXDeg));
     if (std::fabs(c.panelYDeg - disk.panelYDeg) > 1e-4f) writeKey(L"panel", L"y_deg", fmt("%.0f", c.panelYDeg));
     if (std::fabs(c.panelScale - disk.panelScale) > 1e-4f) writeKey(L"panel", L"size", fmt("%.2f", c.panelScale));
@@ -1393,6 +1395,21 @@ void pageOverlay(App& a, float width) {
         c.panelYDeg = std::round(c.panelYDeg);
         a.pending = true;
     }
+    divider(inner);
+    if (switchRow("##panelmem", "Show memory use",
+                  "See whether your PC has enough memory for your DCS settings. Adds three lines to the overlay: RAM for "
+                  "the whole PC, DCS for the game alone, and GPU for the graphics card. Orange means getting full, red "
+                  "means nearly out.",
+                  c.panelMemory, inner, layerOn)) {
+        c.panelMemory = !c.panelMemory;
+        writeIni(a);
+    }
+    leadText(inner, "Reading the DCS line:",
+             "25.3 / 29.7 GB, for example, means the game wants 29.7 GB and has 25.3 GB of it in RAM. A gap is normal. "
+             "Watch the second number: when it nears or passes the RAM in your PC, try lower DCS settings.");
+    leadText(inner, "If you see \"Swapping\":",
+             "your PC is out of RAM, and Windows is using the much slower disk instead. Expect stutters, or even a "
+             "freeze.");
     endCard(card);
     layerNotice(a);
 }

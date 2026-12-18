@@ -171,8 +171,8 @@ show_border=0
 ; on/off" and the GPU load every 10 s; the settings app lights a badge, and
 ; show_border draws its lines orange while stepped down (grey with SSAO off).
 adaptive=1
-adaptive_load_high=93
-adaptive_load_low=91
+adaptive_load_high=94
+adaptive_load_low=92
 adaptive_quiet_sec=1
 ; The rates while stepped down (Performance in the overlay): perf_inner_rate
 ; inside inner_deg, perf_mid_rate out to outer_deg, perf_far_rate out to
@@ -192,10 +192,15 @@ perf_force=0
 [panel]
 ; 1 = show it.
 show=0
+; 1 = also show how full the memory is: the PC's RAM, what DCS holds of it (in
+; RAM / everything it asked for), and the graphics card's. "Swapping" appears
+; while Windows moves memory to disk because RAM ran short, once that is 100 MB
+; or more in half a minute.
+memory=0
 ; Where it is, in degrees from straight ahead: right and up (negative = left,
 ; down). -45 to 45.
-x_deg=-14
-y_deg=4
+x_deg=-16
+y_deg=2
 ; 1 = about 16 degrees wide. 0.4 to 3.
 size=1
 

@@ -13,6 +13,9 @@ namespace {
 constexpr size_t kFrames = 200;      // frame times and the frame rate: the last 200 frames
 constexpr uint64_t kLoadMs = 3000;  // GPU load: the last 3 s
 constexpr uint64_t kStatusMs = 250, kTextMs = 500;
+constexpr uint64_t kMemLogMs = 10000;
+constexpr uint64_t kSwapFadeMs = 5000;  // how long it takes to fade once it is over, so a short burst isn't missed
+constexpr double kSwapShowMB = 100;  // swapping shows once this much was moved out in 30 s
 constexpr float kWidth = 0.328f;  // metres (about 16 degrees)
 
 double pct(std::vector<float>& v, double p) {
@@ -40,6 +43,7 @@ void StatsPanel::configure(const Config& c) {
     m_xDeg = c.panelXDeg;
     m_yDeg = c.panelYDeg;
     m_scale = c.panelScale;
+    m_memory = c.panelMemory;
     if (c.panelShow != m_on) {
         logf("panel: %s", c.panelShow ? "on" : "off");
         m_on = c.panelShow;
@@ -87,6 +91,7 @@ void StatsPanel::onStatus(const Status& st) {
     double sum = 0;
     for (float f : v) sum += f;
     t.warm = v.size() >= 20;
+    t.memory = m_memory;
     t.fps = sum > 0 ? double(v.size()) * 1000.0 / sum : 0;
     t.frame[0] = pct(v, 0.50);
     t.frame[1] = pct(v, 0.95);
@@ -114,6 +119,10 @@ void StatsPanel::onStatus(const Status& st) {
 void StatsPanel::worker() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::vector<uint32_t> px;
+    MemInfo info;
+    Swapping swap;
+    uint64_t swapAt = 0;  // when it last counted as swapping; 0 = not since the lines came on
+    uint64_t lastLog = GetTickCount64();
     for (;;) {
         Text t;
         {
@@ -123,19 +132,42 @@ void StatsPanel::worker() {
             t = m_text;
             m_haveText = false;
         }
-        draw(t, px);
+        MemInfo::Reading mem;
+        if (t.memory) {
+            mem = info.read();
+            const uint64_t now = GetTickCount64();
+            if (mem.swapMB >= kSwapShowMB && mem.swapMBs >= 1) {
+                swapAt = now;
+                swap.mbs = mem.swapMBs;
+            }
+            swap.strength = swapAt ? std::max(0.0, 1.0 - double(now - swapAt) / double(kSwapFadeMs)) : 0;
+            if (now - lastLog >= kMemLogMs) {
+                lastLog = now;
+                logf("memory: RAM %.1f of %.1f GB; DCS %.1f in RAM of %.1f GB; GPU %.1f of %.1f GB; swapping %.1f MB/s, %.0f MB in 30 s",
+                     mem.ramUsed, mem.ramTotal, mem.appInRam, mem.appTotal, mem.gpuUsed, mem.gpuTotal, mem.swapMBs, mem.swapMB);
+            }
+        } else {
+            info.restart();
+            swapAt = 0;
+        }
+        draw(t, mem, swap, px);
         std::lock_guard lock(m_wm);
         m_px.swap(px);
+        m_pxH = t.memory ? kTallH : kH;
         m_havePx = true;
     }
 }
 
-void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
+void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Swapping& swap, std::vector<uint32_t>& px) {
     constexpr COLORREF kInk = Board::kInk, kSoft = RGB(160, 172, 180), kGood = RGB(120, 220, 150),
                        kWarn = RGB(255, 190, 90), kAlert = RGB(255, 120, 110);
-    Board board(kW, kH);
+    Board board(kW, t.memory ? kTallH : kH);
+    auto finish = [&] {
+        board.finish(0, kW, px);
+        px.resize((size_t)kW * kTallH, 0);  // the swapchain's size; HeadQuad shows only the board
+    };
     HDC dc = board.dc();
-    if (!dc) return board.finish(0, kW, px);
+    if (!dc) return finish();
     HFONT big = Board::font(58, FW_SEMIBOLD), mid = Board::font(27, FW_SEMIBOLD), soft = Board::font(23, FW_NORMAL);
     HGDIOBJ oldFont = SelectObject(dc, big);
     auto put = [&](HFONT f, COLORREF c, int x, int y, UINT align, const char* s) {
@@ -193,11 +225,39 @@ void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
     if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
     else strcpy_s(s, "Off");
     line(268, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
-    put(soft, kSoft, 28, 314, TA_LEFT, "BitXR " BITXR_VERSION);
+    if (!t.memory) {
+        put(soft, kSoft, kW - 28, 314, TA_RIGHT, "BitXR " BITXR_VERSION);
+    } else {
+        constexpr int kX = 100;
+        auto pair = [&](int y, const char* name, double used, double total, bool full) {
+            put(soft, kSoft, 28, y, TA_LEFT, name);
+            if (total > 0) snprintf(s, sizeof(s), "%.1f / %.1f GB", used, total);
+            else strcpy_s(s, "-");
+            const double share = total > 0 ? used / total : 0;
+            put(soft, !full ? kInk : total <= 0 ? kSoft : share >= 0.97 ? kAlert : share >= 0.90 ? kWarn : kGood, kX, y,
+                TA_LEFT, s);
+            return kX + widthOf(soft, s);
+        };
+        pair(316, "RAM", mem.ramUsed, mem.ramTotal, true);
+        // A gap between the two is normal, so no colour.
+        const int x = pair(348, "DCS", mem.appInRam, mem.appTotal, false);
+        if (swap.strength > 0) {
+            auto faded = [&](COLORREF c) {  // toward the board's colour, which is see-through
+                auto mix = [&](int from, int to) { return (int)std::lround(from + (to - from) * swap.strength); };
+                return RGB(mix(Board::kBack & 255, c & 255), mix(Board::kBack >> 8 & 255, c >> 8 & 255),
+                           mix(Board::kBack >> 16 & 255, c >> 16 & 255));
+            };
+            put(soft, faded(kSoft), x, 348, TA_LEFT, " - ");
+            snprintf(s, sizeof(s), "Swapping %.0f MB/s", std::min(swap.mbs, 999.0));
+            put(soft, faded(kWarn), x + widthOf(soft, " - "), 348, TA_LEFT, s);
+        }
+        pair(380, "GPU", mem.gpuUsed, mem.gpuTotal, true);
+        put(soft, kSoft, kW - 28, 396, TA_RIGHT, "BitXR " BITXR_VERSION);
+    }
 
     SelectObject(dc, oldFont);
     for (HFONT o : {big, mid, soft}) DeleteObject(o);
-    board.finish(0, kW, px);
+    finish();
 }
 
 // ------------------------------------------------------------ OpenXR
@@ -205,12 +265,13 @@ void StatsPanel::draw(const Text& t, std::vector<uint32_t>& px) {
 const XrCompositionLayerBaseHeader* StatsPanel::layer(XrSession session, ID3D11DeviceContext* imm) {
     if (!m_on || !imm || !m_quad.create(session)) return nullptr;
     std::vector<uint32_t> px;
+    int pxH = kH;
     {
         std::lock_guard lock(m_wm);
-        if (m_havePx || m_quad.pending()) px = m_px;
+        if (m_havePx || m_quad.pending()) px = m_px, pxH = m_pxH;
         m_havePx = false;
     }
-    if (!px.empty()) m_quad.upload(imm, px);
+    if (!px.empty() && m_quad.upload(imm, px)) m_quad.setShown(pxH, kH);
     return m_quad.at(m_xDeg, m_yDeg, kWidth * m_scale);
 }
 
