@@ -13,6 +13,7 @@ namespace bitxr {
 namespace {
 
 constexpr double kGB = 1024.0 * 1024.0 * 1024.0;
+constexpr uint64_t kEvictMs = 2000;
 constexpr uint64_t kSpeedMs = 5000, kVolumeMs = 30000;  // the swapping speed is an average over the first
 
 // Windows' counters since boot (SystemPerformanceInformation). Not documented in
@@ -49,6 +50,7 @@ MemInfo::Reading MemInfo::read() {
     }
     readGpu(r);
     readSwap(r);
+    readBudget(r);
     return r;
 }
 
@@ -67,6 +69,42 @@ void MemInfo::readGpu(Reading& r) {
         return;
     r.gpuTotal = double(info.dedicatedVideoMemory) / kGB;
     r.gpuUsed = double(info.dedicatedVideoMemory - info.curAvailableDedicatedVideoMemory) / kGB;
+
+    const uint64_t now = GetTickCount64();
+    uint64_t evicted = info.dedicatedVideoMemoryEvictionsSize;
+    // BITXR_FAKE_EVICT (MB/s) replaces the count, for tests.
+    char fake[32];
+    if (GetEnvironmentVariableA("BITXR_FAKE_EVICT", fake, sizeof(fake)) > 0)
+        evicted = uint64_t(double(now) / 1000.0 * atof(fake) * 1048576.0);
+    if (!m_evicted.empty() && evicted < m_evicted.back().second) m_evicted.clear();  // a driver restart starts it over
+    m_evicted.emplace_back(now, evicted);
+    while (m_evicted.size() > 2 && now - m_evicted[1].first >= kVolumeMs) m_evicted.pop_front();
+    r.evictMB = double(evicted - m_evicted.front().second) / 1048576.0;
+    size_t i = m_evicted.size() - 1;
+    while (i > 0 && now - m_evicted[i].first < kEvictMs) i--;
+    const uint64_t span = now - m_evicted[i].first;
+    r.evictMBs = span ? double(evicted - m_evicted[i].second) / 1048.576 / double(span) : 0;
+}
+
+void MemInfo::readBudget(Reading& r) {
+    if (!m_adapterTried) {  // the card with the most memory of its own
+        m_adapterTried = true;
+        Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> a;
+        SIZE_T most = 0;
+        for (UINT i = 0; factory->EnumAdapters1(i, a.ReleaseAndGetAddressOf()) == S_OK; i++) {
+            DXGI_ADAPTER_DESC1 d = {};
+            if (SUCCEEDED(a->GetDesc1(&d)) && d.DedicatedVideoMemory > most && SUCCEEDED(a.As(&m_adapter)))
+                most = d.DedicatedVideoMemory;
+        }
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO v = {};
+    if (!m_adapter) return;
+    if (SUCCEEDED(m_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &v))) {
+        r.gpuUse = double(v.CurrentUsage) / kGB;
+        r.gpuBudget = double(v.Budget) / kGB;
+    }
 }
 
 void MemInfo::readSwap(Reading& r) {

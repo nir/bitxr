@@ -59,7 +59,7 @@ public:
     void shutdown();     // stops the worker
 
 private:
-    static constexpr int kW = 500, kH = 336, kTallH = 418;  // kTallH: with the memory lines
+    static constexpr int kW = 500, kH = 336, kTallH = 530;  // kTallH: with the memory lines
     struct Text {  // what the worker draws
         bool haveLoad = false, warm = false, memory = false;
         double fps = 0, load = 0, frame[3] = {};  // frame: p50, p95, max
@@ -71,10 +71,13 @@ private:
     };
     void clear();  // forgets what was measured
     void worker();
-    struct Swapping {  // on the DCS line
+    struct Warning {  // behind a DCS line: memory is being moved out to make room
         double mbs = 0, strength = 0;  // strength: 1 = full colour, fading to 0 = not there
+        uint64_t at = 0;               // when it last counted; 0 = not since the lines came on
+        void update(bool counts, double speed, uint64_t now);
     };
-    void draw(const Text& t, const MemInfo::Reading& mem, const Swapping& swap, std::vector<uint32_t>& px);  // kW x kTallH, clear below
+    void draw(const Text& t, const MemInfo::Reading& mem, const Warning& swap, const Warning& evict,
+              std::vector<uint32_t>& px);  // kW x kTallH, clear below
 
     bool m_on = false, m_memory = false;
     float m_xDeg = -14, m_yDeg = 4, m_scale = 1;

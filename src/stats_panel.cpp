@@ -13,9 +13,10 @@ namespace {
 constexpr size_t kFrames = 200;      // frame times and the frame rate: the last 200 frames
 constexpr uint64_t kLoadMs = 3000;  // GPU load: the last 3 s
 constexpr uint64_t kStatusMs = 250, kTextMs = 500;
-constexpr uint64_t kMemLogMs = 10000;
-constexpr uint64_t kSwapFadeMs = 5000;  // how long it takes to fade once it is over, so a short burst isn't missed
+constexpr uint64_t kMemLogMs = 10000, kMovingLogMs = 2000;
+constexpr uint64_t kWarnFadeMs = 5000;  // how long it takes to fade once it is over, so a short burst isn't missed
 constexpr double kSwapShowMB = 100;  // swapping shows once this much was moved out in 30 s
+constexpr double kEvictShowMBs = 50;  // evicting: from this speed, where slow frames came with it
 constexpr float kWidth = 0.328f;  // metres (about 16 degrees)
 
 double pct(std::vector<float>& v, double p) {
@@ -116,12 +117,16 @@ void StatsPanel::onStatus(const Status& st) {
 
 // ------------------------------------------------------------ drawing (worker)
 
+void StatsPanel::Warning::update(bool counts, double speed, uint64_t now) {
+    if (counts) at = now, mbs = speed;
+    strength = at ? std::max(0.0, 1.0 - double(now - at) / double(kWarnFadeMs)) : 0;
+}
+
 void StatsPanel::worker() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::vector<uint32_t> px;
     MemInfo info;
-    Swapping swap;
-    uint64_t swapAt = 0;  // when it last counted as swapping; 0 = not since the lines came on
+    Warning swap, evict;
     uint64_t lastLog = GetTickCount64();
     for (;;) {
         Text t;
@@ -136,21 +141,20 @@ void StatsPanel::worker() {
         if (t.memory) {
             mem = info.read();
             const uint64_t now = GetTickCount64();
-            if (mem.swapMB >= kSwapShowMB && mem.swapMBs >= 1) {
-                swapAt = now;
-                swap.mbs = mem.swapMBs;
-            }
-            swap.strength = swapAt ? std::max(0.0, 1.0 - double(now - swapAt) / double(kSwapFadeMs)) : 0;
-            if (now - lastLog >= kMemLogMs) {
+            swap.update(mem.swapMB >= kSwapShowMB && mem.swapMBs >= 1, mem.swapMBs, now);
+            evict.update(mem.evictMBs >= kEvictShowMBs, mem.evictMBs, now);
+            // More often while something moves, for comparing with the frame times.
+            if (now - lastLog >= (swap.at == now || evict.at == now ? kMovingLogMs : kMemLogMs)) {
                 lastLog = now;
-                logf("memory: RAM %.1f of %.1f GB; DCS %.1f in RAM of %.1f GB; GPU %.1f of %.1f GB; swapping %.1f MB/s, %.0f MB in 30 s",
-                     mem.ramUsed, mem.ramTotal, mem.appInRam, mem.appTotal, mem.gpuUsed, mem.gpuTotal, mem.swapMBs, mem.swapMB);
+                logf("memory: RAM %.1f of %.1f GB; DCS %.1f in RAM of %.1f GB; GPU %.1f of %.1f GB; swapping %.1f MB/s, %.0f MB in 30 s; DCS uses %.1f of a %.1f GB GPU budget; evicting %.0f MB/s, %.0f MB in 30 s; slowest frame %.1f ms",
+                     mem.ramUsed, mem.ramTotal, mem.appInRam, mem.appTotal, mem.gpuUsed, mem.gpuTotal, mem.swapMBs, mem.swapMB,
+                     mem.gpuUse, mem.gpuBudget, mem.evictMBs, mem.evictMB, t.frame[2]);
             }
         } else {
             info.restart();
-            swapAt = 0;
+            swap = evict = {};
         }
-        draw(t, mem, swap, px);
+        draw(t, mem, swap, evict, px);
         std::lock_guard lock(m_wm);
         m_px.swap(px);
         m_pxH = t.memory ? kTallH : kH;
@@ -158,10 +162,12 @@ void StatsPanel::worker() {
     }
 }
 
-void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Swapping& swap, std::vector<uint32_t>& px) {
+void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning& swap, const Warning& evict,
+                      std::vector<uint32_t>& px) {
     constexpr COLORREF kInk = Board::kInk, kSoft = RGB(160, 172, 180), kGood = RGB(120, 220, 150),
                        kWarn = RGB(255, 190, 90), kAlert = RGB(255, 120, 110);
-    Board board(kW, t.memory ? kTallH : kH);
+    const int height = t.memory ? kTallH : kH;
+    Board board(kW, height);
     auto finish = [&] {
         board.finish(0, kW, px);
         px.resize((size_t)kW * kTallH, 0);  // the swapchain's size; HeadQuad shows only the board
@@ -225,9 +231,8 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Swapping
     if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
     else strcpy_s(s, "Off");
     line(268, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
-    if (!t.memory) {
-        put(soft, kSoft, kW - 28, 314, TA_RIGHT, "BitXR " BITXR_VERSION);
-    } else {
+    put(soft, kSoft, kW - 28, height - 22, TA_RIGHT, "BitXR " BITXR_VERSION);
+    if (t.memory) {
         constexpr int kX = 100;
         auto pair = [&](int y, const char* name, double used, double total, bool full) {
             put(soft, kSoft, 28, y, TA_LEFT, name);
@@ -238,23 +243,27 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Swapping
                 TA_LEFT, s);
             return kX + widthOf(soft, s);
         };
-        pair(316, "RAM", mem.ramUsed, mem.ramTotal, true);
-        // A gap between the two is normal, so no colour.
-        const int x = pair(348, "DCS", mem.appInRam, mem.appTotal, false);
-        if (swap.strength > 0) {
+        auto warn = [&](int x, int y, const char* what, const Warning& w) {
+            if (w.strength <= 0) return;
             auto faded = [&](COLORREF c) {  // toward the board's colour, which is see-through
-                auto mix = [&](int from, int to) { return (int)std::lround(from + (to - from) * swap.strength); };
+                auto mix = [&](int from, int to) { return (int)std::lround(from + (to - from) * w.strength); };
                 return RGB(mix(Board::kBack & 255, c & 255), mix(Board::kBack >> 8 & 255, c >> 8 & 255),
                            mix(Board::kBack >> 16 & 255, c >> 16 & 255));
             };
-            put(soft, faded(kSoft), x, 348, TA_LEFT, " - ");
-            snprintf(s, sizeof(s), "Swapping %.0f MB/s", std::min(swap.mbs, 999.0));
-            put(soft, faded(kWarn), x + widthOf(soft, " - "), 348, TA_LEFT, s);
-        }
-        pair(380, "GPU", mem.gpuUsed, mem.gpuTotal, true);
-        put(soft, kSoft, kW - 28, 396, TA_RIGHT, "BitXR " BITXR_VERSION);
+            put(soft, faded(kSoft), x, y, TA_LEFT, " - ");
+            snprintf(s, sizeof(s), "%s %.0f MB/s", what, std::min(w.mbs, 999.0));
+            put(soft, faded(kWarn), x + widthOf(soft, " - "), y, TA_LEFT, s);
+        };
+        put(mid, kInk, 28, 316, TA_LEFT, "DCS Memory Use");
+        // In RAM / everything it asked for. A gap is normal: no colour.
+        warn(pair(348, "RAM", mem.appInRam, mem.appTotal, false), 348, "Swapping", swap);
+        // In use / what Windows wants it to stay under.
+        warn(pair(380, "GPU", mem.gpuUse, mem.gpuBudget, true), 380, "Evicting", evict);
+        put(mid, kInk, 28, 428, TA_LEFT, "System Physical Memory");
+        pair(460, "RAM", mem.ramUsed, mem.ramTotal, true);
+        // The card is nearly always almost full, as unused memory stays on it: no colour.
+        pair(492, "GPU", mem.gpuUsed, mem.gpuTotal, false);
     }
-
     SelectObject(dc, oldFont);
     for (HFONT o : {big, mid, soft}) DeleteObject(o);
     finish();

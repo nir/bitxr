@@ -192,10 +192,12 @@ perf_force=0
 [panel]
 ; 1 = show it.
 show=0
-; 1 = also show how full the memory is: the PC's RAM, what DCS holds of it (in
-; RAM / everything it asked for), and the graphics card's. "Swapping" appears
-; while Windows moves memory to disk because RAM ran short, once that is 100 MB
-; or more in half a minute.
+; 1 = also show how full the memory is. For the PC: its RAM and the graphics
+; card's memory. For DCS: RAM (in RAM / everything it asked for) and the graphics
+; card (in use / what Windows wants it to stay under). "Swapping" appears while
+; Windows moves memory to disk because RAM ran short, once that is 100 MB or more
+; in half a minute. "Evicting" appears while 50 MB/s or more is moved off the
+; graphics card to make room.
 memory=0
 ; Where it is, in degrees from straight ahead: right and up (negative = left,
 ; down). -45 to 45.

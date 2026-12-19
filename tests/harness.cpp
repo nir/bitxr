@@ -2630,7 +2630,7 @@ int main(int argc, char** argv) {
             int bright = 0, board = 0;
             for (uint32_t v : px) bright += (v >> 24) == 255, board += (v >> 24) == 204;
             printf("panel: %dx%d, %d opaque text pixels, %d board pixels\n", pw, ph, bright, board);
-            CHECK(bright > 2000 && board > pw * ph / 2, "panel: its picture is empty");
+            CHECK(bright > 2000 && board > pw * 336 / 2, "panel: its picture is empty");
             CHECK((px[0] >> 24) == 0, "panel: its corner isn't clear");
             writeBmp(outDir + "\\panel.bmp", px, pw, 0, 0, pw, ph);
         }
@@ -2640,6 +2640,7 @@ int main(int argc, char** argv) {
             CHECK(was.subImage.imageRect.extent.height == 336, "panel: %d rows shown, not 336", was.subImage.imageRect.extent.height);
             iniVrs = false;
             SetEnvironmentVariableA("BITXR_FAKE_SWAP", "888");
+            SetEnvironmentVariableA("BITXR_FAKE_EVICT", "234");
             writeIni(0, 0, false, "[panel]\nshow=1\nmemory=1\n");
             for (int i = 0; i < 70; i++) {
                 run(100);
@@ -2648,33 +2649,36 @@ int main(int argc, char** argv) {
             CHECK(g_lastQuads.size() == 1, "panel: gone with the memory lines");
             if (g_lastQuads.size() == 1) {
                 const XrCompositionLayerQuad& q = g_lastQuads[0];
-                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 418,
-                      "panel: %d rows shown with the memory lines, not 418", q.subImage.imageRect.extent.height);
+                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 530,
+                      "panel: %d rows shown with the memory lines, not 530", q.subImage.imageRect.extent.height);
                 auto top = [](const XrCompositionLayerQuad& p) {
                     return std::asin(p.pose.position.y / 1.2f) + p.size.height / 2 / 1.2f;
                 };
                 CHECK(std::fabs(top(q) - top(was)) < 0.005f, "panel: its top moved by %.3f rad", top(q) - top(was));
-                // The brightest pixel where "Swapping" is: full, half gone while it fades, then nothing.
-                auto swapping = [&](const char* bmp) {
+                // The brightest pixel where a warning is: full, half gone while it fades, then nothing.
+                auto warning = [&](const char* bmp, int baseline) {
                     auto* chain = (FakeSwapchain*)g_lastQuads.at(0).subImage.swapchain;
                     const uint32_t last = (chain->next + (uint32_t)chain->images.size() - 1) % (uint32_t)chain->images.size();
                     int pw, ph, red = 0;
                     auto px = readback(chain->images[last].Get(), 0, pw, ph);
-                    for (int y = 325; y < 355; y++)
+                    for (int y = baseline - 18; y < baseline + 6; y++)
                         for (int x = 250; x < pw - 10; x++) red = std::max(red, int(px[(size_t)y * pw + x] & 255));
                     writeBmp(outDir + "\\" + bmp, px, pw, 0, 0, pw, ph);
                     return red;
                 };
-                const int full = swapping("panel_memory.bmp");
+                const int full = warning("panel_memory.bmp", 348), evicting = warning("panel_memory.bmp", 380);
                 SetEnvironmentVariableA("BITXR_FAKE_SWAP", "0");
+                SetEnvironmentVariableA("BITXR_FAKE_EVICT", "0");
                 run(8000);
-                const int fading = swapping("panel_fading.bmp");
+                const int fading = warning("panel_fading.bmp", 348);
                 run(4500);
-                const int gone = swapping("panel_swap_over.bmp");
-                printf("panel: swapping %d, fading %d, gone %d\n", full, fading, gone);
+                const int gone = warning("panel_swap_over.bmp", 348), evictGone = warning("panel_swap_over.bmp", 380);
+                printf("panel: swapping %d, fading %d, gone %d; evicting %d, gone %d\n", full, fading, gone, evicting, evictGone);
+                CHECK(evicting > 240 && evictGone < 40, "panel: evicting doesn't show and go");
                 CHECK(full > 240 && fading < full - 40 && fading > gone + 20 && gone < 40, "panel: swapping doesn't show and fade");
             }
             SetEnvironmentVariableA("BITXR_FAKE_SWAP", nullptr);
+            SetEnvironmentVariableA("BITXR_FAKE_EVICT", nullptr);
             iniVrs = true;
             writeIni(0, 0, false, "[panel]\nshow=1\n");
             run(2500);

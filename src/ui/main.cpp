@@ -1227,11 +1227,12 @@ bool switchRow(const char* id, const char* title, const char* desc, bool on, flo
     ImGui::PopFont();
     ImGui::PushTextWrapPos(p0.x + inner - sw - gap - ImGui::GetWindowPos().x);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kInkSoft));
-    ImGui::TextWrapped("%s", desc);
+    if (*desc) ImGui::TextWrapped("%s", desc);
     ImGui::PopStyleColor();
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
     ImVec2 end = ImGui::GetCursorScreenPos();
+    end.y = std::max(end.y, p0.y + S(32));  // clear of the switch, without a description
     ImGui::SetCursorScreenPos(ImVec2(p0.x + inner - sw, p0.y + S(2)));
     bool clicked = toggle(id, on, enabled);
     ImGui::SetCursorScreenPos(end);
@@ -1367,13 +1368,11 @@ void pageOverlay(App& a, float width) {
              "off and on and compare the GPU load.");
     const bool layerOn = a.reg.found && a.reg.enabled;
     divider(inner);
-    if (switchRow("##panel", "Show the overlay in the headset", "Takes effect right away, even in flight.", c.panelShow,
+    if (switchRow("##panel", "Show the overlay in the headset", "", c.panelShow,
                   inner, layerOn)) {
         c.panelShow = !c.panelShow;
         writeIni(a);
     }
-    divider(inner);
-    ImGui::Dummy(ImVec2(0, S(4)));
     auto degrees = [](float v, const char* minus, const char* plus) {
         char s[32];
         snprintf(s, sizeof(s), "%.0f\xC2\xB0%s%s", std::fabs(v), std::round(v) == 0 ? "" : " ",
@@ -1397,19 +1396,21 @@ void pageOverlay(App& a, float width) {
     }
     divider(inner);
     if (switchRow("##panelmem", "Show memory use",
-                  "See whether your PC has enough memory for your DCS settings. Adds three lines to the overlay: RAM for "
-                  "the whole PC, DCS for the game alone, and GPU for the graphics card. Orange means getting full, red "
-                  "means nearly out.",
+                  "See whether your PC has enough memory for your DCS settings. The overlay then shows how full your RAM "
+                  "and graphics card are, and how much of each DCS uses. A nearly full graphics card is normal.",
                   c.panelMemory, inner, layerOn)) {
         c.panelMemory = !c.panelMemory;
         writeIni(a);
     }
-    leadText(inner, "Reading the DCS line:",
-             "25.3 / 29.7 GB, for example, means the game wants 29.7 GB and has 25.3 GB of it in RAM. A gap is normal. "
-             "Watch the second number: when it nears or passes the RAM in your PC, try lower DCS settings.");
-    leadText(inner, "If you see \"Swapping\":",
-             "your PC is out of RAM, and Windows is using the much slower disk instead. Expect stutters, or even a "
-             "freeze.");
+    leadText(inner, "DCS RAM:",
+             "24.4 / 31.2 GB, for example, means 24.4 GB is in RAM, out of 31.2 GB the game has asked for. A gap is "
+             "normal. When the second number nears or passes the RAM in your PC, try lower DCS settings.");
+    leadText(inner, "DCS GPU:",
+             "10.3 / 14.9 GB means the game uses 10.3 GB of the 14.9 GB Windows lets it have on the graphics card. When "
+             "the two get close, try lower textures.");
+    leadText(inner, "Swapping and Evicting:",
+             "memory ran short, and data is being moved out to make room: from RAM to disk, or off the graphics card. "
+             "Expect stutters.");
     endCard(card);
     layerNotice(a);
 }
