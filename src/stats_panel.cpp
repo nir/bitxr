@@ -236,7 +236,8 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
         constexpr int kX = 100;
         auto pair = [&](int y, const char* name, double used, double total, bool full) {
             put(soft, kSoft, 28, y, TA_LEFT, name);
-            if (total > 0) snprintf(s, sizeof(s), "%.1f / %.1f GB", used, total);
+            if (total > 0 && used >= 0) snprintf(s, sizeof(s), "%.1f / %.1f GB", used, total);
+            else if (total > 0) snprintf(s, sizeof(s), "- / %.1f GB", total);  // older Windows: DCS's RAM unknown
             else strcpy_s(s, "-");
             const double share = total > 0 ? used / total : 0;
             put(soft, !full ? kInk : total <= 0 ? kSoft : share >= 0.97 ? kAlert : share >= 0.90 ? kWarn : kGood, kX, y,

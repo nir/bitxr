@@ -42,11 +42,18 @@ MemInfo::Reading MemInfo::read() {
         r.ramTotal = double(ms.ullTotalPhys) / kGB;
         r.ramUsed = double(ms.ullTotalPhys - ms.ullAvailPhys) / kGB;
     }
-    PROCESS_MEMORY_COUNTERS_EX pm = {sizeof(pm)};
+    // In RAM: DCS's own memory there, each page once. Not the working set, which counts
+    // a page at every address it is mapped at, and memory shared with other programs
+    // (the graphics driver's too): it can grow past the RAM in the PC. Older Windows
+    // (before 10 22H2 with the 2023-09 update) doesn't know this count: unknown there.
+    PROCESS_MEMORY_COUNTERS_EX2 pm = {sizeof(pm)};
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof(pm))) {
         r.appTotal = double(pm.PrivateUsage) / kGB;
-        // The working set also counts files mapped into memory, so while loading it can pass the total.
-        r.appInRam = std::min(double(pm.WorkingSetSize) / kGB, r.appTotal);
+        r.appInRam = double(pm.PrivateWorkingSetSize) / kGB;
+    } else {
+        PROCESS_MEMORY_COUNTERS_EX old = {sizeof(old)};
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&old), sizeof(old)))
+            r.appTotal = double(old.PrivateUsage) / kGB;
     }
     readGpu(r);
     readSwap(r);
