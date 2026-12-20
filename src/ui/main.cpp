@@ -1267,14 +1267,6 @@ void pageEffects(App& a, float width) {
         c.ssaoFoveate = c.xFoveate = !fov;
         writeIni(a);
     }
-    if (switchRow("##ssaooff", "Turn off SSAO",
-                  "Saves the most GPU time, but the lighting looks noticeably flatter. Works like the SSAO setting in "
-                  "DCS, without leaving the flight.",
-                  c.ssaoOff, inner, layerOn)) {
-        c.ssaoOff = !c.ssaoOff;
-        writeIni(a);
-    }
-    divider(inner);
     // Adaptive, with the live state as a badge after its title: NORMAL (grey),
     // PERFORMANCE (lit, stage 1) or SSAO OFF (red, stage 2; adaptive_ssao_off,
     // ini only).
@@ -1297,6 +1289,14 @@ void pageEffects(App& a, float width) {
     }
     if (adaptiveClicked) {
         c.adaptive = !c.adaptive;
+        writeIni(a);
+    }
+    divider(inner);
+    if (switchRow("##ssaooff", "Turn off SSAO",
+                  "Saves the most GPU time, but the lighting looks noticeably flatter. Works like the SSAO setting in "
+                  "DCS, without leaving the flight.",
+                  c.ssaoOff, inner, layerOn)) {
+        c.ssaoOff = !c.ssaoOff;
         writeIni(a);
     }
     divider(inner);
