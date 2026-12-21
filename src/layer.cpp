@@ -34,6 +34,7 @@
 
 #include "call_trace.h"
 #include "config.h"
+#include "fov.h"
 #include "dump.h"
 #include "gpu.h"
 #include "log.h"
@@ -131,6 +132,10 @@ struct State {
     bool active = false;  // app matched
     // Runtime's recommended per-view size (primary stereo), as the app sees it.
     int recW[2] = {}, recH[2] = {};
+    // [fov]: on for this run (fixed when DCS starts), and the headset's own view as last seen.
+    bool fovOn = false;
+    float headset[2][4] = {};
+    bool headsetKnown = false, headsetSaved = false;
     bool dumpPending = false;  // dump_frame changed: save the next frame
 
     std::unordered_map<XrSession, std::unique_ptr<Session>> sessions;
@@ -162,8 +167,14 @@ const T* findInChain(const void* next, XrStructureType type) {
 
 // ---------------------------------------------------------------- hooks
 
-// Read only: remembers the recommended size (the downsampling target is a
-// fraction of it). The app gets exactly what the runtime says.
+// [fov]: an edge as a tangent (left and down negative).
+float edgeTan(int e, float deg) {
+    const float t = std::tan(deg * 3.14159265f / 180.0f);
+    return e == 0 || e == 3 ? -t : t;
+}
+
+// Remembers the recommended size (the downsampling target is a fraction of it). With
+// [fov], the size shrinks with the view, at the same sharpness.
 XrResult XRAPI_CALL hook_xrEnumerateViewConfigurationViews(XrInstance instance, XrSystemId systemId,
                                                            XrViewConfigurationType type, uint32_t capacity,
                                                            uint32_t* count, XrViewConfigurationView* views) {
@@ -171,6 +182,22 @@ XrResult XRAPI_CALL hook_xrEnumerateViewConfigurationViews(XrInstance instance, 
     if (XR_SUCCEEDED(res) && views && capacity > 0 && type == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
         std::lock_guard lock(g.mutex);
         for (uint32_t i = 0; i < *count && i < capacity && i < 2; i++) {
+            if (g.fovOn && g.headsetKnown) {
+                float t[4], h[4];
+                for (int e = 0; e < 4; e++) {
+                    h[e] = edgeTan(e, g.headset[i][e]);
+                    t[e] = edgeTan(e, fov::edge(g.cfg, g.headset, (int)i, e));
+                }
+                const float sx = (t[1] - t[0]) / (h[1] - h[0]), sy = (t[2] - t[3]) / (h[2] - h[3]);
+                const uint32_t w = views[i].recommendedImageRectWidth, hh = views[i].recommendedImageRectHeight;
+                views[i].recommendedImageRectWidth = std::max(16u, uint32_t(w * sx + 1) & ~1u);
+                views[i].recommendedImageRectHeight = std::max(16u, uint32_t(hh * sy + 1) & ~1u);
+                logf("fov: %s eye's picture %ux%u instead of %ux%u", i ? "right" : "left",
+                     views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight, w, hh);
+            } else if (g.fovOn) {
+                logf("fov: the headset's own view isn't known yet (open the headset setup in the app once): "
+                     "full-size pictures this time");
+            }
             g.recW[i] = (int)views[i].recommendedImageRectWidth;
             g.recH[i] = (int)views[i].recommendedImageRectHeight;
         }
@@ -480,6 +507,31 @@ void fovCenter(const XrFovf& f, float& cx, float& cy) {
 XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo* info, XrViewState* state,
                                        uint32_t capacity, uint32_t* count, XrView* views) {
     XrResult res = g.next.LocateViews(session, info, state, capacity, count, views);
+    // [fov]: DCS gets its own four edges per eye; the headset's own view is saved for the
+    // picture size at the next start.
+    if (g.fovOn && XR_SUCCEEDED(res) && views && capacity >= 2 && *count >= 2 &&
+        info->viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
+        float seen[2][4];
+        for (int i = 0; i < 2; i++) {
+            const XrFovf& f = views[i].fov;
+            const float k = 180.0f / 3.14159265f;
+            seen[i][0] = -f.angleLeft * k, seen[i][1] = f.angleRight * k, seen[i][2] = f.angleUp * k,
+            seen[i][3] = -f.angleDown * k;
+        }
+        if (!g.headsetSaved) {
+            std::lock_guard lock(g.mutex);
+            g.headsetSaved = true;
+            fov::writeHeadsetView(seen);
+            logf("fov: the headset's view: left eye %.1f/%.1f/%.1f/%.1f, right eye %.1f/%.1f/%.1f/%.1f degrees", seen[0][0],
+                 seen[0][1], seen[0][2], seen[0][3], seen[1][0], seen[1][1], seen[1][2], seen[1][3]);
+        }
+        for (int i = 0; i < 2; i++) {
+            XrFovf& f = views[i].fov;
+            const float k = 3.14159265f / 180.0f;
+            f.angleLeft = -fov::edge(g.cfg, seen, i, 0) * k, f.angleRight = fov::edge(g.cfg, seen, i, 1) * k;
+            f.angleUp = fov::edge(g.cfg, seen, i, 2) * k, f.angleDown = -fov::edge(g.cfg, seen, i, 3) * k;
+        }
+    }
     if (XR_SUCCEEDED(res) && views && capacity >= 2 && Pacing::get().on()) {
         std::lock_guard lock(g.mutex);
         Pacing::get().onLocate(info->displayTime);
@@ -957,6 +1009,12 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     logf("BitXR %s attached to %s (app \"%s\", engine \"%s\")", BITXR_VERSION, exe.c_str(), app.c_str(),
          info->applicationInfo.engineName);
     g.cfg = loadConfig();  // again, now that the log file is open
+    g.fovOn = g.cfg.fovOn;
+    g.headsetKnown = g.fovOn && fov::readHeadsetView(g.headset);
+    if (g.fovOn)
+        for (int i = 0; i < 2; i++)
+            logf("fov: %s eye's edges for DCS: left %.0f, right %.0f, up %.0f, down %.0f degrees (0 = the headset's)",
+                 i ? "right" : "left", g.cfg.fovEdge[i][0], g.cfg.fovEdge[i][1], g.cfg.fovEdge[i][2], g.cfg.fovEdge[i][3]);
 
     bool ok = true;
 #define BITXR_NEXT(fn)                                                                                    \

@@ -68,7 +68,7 @@ configure_file(src/ui/bitxr_ui_version.rc2.in ${CMAKE_CURRENT_BINARY_DIR}/bitxr_
 add_library(bitxr SHARED
   src/layer.cpp
   src/gpu.cpp
-  src/config.cpp src/hotkeys.cpp
+  src/config.cpp src/hotkeys.cpp src/fov.cpp
   src/log.cpp
   src/vrs.cpp
   src/mask.cpp
@@ -107,9 +107,10 @@ FetchContent_MakeAvailable(imgui)
 add_executable(bitxr_ui WIN32
   src/ui/main.cpp
   src/ui/install.cpp
+  src/ui/vrsetup.cpp
   src/ui/bitxr_ui.rc
   src/ui/bitxr.manifest  # merged into the one the linker makes
-  src/config.cpp src/hotkeys.cpp
+  src/config.cpp src/hotkeys.cpp src/fov.cpp
   src/log.cpp
   src/mask.cpp
   ${imgui_SOURCE_DIR}/imgui.cpp
@@ -119,7 +120,7 @@ add_executable(bitxr_ui WIN32
   ${imgui_SOURCE_DIR}/imgui_demo.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
-target_include_directories(bitxr_ui PRIVATE src ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends
+target_include_directories(bitxr_ui PRIVATE src ${OPENXR_INCLUDE_DIR} ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends
   ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(bitxr_ui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS
   BITXR_VERSION="${PROJECT_VERSION}")

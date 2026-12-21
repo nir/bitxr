@@ -31,6 +31,10 @@ struct Config {
     // that are hardly seen in the headset).
     float vrsEdge = 40.0f;
     VrsRing vrsEdgeRate = VrsRing::k4x4;
+    // [fov] (fov.h): the view DCS draws, per eye: left, right, up, down edges in degrees from
+    // straight ahead; 0 is the headset's own edge. Read when DCS starts.
+    bool fovOn = false;
+    float fovEdge[2][4] = {};
     // Ring centre: degrees up from straight ahead (negative = down).
     float vrsCenterY = -13.0f;
     float vrsCenterX = 0.0f;  // degrees right of straight ahead, the same in both eyes

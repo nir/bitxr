@@ -198,6 +198,13 @@ Config loadConfig() {
     cfg.adaptiveQuietSec =
         std::clamp((float)atof(readString(file, L"adaptive_quiet_sec", "1", L"effects").c_str()), 0.1f, 30.0f);
     cfg.adaptiveSsaoOff = readString(file, L"adaptive_ssao_off", "1", L"effects") != "0";
+    cfg.fovOn = readString(file, L"on", "0", L"fov") != "0";
+    for (int e = 0; e < 2; e++)
+        for (int k = 0; k < 4; k++) {
+            static const wchar_t* keys[2][4] = {{L"left_eye_left", L"left_eye_right", L"left_eye_up", L"left_eye_down"},
+                                                {L"right_eye_left", L"right_eye_right", L"right_eye_up", L"right_eye_down"}};
+            cfg.fovEdge[e][k] = std::clamp((float)atof(readString(file, keys[e][k], "0", L"fov").c_str()), 0.0f, 89.0f);
+        }
     cfg.panelShow = readString(file, L"show", "0", L"panel") != "0";
     cfg.panelMemory = readString(file, L"memory", "0", L"panel") != "0";
     cfg.panelXDeg = std::clamp((float)atof(readString(file, L"x_deg", "-16", L"panel").c_str()), -45.0f, 45.0f);
@@ -269,6 +276,9 @@ Config loadConfig() {
     cfg.vrsNear = std::clamp(cfg.vrsNear, 0.2f, 100.0f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
+    logf("config: fov on=%d left eye %.0f/%.0f/%.0f/%.0f right eye %.0f/%.0f/%.0f/%.0f (left/right/up/down, 0 = headset's)",
+         cfg.fovOn, cfg.fovEdge[0][0], cfg.fovEdge[0][1], cfg.fovEdge[0][2], cfg.fovEdge[0][3], cfg.fovEdge[1][0],
+         cfg.fovEdge[1][1], cfg.fovEdge[1][2], cfg.fovEdge[1][3]);
     logf("config: vrs=%d inner=%.1fdeg outer=%.1fdeg mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
          "center_x=%.1fdeg center_y=%.1fdeg near=%.2f",
          cfg.vrs, cfg.vrsInner, cfg.vrsOuter, toString(cfg.vrsMid), toString(cfg.vrsFar), cfg.vrsRequireDepth, cfg.vrsArrayTargets, cfg.vrsDebug,

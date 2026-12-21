@@ -9,7 +9,7 @@
 //
 // Test overrides: BITXR_CONFIG (ini path), BITXR_LOG (log path),
 // BITXR_UI_REGKEY (registry key under HKCU). Command line:
-//   bitxr_ui.exe [--page home|geometry|ssao|ptt|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
+//   bitxr_ui.exe [--page home|geometry|view|ssao|ptt|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
 
 #include <windows.h>
 #include <d3d11.h>
@@ -38,6 +38,8 @@
 #include "../pacing_shared.h"
 #include "../ptt_shared.h"
 #include "install.h"
+#include "vrsetup.h"
+#include "fov.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -286,6 +288,7 @@ struct LogState {
     float ipd = 0.063f;
     bool performance = false;  // [effects] adaptive stepped down right now
     bool ssaoSkip = false;     // [effects] adaptive stage 2: SSAO off right now
+    bool fovTaken = false;     // [fov] in use in this run
 };
 
 LogState readLog() {
@@ -308,6 +311,7 @@ LogState readLog() {
             const char* at = strstr(body, "attached to ");
             if (at) {
                 s.attached = true;
+                s.fovTaken = false;
                 s.performance = false;
                 s.ssaoSkip = false;
                 s.app = std::string(at + 12);
@@ -335,6 +339,8 @@ LogState readLog() {
             // "off (...)" / "on (...)"; not "off saves ...".
             if (strncmp(body + 23, "off (", 5) == 0) s.ssaoSkip = true;
             else if (strncmp(body + 23, "on (", 4) == 0) s.ssaoSkip = false;
+        } else if (strncmp(body, "fov: left eye's edges for DCS", 29) == 0) {
+            s.fovTaken = true;
         } else if (strncmp(body, "first frame: per-eye ", 21) == 0) {
             sscanf(body + 21, "%dx%d", &s.eyeW, &s.eyeH);
         } else if (strncmp(body, "vrs: eye FOV tangents ", 22) == 0) {
@@ -596,7 +602,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kEffects, kPacing, kPtt, kOverlay, kKeys, kAbout };
+enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -671,6 +677,13 @@ void writeIni(App& a) {
     if (c.adaptive != disk.adaptive) writeKey(L"effects", L"adaptive", c.adaptive ? "1" : "0");
     if (c.adaptiveSsaoOff != disk.adaptiveSsaoOff)
         writeKey(L"effects", L"adaptive_ssao_off", c.adaptiveSsaoOff ? "1" : "0");
+    if (c.fovOn != disk.fovOn) writeKey(L"fov", L"on", c.fovOn ? "1" : "0");
+    for (int e = 0; e < 2; e++)
+        for (int k = 0; k < 4; k++)
+            if (std::fabs(c.fovEdge[e][k] - disk.fovEdge[e][k]) > 1e-4f) {
+                const std::string key = std::string(e ? "right_eye_" : "left_eye_") + fov::kEdgeName[k];
+                writeKey(L"fov", std::wstring(key.begin(), key.end()).c_str(), fmt("%.0f", c.fovEdge[e][k]));
+            }
     if (c.panelShow != disk.panelShow) writeKey(L"panel", L"show", c.panelShow ? "1" : "0");
     if (c.panelMemory != disk.panelMemory) writeKey(L"panel", L"memory", c.panelMemory ? "1" : "0");
     if (std::fabs(c.panelXDeg - disk.panelXDeg) > 1e-4f) writeKey(L"panel", L"x_deg", fmt("%.0f", c.panelXDeg));
@@ -1925,6 +1938,125 @@ void navItem(App& a, const char* label, Page page, float width) {
     if (clicked) a.page = page;
 }
 
+// [fov]: the view DCS draws, four edges per eye, set in the headset with DCS closed.
+void pageView(App& a, float width) {
+    Config& c = a.cfg;
+    if (vrsetup::takeFinished() && !c.fovOn) {
+        c.fovOn = true;
+        writeIni(a);
+    }
+    CardScope card = beginCard(width);
+    float inner = width - 2 * padX();
+    ImVec2 t0 = ImGui::GetCursorScreenPos();
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Field of view");
+    float titleH = ImGui::GetItemRectSize().y;
+    ImGui::PopFont();
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    if (labelledSwitch("##fov", "Turn on", c.fovOn, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
+        c.fovOn = !c.fovOn;
+        writeIni(a);
+    }
+    const bool setup = vrsetup::running();
+    if (setup) vrsetup::setEdges(c);
+    softText("Narrows the view DCS draws to what you can actually see through the lenses, edge by edge for each "
+             "eye. DCS then draws a smaller picture, so the GPU has less work; beyond the edges the headset shows "
+             "black. DCS takes the view when it starts, so set it here with DCS closed.");
+    ImGui::Dummy(ImVec2(0, S(6)));
+    {
+        const char* label = setup ? "Close the headset setup" : "Open setup in the headset";
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (button("vrsetup", label, p, layerOn && (setup || !a.dcs), !setup)) {
+            if (setup) vrsetup::stop();
+            else vrsetup::start();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(44)));
+        const std::string st = vrsetup::status();
+        if (a.dcs && !setup)
+            softText("Close DCS first: the setup needs the headset to itself.");
+        else if (setup)
+            softText((st + "\nOne eye at a time, with the other eye closed: move the sliders below until the yellow "
+                           "frame sits just at the edge of what you can see. Then point a controller at the green "
+                           "Done button and pull the trigger.")
+                          .c_str());
+        else
+            softText(((st.empty() || st == "Closed." ? std::string() : st + "\n") +
+                      "Shows a calm, plain scene in the headset with a yellow frame for each eye. Set Virtual "
+                      "Desktop's FOV tangents to 100% first, so the setup sees all the headset can show.")
+                         .c_str());
+        ImGui::Dummy(ImVec2(0, S(6)));
+    }
+    float headset[2][4];
+    const bool known = fov::readHeadsetView(headset);
+    if (!known) {
+        softText("Open the headset setup once: BitXR needs to see the headset's own view before the sliders work.");
+        ImGui::Dummy(ImVec2(0, S(4)));
+    }
+    const bool active = layerOn && known && (c.fovOn || setup);
+    bool ch = false;
+    static const char* names[4] = {"Left edge", "Right edge", "Top edge", "Bottom edge"};
+    static const char* helps[4] = {"Left edge: how far the view reaches to the left of straight ahead, in degrees.",
+                                   "Right edge: how far the view reaches to the right of straight ahead, in degrees.",
+                                   "Top edge: how far the view reaches up from straight ahead, in degrees.",
+                                   "Bottom edge: how far the view reaches down from straight ahead, in degrees."};
+    for (int e = 0; e < 2; e++) {
+        ImGui::Dummy(ImVec2(0, S(4)));
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted(e ? "Right eye" : "Left eye");
+        ImGui::PopFont();
+        for (int k = 0; k < 4; k++) {
+            const float top = known ? std::floor(headset[e][k]) : 80.0f;
+            float v = known ? std::round(fov::edge(c, headset, e, k)) : 80.0f;
+            v = std::min(v, top);
+            char id[16];
+            snprintf(id, sizeof(id), "##fov%d%d", e, k);
+            if (sliderRow(a, names[k], helps[k], id, &v, 10.0f, top, "%.0f\xC2\xB0", inner, active)) {
+                v = std::round(v);
+                c.fovEdge[e][k] = v >= top ? 0.0f : v;  // all the way: the headset's own edge
+                ch = true;
+            }
+        }
+    }
+    if (ch) a.pending = true;
+    {
+        const char* label = "Reset to the headset's";
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        bool any = false;
+        for (auto& eye : c.fovEdge)
+            for (float v : eye) any = any || v > 0;
+        if (button("fovreset", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(4)), active && any, true)) {
+            for (auto& eye : c.fovEdge)
+                for (float& v : eye) v = 0;
+            writeIni(a);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(4) + S(38)));
+        ImGui::Dummy(ImVec2(0, 0));
+    }
+    endCard(card);
+    layerNotice(a);
+    if (layerOn && c.fovOn && a.dcs && a.log.fresh && a.log.attached && !a.log.fovTaken) {
+        // The same box as layerNotice's, for a different reason.
+        const char* title = "The new field of view starts the next time DCS starts";
+        const char* line = "DCS takes its view only when it starts.";
+        ImGui::PushFont(g_bodyBold);
+        ImVec2 ts = ImGui::CalcTextSize(title);
+        ImGui::PopFont();
+        ImVec2 ls = ImGui::CalcTextSize(line);
+        const float padx = S(28), pady = S(20), gap = S(6);
+        ImVec2 size(std::max(ts.x, ls.x) + 2 * padx, ts.y + gap + ls.y + 2 * pady);
+        ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+        ImVec2 p0(wp.x + (ws.x - size.x) * 0.5f, wp.y + (ws.y - size.y) * 0.45f), p1(p0.x + size.x, p0.y + size.y);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(p0.x + S(1), p0.y + S(3)), ImVec2(p1.x + S(1), p1.y + S(3)), shadow(), S(kCardR));
+        dl->AddRectFilled(p0, p1, kCard, S(kCardR));
+        dl->AddRect(p0, p1, kOrange, S(kCardR), 0, S(1.5f));
+        ImGui::PushFont(g_bodyBold);
+        dl->AddText(ImVec2(p0.x + (size.x - ts.x) * 0.5f, p0.y + pady), kInk, title);
+        ImGui::PopFont();
+        dl->AddText(ImVec2(p0.x + (size.x - ls.x) * 0.5f, p0.y + pady + ts.y + gap), kInkSoft, line);
+    }
+}
+
 void drawFrame(App& a) {
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -1945,6 +2077,8 @@ void drawFrame(App& a) {
     navItem(a, "Home", Page::kHome, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Geometry", Page::kFoveation, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Field of view", Page::kView, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Effects", Page::kEffects, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
@@ -1980,6 +2114,8 @@ void drawFrame(App& a) {
                       ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     if (a.page == Page::kHome)
         pageHome(a, w);
+    else if (a.page == Page::kView)
+        pageView(a, w);
     else if (a.page == Page::kFoveation)
         pageFoveation(a, w);
     else if (a.page == Page::kEffects)
@@ -2181,6 +2317,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         if (!wcscmp(argv[i], L"--page") && i + 1 < argc) {
             i++;
             if (!wcscmp(argv[i], L"geometry") || !wcscmp(argv[i], L"foveation")) startPage = Page::kFoveation;
+            if (!wcscmp(argv[i], L"view")) startPage = Page::kView;
             if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
             if (!wcscmp(argv[i], L"overlay")) startPage = Page::kOverlay;
             if (!wcscmp(argv[i], L"keyboard")) startPage = Page::kKeys;
@@ -2372,6 +2509,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
 
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
+    bitxr::vrsetup::shutdown();
     ImGui::DestroyContext();
     DestroyWindow(hwnd);
     return 0;
