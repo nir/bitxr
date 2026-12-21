@@ -19,8 +19,9 @@ bool readHeadsetView(float deg[2][4]) {
     int got = 0;
     int e;
     float v[4];
-    while (fscanf_s(f, "%d %f %f %f %f", &e, &v[0], &v[1], &v[2], &v[3]) == 5)
-        if (e == 0 || e == 1) {
+    char line[256];
+    while (fgets(line, sizeof(line), f))  // the first line is a comment
+        if (sscanf_s(line, "%d %f %f %f %f", &e, &v[0], &v[1], &v[2], &v[3]) == 5 && (e == 0 || e == 1)) {
             for (int k = 0; k < 4; k++) deg[e][k] = v[k];
             got |= 1 << e;
         }

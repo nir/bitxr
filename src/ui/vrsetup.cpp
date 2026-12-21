@@ -177,8 +177,10 @@ struct Params {
     float button[4];
     float label[4];
 };
-constexpr float kButtonY = -0.16f, kButtonR = 0.085f;  // the Done button, below the middle (tangents)
-constexpr float kLabelY = 0.07f, kLabelW = 0.2f, kLabelH = 0.05f;  // the label above it (tangents)
+// Each eye's label and Done button sit off to its own side, so the two eyes' don't overlap.
+constexpr float kSideX = 0.36f;  // tangent, outwards from straight ahead
+constexpr float kButtonY = -0.16f, kButtonR = 0.085f;  // the Done button, below the label (tangents)
+constexpr float kLabelY = 0.07f, kLabelW = 0.2f, kLabelH = 0.05f;  // the label (tangents)
 constexpr int kTextW = 512, kTextH = 128;
 
 // "92° × 88°" in white on black, as one byte per pixel.
@@ -620,7 +622,8 @@ void run() {
                     pointerSeen = true;
                 }
             }
-            onButton = pointerSeen && std::hypot(pointerX, pointerY - kButtonY) < kButtonR;
+            const float bx = eye ? kSideX : -kSideX;
+            onButton = pointerSeen && std::hypot(pointerX - bx, pointerY - kButtonY) < kButtonR;
             if (onButton && trig[hand] && !buttonWas) {
                 if (eye == 0) {
                     eye = 1;
@@ -681,8 +684,9 @@ void run() {
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen && e == eye ? 1.0f : 0.0f;
                 p.pointer[3] = e == eye ? 1.0f : 0.0f;
-                p.button[0] = 0, p.button[1] = kButtonY, p.button[2] = kButtonR, p.button[3] = onButton ? 1.0f : 0.0f;
-                p.label[0] = 0, p.label[1] = kLabelY, p.label[2] = kLabelW, p.label[3] = kLabelH;
+                const float side = e ? kSideX : -kSideX;
+                p.button[0] = side, p.button[1] = kButtonY, p.button[2] = kButtonR, p.button[3] = onButton ? 1.0f : 0.0f;
+                p.label[0] = side, p.label[1] = kLabelY, p.label[2] = kLabelW, p.label[3] = kLabelH;
                 ctx->UpdateSubresource(cb.Get(), 0, nullptr, &p, 0, 0);
                 ID3D11RenderTargetView* rtv = rtvs[e][idx].Get();
                 D3D11_VIEWPORT vp{0, 0, (float)vw[e], (float)vh[e], 0, 1};
