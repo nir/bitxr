@@ -10,7 +10,8 @@ float4 main(float4 pos : SV_Position) : SV_Target
 {
     float2 q = pos.xy;
     float4 d = float4(q.x - rect.x, rect.z - q.x, q.y - rect.y, rect.w - q.y);  // to each edge
-    float4 k = smoothstep(0, 1, saturate(d / max(band, 1e-3)));
+    float4 k = saturate(d / max(band, 1e-3));
+    k = k * (2 - k);  // rises straight from the edge, eases into the full picture
     float f = min(min(k.x, k.y), min(k.z, k.w));
     return float4(f, f, f, 1);
 }

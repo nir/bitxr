@@ -161,7 +161,8 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (smear > 0) {
         float4 to = float4(atan(t.x) - atan(edges.x), atan(edges.y) - atan(t.x), atan(edges.z) - atan(t.y),
                            atan(t.y) - atan(edges.w));
-        float4 k = smoothstep(0, 1, saturate(to / radians(smear)));
+        float4 k = saturate(to / radians(smear));
+        k = k * (2 - k);
         c *= min(min(k.x, k.y), min(k.z, k.w));
     }
     // The panel, floating in the room for both eyes. p is where this pixel's line of sight
