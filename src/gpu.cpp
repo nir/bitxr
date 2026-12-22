@@ -405,9 +405,9 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     m_context->RSSetViewports(1, &vp);
     m_context->RSSetState(m_scissor.Get());
     m_context->PSSetShader(m_smearPs.Get(), nullptr, 0);
-    ID3D11ShaderResourceView* srvs[8];
-    for (int i = 0; i < 4; i++) srvs[i] = m_edgeSrv[eye][i].Get(), srvs[4 + i] = m_lineSrv[eye][i].Get();
-    m_context->PSSetShaderResources(0, 8, srvs);
+    ID3D11ShaderResourceView* srvs[4];
+    for (int i = 0; i < 4; i++) srvs[i] = m_lineSrv[eye][i].Get();
+    m_context->PSSetShaderResources(0, 4, srvs);
     const int ix1 = x0 + r.w, iy1 = y0 + r.h;
     const int ox0 = std::max(x0 - band[0], 0), oy0 = std::max(y0 - band[2], 0);
     const int ox1 = std::min(ix1 + band[1], dstW), oy1 = std::min(iy1 + band[3], dstH);
@@ -417,8 +417,8 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
         m_context->RSSetScissorRects(1, &s);
         m_context->Draw(3, 0);
     }
-    ID3D11ShaderResourceView* none[8] = {};
-    m_context->PSSetShaderResources(0, 8, none);
+    ID3D11ShaderResourceView* none[4] = {};
+    m_context->PSSetShaderResources(0, 4, none);
     m_context->OMSetRenderTargets(0, nullptr, nullptr);
     m_context->RSSetState(m_raster.Get());
 }

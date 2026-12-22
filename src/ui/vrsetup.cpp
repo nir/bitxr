@@ -158,9 +158,8 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (pointer.w > 0.5 && inside > -2 && inside < 1) return float4(1, 1, 0, 1);
     if (inside < 0) {
         if (smear <= 0) return float4(0, 0, 0, 1);
-        // The soft edges, as DCS gets them (smear_ps.hlsl): the colour at the nearest point of
-        // the edge, over the first third turning into that of a blurred line of the edge,
-        // stretched outwards and fading to black across the smear's degrees.
+        // The soft edges, as DCS gets them (smear_ps.hlsl): the colour along the edge, heavily
+        // blurred, stretched outwards and fading to black across the smear's degrees.
         float2 lo = float2(edges.x, edges.w), hi = float2(edges.y, edges.z);
         float2 q = clamp(t, lo, hi);  // the nearest point of the picture
         float2 at = float2(t.x < lo.x ? lo.x : hi.x, t.y < lo.y ? lo.y : hi.y);  // the edges on that side
@@ -174,13 +173,12 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float len = dot(hi - lo, along);
         const int N = 16;
         float wide = max(len / 64 / dot(px, along) / N * 2, 1);  // the taps' spacing, pixels
-        float3 sharp = chartAt(q, gx, gy), soft = 0;
+        float3 soft = 0;
         for (int i = 0; i < N; i++) {
             float2 s = clamp(q + along * len / 32 * ((i + 0.5) / N - 0.5), lo, hi);
             soft += chartAt(s, gx * wide, gy * wide);
         }
-        float3 m = lerp(sharp, soft / N, saturate(k * 3));
-        return float4(m * (1 - smoothstep(0, 1, saturate(k))), 1);
+        return float4(soft / N * (1 - smoothstep(0, 1, saturate(k))), 1);
     }
     // The panel, floating in the room for both eyes. p is where this pixel's line of sight
     // crosses its plane, in metres.
