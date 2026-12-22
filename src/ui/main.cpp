@@ -1961,7 +1961,7 @@ void pageView(App& a, float width) {
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
     const bool layerOn = a.reg.found && a.reg.enabled;
-    if (labelledSwitch("##fov", "Turn on", c.fovOn, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
+    if (labelledSwitch("##fov", "Turn on", c.fovOn, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn && !a.dcs)) {
         c.fovOn = !c.fovOn;
         writeIni(a);
     }
@@ -2012,6 +2012,8 @@ void pageView(App& a, float width) {
         "Bottom edge: how far the view reaches down from straight ahead, in degrees."};
     // Slider k sets left eye edge kL[k] and right eye edge kR[k] (left, right, up, down).
     static const int kL[4] = {0, 1, 2, 3}, kR[4] = {1, 0, 2, 3};
+    // DCS takes the switch and the edges only when it starts.
+    if (a.dcs) softText("The switch above and the four edge sliders can only be changed while DCS isn't running.");
     ImGui::Dummy(ImVec2(0, S(4)));
     for (int k = 0; k < 4; k++) {
         // Quarter degrees, up to the smaller of the two eyes' own edges.
@@ -2020,7 +2022,7 @@ void pageView(App& a, float width) {
         v = std::min(v, top);
         char id[16];
         snprintf(id, sizeof(id), "##fov%d", k);
-        if (sliderRow(a, names[k], helps[k], id, &v, 10.0f, top, "%.2f\xC2\xB0", inner, active)) {
+        if (sliderRow(a, names[k], helps[k], id, &v, 10.0f, top, "%.2f\xC2\xB0", inner, active && !a.dcs)) {
             v = std::round(v * 4) / 4;
             const float stored = v >= top ? 0.0f : v;  // all the way: the headset's own edge
             c.fovEdge[0][kL[k]] = stored;
