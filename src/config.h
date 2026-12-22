@@ -35,7 +35,9 @@ struct Config {
     // straight ahead; 0 is the headset's own edge. Read when DCS starts.
     bool fovOn = false;
     float fovEdge[2][4] = {};
-    float fovSmearBlur = 50.0f;  // %: how blurred the smear is, evenly from the edge out (100: twice the default)
+    float fovSmearInside = 4.0f;    // pixels: the smear's blur starts this far inside the edge
+    float fovSmearBlur = 50.0f;     // %: the blur where it starts (100: twice the default)
+    float fovSmearBlurEnd = 50.0f;  // %: the blur at the smear's end; it grows evenly in between
     float fovSmear = 0.0f;  // degrees: past each edge, its colours stretched outwards, fading to black (0: none)
     // Ring centre: degrees up from straight ahead (negative = down).
     float vrsCenterY = -13.0f;

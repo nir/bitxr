@@ -686,6 +686,10 @@ void writeIni(App& a) {
             }
     if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"smear_deg", fmt("%g", c.fovSmear));
     if (std::fabs(c.fovSmearBlur - disk.fovSmearBlur) > 1e-4f) writeKey(L"fov", L"smear_blur", fmt("%g", c.fovSmearBlur));
+    if (std::fabs(c.fovSmearBlurEnd - disk.fovSmearBlurEnd) > 1e-4f)
+        writeKey(L"fov", L"smear_blur_end", fmt("%g", c.fovSmearBlurEnd));
+    if (std::fabs(c.fovSmearInside - disk.fovSmearInside) > 1e-4f)
+        writeKey(L"fov", L"smear_inside_px", fmt("%g", c.fovSmearInside));
     if (c.panelShow != disk.panelShow) writeKey(L"panel", L"show", c.panelShow ? "1" : "0");
     if (c.panelMemory != disk.panelMemory) writeKey(L"panel", L"memory", c.panelMemory ? "1" : "0");
     if (std::fabs(c.panelXDeg - disk.panelXDeg) > 1e-4f) writeKey(L"panel", L"x_deg", fmt("%.0f", c.panelXDeg));
@@ -2029,10 +2033,23 @@ void pageView(App& a, float width) {
             c.fovSmear = std::round(v * 2) / 2;
             ch = true;
         }
+        const bool on = active && c.fovSmear > 0;
+        float in = c.fovSmearInside;
+        if (sliderRow(a, "Blur starts inside", "Blur starts inside: how many pixels inside the edge the picture starts to blur, so it runs into the mirror past the edge.",
+                      "##fovsmearinside", &in, 0.0f, 32.0f, "%.0f px", inner, on)) {
+            c.fovSmearInside = std::round(in);
+            ch = true;
+        }
         float b = c.fovSmearBlur;
-        if (sliderRow(a, "Smear blur", "Smear blur: how blurred the mirrored picture past the edge is, the same from the edge outwards. At 0 it stays sharp.",
-                      "##fovsmearblur", &b, 0.0f, 100.0f, "%.0f%%", inner, active && c.fovSmear > 0)) {
+        if (sliderRow(a, "Blur at the start", "Blur at the start: how blurred the picture is where the blur starts. At 0 it is sharp there.",
+                      "##fovsmearblur", &b, 0.0f, 100.0f, "%.0f%%", inner, on)) {
             c.fovSmearBlur = std::round(b);
+            ch = true;
+        }
+        float be = c.fovSmearBlurEnd;
+        if (sliderRow(a, "Blur at the end", "Blur at the end: how blurred the mirror is at the outer end of the smear. The blur grows evenly from the start to here.",
+                      "##fovsmearblurend", &be, 0.0f, 100.0f, "%.0f%%", inner, on)) {
+            c.fovSmearBlurEnd = std::round(be);
             ch = true;
         }
     }

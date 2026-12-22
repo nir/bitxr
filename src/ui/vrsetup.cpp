@@ -111,6 +111,7 @@ cbuffer P : register(b0) {
     float4 pointer;   // the pointer (tangents x, y), 1 if shown, 1 on the active eye
     float4 button;    // the Done button (tangents x, y), its radius (tangent), 1 when pointed at
     float4 label;     // the label's centre (tangents x, y), half its width and height (tangents)
+    float4 blurs;     // the smear's blur: starts this many pixels inside the edge; strength there, at its end (0..1)
 };
 Texture2D<float> text : register(t0);  // this eye's label: its width and height in degrees
 Texture2D<float> chart : register(t1);  // one tile of the chart, repeated around the cylinder
@@ -122,15 +123,26 @@ float segDist(float2 p, float2 a, float2 b) {
     float2 pa = p - a, ba = b - a;
     return length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba)));
 }
-// The chart's colour seen along tangent t, with the pixel's own texture gradients.
+// Each of a tile's nine pattern blocks has its own shade, shifted from tile to tile.
+static const float3 kTint[9] = {
+    float3(1.00, 0.55, 0.55), float3(0.55, 1.00, 0.55), float3(0.60, 0.70, 1.00),
+    float3(1.00, 0.90, 0.50), float3(0.50, 1.00, 1.00), float3(1.00, 0.60, 1.00),
+    float3(1.00, 0.75, 0.50), float3(0.75, 0.60, 1.00), float3(0.85, 0.85, 0.85)};
+// The chart at cylinder position cu (tiles), el degrees up, with the given texture gradients.
+float3 chartColour(float2 cu, float el, float2 gx, float2 gy) {
+    float2 f = frac(cu), tile = floor(cu);
+    int bx = f.x < 0.29 ? 0 : f.x > 0.71 ? 2 : 1, by = f.y < 0.29 ? 0 : f.y > 0.71 ? 2 : 1;
+    int i = (bx + by * 3 + int(tile.x) * 4 + int(tile.y) * 7) % 9;
+    float3 c = lerp(kBlack, kWhite * kTint[i < 0 ? i + 9 : i], chart.SampleGrad(aniso, cu, gx, gy));
+    return lerp(c, float3(0.06, 0.06, 0.06), smoothstep(68, 72, abs(el)));
+}
+// The chart seen along tangent t, with the pixel's own texture gradients.
 float3 chartAt(float2 t, float2 gx, float2 gy) {
     float3 d = normalize(float3(t, -1));
     float3 w = float3(dot(row0.xyz, d), dot(row1.xyz, d), dot(row2.xyz, d));
     float h = max(length(w.xz), 1e-4);
-    float el = degrees(atan2(w.y, h));
     float2 cu = float2(atan2(w.x, -w.z) / 6.2831853 * 12, -(w.y / h) / 0.5235988);
-    float3 c = lerp(kBlack, kWhite, chart.SampleGrad(aniso, cu, gx, gy));
-    return lerp(c, float3(0.06, 0.06, 0.06), smoothstep(68, 72, abs(el)));
+    return chartColour(cu, degrees(atan2(w.y, h)), gx, gy);
 }
 float4 main(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy / view.xy;
@@ -147,9 +159,13 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float2 gx2 = ddx(cu2), gy2 = ddy(cu2);
     if (abs(gx2.x) < abs(gx.x)) gx.x = gx2.x;
     if (abs(gy2.x) < abs(gy.x)) gy.x = gy2.x;
-    float3 c = lerp(kBlack, kWhite, chart.SampleGrad(aniso, cu, gx, gy));
-    c = lerp(c, float3(0.06, 0.06, 0.06), smoothstep(68, 72, abs(el)));  // above and below it: plain grey
+    float3 c = chartColour(cu, el, gx, gy);
     float smear = view.z;
+    // The smear's blur grows evenly from blurs.x pixels inside the edge to the smear's end.
+    float2 ad = degrees(atan(t));
+    float degPx = max(fwidth(ad.x), fwidth(ad.y));  // one pixel, in degrees
+    float s0 = -blurs.x * degPx;                     // where the blur starts (degrees from the edge)
+    float span = max(smear - s0, 1e-4);
     // Beyond the edges DCS would get: black. Just inside them: a thin yellow frame.
     float2 px = fwidth(t);
     float inX = min(t.x - edges.x, edges.y - t.x) / px.x, inY = min(edges.z - t.y, t.y - edges.w) / px.y;
@@ -157,27 +173,27 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (inside < 0) {
         if (smear <= 0) return float4(0, 0, 0, 1);
         // The edge smear: the picture mirrored across each edge (in degrees, side by side),
-        // evenly blurred from the edge out (through the chart's smoother mipmaps, so the
+        // blurred (through the chart's smoother mipmaps, so the
         // fine lines can't shimmer), fading to black over the smear's degrees.
-        float2 ad = degrees(atan(t));
         float4 ed = degrees(atan(edges));  // left, right, up, down (left and down negative)
         float2 am = ad;
         if (ad.x > ed.y) am.x = 2 * ed.y - ad.x;
         if (ad.x < ed.x) am.x = 2 * ed.x - ad.x;
         if (ad.y > ed.z) am.y = 2 * ed.z - ad.y;
         if (ad.y < ed.w) am.y = 2 * ed.w - ad.y;
-        float k = max(abs(am.x - ad.x), abs(am.y - ad.y)) * 0.5 / smear;  // 0 at the edge, 1 at the end
+        float past = max(abs(am.x - ad.x), abs(am.y - ad.y)) * 0.5;  // degrees past the edge
+        float k = past / smear;  // 0 at the edge, 1 at the end
         if (k >= 1) return float4(0, 0, 0, 1);
         float2 rm = radians(am);
-        float blur = 1 + 128 * view.w;  // the same from the first pixel out
+        float blur = 1 + 128 * lerp(blurs.y, blurs.z, saturate((past - s0) / span));
         float3 m = chartAt(sin(rm) / cos(rm), gx * blur, gy * blur);  // (the cbuffer's "tan" hides tan())
         return float4(m * (1 - smoothstep(0, 1, k)), 1);
     }
     if (smear <= 0) c = lerp(c, float3(0.62, 0.52, 0.10), 1 - smoothstep(2.5, 3.5, inside));
-    else if (inside < 5) {
-        // The blur starts 4 pixels inside the edge, so the picture runs into its mirror blurred.
-        float blur = 1 + 128 * view.w;
-        c = lerp(chartAt(t, gx * blur, gy * blur), c, smoothstep(3.5, 4.5, inside));
+    else if (inside < blurs.x + 1) {
+        // The blur starts blurs.x pixels inside the edge, so the picture runs into its mirror blurred.
+        float blur = 1 + 128 * lerp(blurs.y, blurs.z, saturate((-inside * degPx - s0) / span));
+        c = lerp(chartAt(t, gx * blur, gy * blur), c, smoothstep(blurs.x - 0.5, blurs.x + 0.5, inside));
     }
     // The label: this eye's width and height in degrees.
     {
@@ -266,6 +282,7 @@ struct Params {
     float pointer[4];
     float button[4];
     float label[4];
+    float blurs[4];
 };
 // Each eye's label and Done button sit off to its own side, so the two eyes' don't overlap.
 constexpr float kSideX = 0.36f;  // tangent, outwards from straight ahead
@@ -814,7 +831,8 @@ void run() {
                     {2 * (q.x * q.z - q.w * q.y), 2 * (q.y * q.z + q.w * q.x), 1 - 2 * (q.x * q.x + q.y * q.y)}};
                 for (int i = 0; i < 3; i++)
                     for (int j = 0; j < 3; j++) p.row[i][j] = m[i][j];
-                p.view[0] = (float)vw[e], p.view[1] = (float)vh[e], p.view[2] = edges.fovSmear, p.view[3] = edges.fovSmearBlur / 100;
+                p.view[0] = (float)vw[e], p.view[1] = (float)vh[e], p.view[2] = edges.fovSmear;
+                p.blurs[0] = edges.fovSmearInside, p.blurs[1] = edges.fovSmearBlur / 100, p.blurs[2] = edges.fovSmearBlurEnd / 100;
                 for (int k = 0; k < 4; k++)
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen && e == eye ? 1.0f : 0.0f;
