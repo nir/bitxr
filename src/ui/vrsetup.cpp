@@ -108,11 +108,10 @@ const char* kScenePs = R"(
 cbuffer P : register(b0) {
     float4 tan;       // the headset's own view: left, right, up, down
     float4 row0, row1, row2;  // the eye's orientation (view -> world)
-    float4 view;      // width, height, the edge smear (degrees, 0: none), its blur (0..1)
+    float4 view;      // width, height, the soft edges' width (degrees, 0: none)
     float4 edges;     // the edges DCS would get, as tangents: left, right, up, down
     float4 pointer;   // where the controller points on the panel (metres x, y), 1 if shown; 1: the yellow edge line
     float4 label;     // the panel: centre (metres x, y), half its width and height
-    float4 blurs;     // the smear's blur: starts this many pixels inside the edge; strength there, at its end (0..1); 1: colour only
     float4 eyePos;    // the eye's position in the room (metres), and the panel's distance ahead
 };
 Texture2D<float4> text : register(t0);  // the panel's picture (vrpanel.h)
@@ -151,11 +150,6 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (abs(gy2.x) < abs(gy.x)) gy.x = gy2.x;
     float3 c = chartColour(cu, el, gx, gy);
     float smear = view.z;
-    // The smear's blur grows evenly from blurs.x pixels inside the edge to the smear's end.
-    float2 ad = degrees(atan(t));
-    float degPx = max(fwidth(ad.x), fwidth(ad.y));  // one pixel, in degrees
-    float s0 = -blurs.x * degPx;                     // where the blur starts (degrees from the edge)
-    float span = max(smear - s0, 1e-4);
     // Beyond the edges DCS would get: black.
     float2 px = fwidth(t);
     float inX = min(t.x - edges.x, edges.y - t.x) / px.x, inY = min(edges.z - t.y, t.y - edges.w) / px.y;
@@ -164,33 +158,29 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (pointer.w > 0.5 && inside > -2 && inside < 1) return float4(1, 1, 0, 1);
     if (inside < 0) {
         if (smear <= 0) return float4(0, 0, 0, 1);
-        // The edge smear: the picture mirrored across each edge (in degrees, side by side),
-        // blurred (through the chart's smoother mipmaps, so the
-        // fine lines can't shimmer), fading to black over the smear's degrees.
-        float4 ed = degrees(atan(edges));  // left, right, up, down (left and down negative)
-        float2 am = ad;
-        if (ad.x > ed.y) am.x = 2 * ed.y - ad.x;
-        if (ad.x < ed.x) am.x = 2 * ed.x - ad.x;
-        if (ad.y > ed.z) am.y = 2 * ed.z - ad.y;
-        if (ad.y < ed.w) am.y = 2 * ed.w - ad.y;
-        float past = max(abs(am.x - ad.x), abs(am.y - ad.y)) * 0.5;  // degrees past the edge
-        float k = past / smear;  // 0 at the edge, 1 at the end
+        // The soft edges, as DCS gets them (smear_ps.hlsl): the colour at the nearest point of
+        // the edge, over the first third turning into that of a blurred line of the edge,
+        // stretched outwards and fading to black across the smear's degrees.
+        float2 lo = float2(edges.x, edges.w), hi = float2(edges.y, edges.z);
+        float2 q = clamp(t, lo, hi);  // the nearest point of the picture
+        float2 at = float2(t.x < lo.x ? lo.x : hi.x, t.y < lo.y ? lo.y : hi.y);  // the edges on that side
+        float2 a = atan(abs(at)) + radians(smear);
+        float2 width = max(sin(a) / cos(a) - abs(at), 1e-5);  // (the cbuffer's "tan" hides tan())
+        float2 k2 = (t - q) * sign(t - q) / width;
+        float k = max(k2.x, k2.y);
         if (k >= 1) return float4(0, 0, 0, 1);
-        float blur = 1 + 128 * lerp(blurs.y, blurs.z, saturate((past - s0) / span));
-        if (blurs.w > 0.5) {
-            // Colour only: the nearest point on the edge, ever more blurred over the first third
-            // of the smear (from where the picture's own blur left off), so it joins without a seam.
-            am = clamp(ad, float2(ed.x, ed.w), float2(ed.y, ed.z));
-            blur = lerp(blur, max(blur, 48), saturate(past / (smear / 3)));
+        // Along the edge: the top and bottom run across, the left and right up and down.
+        float2 along = k2.y >= k2.x ? float2(1, 0) : float2(0, 1);
+        float len = dot(hi - lo, along);
+        const int N = 16;
+        float wide = max(len / 64 / dot(px, along) / N * 2, 1);  // the taps' spacing, pixels
+        float3 sharp = chartAt(q, gx, gy), soft = 0;
+        for (int i = 0; i < N; i++) {
+            float2 s = clamp(q + along * len / 32 * ((i + 0.5) / N - 0.5), lo, hi);
+            soft += chartAt(s, gx * wide, gy * wide);
         }
-        float2 rm = radians(am);
-        float3 m = chartAt(sin(rm) / cos(rm), gx * blur, gy * blur);  // (the cbuffer's "tan" hides tan())
-        return float4(m * (1 - smoothstep(0, 1, k)), 1);
-    }
-    if (smear > 0 && inside < blurs.x + 1) {
-        // The blur starts blurs.x pixels inside the edge, so the picture runs into its mirror blurred.
-        float blur = 1 + 128 * lerp(blurs.y, blurs.z, saturate((-inside * degPx - s0) / span));
-        c = lerp(chartAt(t, gx * blur, gy * blur), c, smoothstep(blurs.x - 0.5, blurs.x + 0.5, inside));
+        float3 m = lerp(sharp, soft / N, saturate(k * 3));
+        return float4(m * (1 - smoothstep(0, 1, saturate(k))), 1);
     }
     // The panel, floating in the room for both eyes. p is where this pixel's line of sight
     // crosses its plane, in metres.
@@ -284,7 +274,6 @@ struct Params {
     float edges[4];
     float pointer[4];
     float label[4];
-    float blurs[4];
     float eyePos[4];
 };
 // The panel floats in the room, straight ahead and a little low.
@@ -827,8 +816,6 @@ void run() {
                 for (int i = 0; i < 3; i++)
                     for (int j = 0; j < 3; j++) p.row[i][j] = m[i][j];
                 p.view[0] = (float)vw[e], p.view[1] = (float)vh[e], p.view[2] = edges.fovSmear;
-                p.blurs[0] = edges.fovSmearInside, p.blurs[1] = edges.fovSmearBlur / 100, p.blurs[2] = edges.fovSmearBlurEnd / 100;
-                p.blurs[3] = edges.fovSmearColour ? 1.0f : 0.0f;
                 for (int k = 0; k < 4; k++)
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen ? 1.0f : 0.0f;
