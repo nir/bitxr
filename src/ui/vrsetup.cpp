@@ -103,7 +103,7 @@ const char* kScenePs = R"(
 cbuffer P : register(b0) {
     float4 tan;       // the headset's own view: left, right, up, down
     float4 row0, row1, row2;  // the eye's orientation (view -> world)
-    float4 view;      // width, height
+    float4 view;      // width, height, the edge smear (degrees, 0: none)
     float4 edges;     // the edges DCS would get, as tangents: left, right, up, down
     float4 pointer;   // the pointer (tangents x, y), 1 if shown, 1 on the active eye
     float4 button;    // the Done button (tangents x, y), its radius (tangent), 1 when pointed at
@@ -118,6 +118,22 @@ static const float3 kWhite = float3(0.50, 0.50, 0.50);
 float segDist(float2 p, float2 a, float2 b) {
     float2 pa = p - a, ba = b - a;
     return length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba)));
+}
+// The chart's colour seen along tangent t, with the pixel's own texture gradients.
+float3 chartAt(float2 t, float2 gx, float2 gy) {
+    float3 d = normalize(float3(t, -1));
+    float3 w = float3(dot(row0.xyz, d), dot(row1.xyz, d), dot(row2.xyz, d));
+    float h = max(length(w.xz), 1e-4);
+    float el = degrees(atan2(w.y, h));
+    float2 cu = float2(atan2(w.x, -w.z) / 6.2831853 * 12, -(w.y / h) / 0.5235988);
+    float3 c = lerp(kBlack, kWhite, chart.SampleGrad(aniso, cu, gx, gy));
+    return lerp(c, float3(0.06, 0.06, 0.06), smoothstep(68, 72, abs(el)));
+}
+// How far out the edges reach along direction dir from straight ahead, in degrees.
+float edgeDeg(float2 dir) {
+    float s = min(dir.x > 0 ? edges.y / dir.x : edges.x / min(dir.x, -1e-6),
+                  dir.y > 0 ? edges.z / dir.y : edges.w / min(dir.y, -1e-6));
+    return degrees(atan(s));
 }
 float4 main(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy / view.xy;
@@ -136,12 +152,31 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (abs(gy2.x) < abs(gy.x)) gy.x = gy2.x;
     float3 c = lerp(kBlack, kWhite, chart.SampleGrad(aniso, cu, gx, gy));
     c = lerp(c, float3(0.06, 0.06, 0.06), smoothstep(68, 72, abs(el)));  // above and below it: plain grey
+    float smear = view.z;
     // Beyond the edges DCS would get: black. Just inside them: a thin yellow frame.
     float2 px = fwidth(t);
     float inX = min(t.x - edges.x, edges.y - t.x) / px.x, inY = min(edges.z - t.y, t.y - edges.w) / px.y;
     float inside = min(inX, inY);
-    if (inside < 0) return float4(0, 0, 0, 1);
-    c = lerp(c, float3(0.62, 0.52, 0.10), 1 - smoothstep(2.5, 3.5, inside));
+    if (inside < 0) {
+        if (smear <= 0) return float4(0, 0, 0, 1);
+        // The edge smear: the colours from just inside the edge, carried outwards along lines
+        // from straight ahead, spread along the edge more the further out, fading to black.
+        float r = length(t);
+        float deg = degrees(atan(r));
+        float phi = atan2(t.y, t.x);
+        float k = (deg - edgeDeg(t / max(r, 1e-6))) / smear;  // 0 at the edge, 1 at the end
+        if (k >= 1) return float4(0, 0, 0, 1);
+        float3 s = 0;
+        float spread = 0.02 + 0.18 * k;  // radians either side
+        [unroll] for (int i = -3; i <= 3; i++) {
+            float p = phi + spread * i / 3.0;
+            float2 dir = float2(cos(p), sin(p));
+            float th = radians(max(edgeDeg(dir) - 1.0, 0.0));
+            s += chartAt(dir * (sin(th) / cos(th)), gx, gy);  // (the cbuffer's "tan" hides tan())
+        }
+        return float4(s / 7.0 * (1 - smoothstep(0, 1, k)), 1);
+    }
+    if (smear <= 0) c = lerp(c, float3(0.62, 0.52, 0.10), 1 - smoothstep(2.5, 3.5, inside));
     // The label: this eye's width and height in degrees.
     {
         float2 q = (t - label.xy) / label.zw;
@@ -763,7 +798,7 @@ void run() {
                     {2 * (q.x * q.z - q.w * q.y), 2 * (q.y * q.z + q.w * q.x), 1 - 2 * (q.x * q.x + q.y * q.y)}};
                 for (int i = 0; i < 3; i++)
                     for (int j = 0; j < 3; j++) p.row[i][j] = m[i][j];
-                p.view[0] = (float)vw[e], p.view[1] = (float)vh[e];
+                p.view[0] = (float)vw[e], p.view[1] = (float)vh[e], p.view[2] = edges.fovSmear;
                 for (int k = 0; k < 4; k++)
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen && e == eye ? 1.0f : 0.0f;

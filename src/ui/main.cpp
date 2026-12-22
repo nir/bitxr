@@ -684,6 +684,7 @@ void writeIni(App& a) {
                 const std::string key = std::string(e ? "right_eye_" : "left_eye_") + fov::kEdgeName[k];
                 writeKey(L"fov", std::wstring(key.begin(), key.end()).c_str(), fmt("%g", c.fovEdge[e][k]));
             }
+    if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"smear_deg", fmt("%g", c.fovSmear));
     if (c.panelShow != disk.panelShow) writeKey(L"panel", L"show", c.panelShow ? "1" : "0");
     if (c.panelMemory != disk.panelMemory) writeKey(L"panel", L"memory", c.panelMemory ? "1" : "0");
     if (std::fabs(c.panelXDeg - disk.panelXDeg) > 1e-4f) writeKey(L"panel", L"x_deg", fmt("%.0f", c.panelXDeg));
@@ -2016,6 +2017,16 @@ void pageView(App& a, float width) {
                 c.fovEdge[e][k] = v >= top ? 0.0f : v;  // all the way: the headset's own edge
                 ch = true;
             }
+        }
+    }
+    {
+        // An experiment, for now seen only in the headset setup.
+        ImGui::Dummy(ImVec2(0, S(4)));
+        float v = c.fovSmear;
+        if (sliderRow(a, "Edge smear", "Edge smear: past each edge, the colours along it are stretched outwards and fade to black over this many degrees. At 0, a yellow line marks the edge and beyond it is black. For now it shows only in the headset setup.",
+                      "##fovsmear", &v, 0.0f, 15.0f, "%.1f\xC2\xB0", inner, active)) {
+            c.fovSmear = std::round(v * 2) / 2;
+            ch = true;
         }
     }
     if (ch) a.pending = true;

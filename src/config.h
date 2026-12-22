@@ -35,6 +35,7 @@ struct Config {
     // straight ahead; 0 is the headset's own edge. Read when DCS starts.
     bool fovOn = false;
     float fovEdge[2][4] = {};
+    float fovSmear = 0.0f;  // degrees: past each edge, its colours stretched outwards, fading to black (0: none)
     // Ring centre: degrees up from straight ahead (negative = down).
     float vrsCenterY = -13.0f;
     float vrsCenterX = 0.0f;  // degrees right of straight ahead, the same in both eyes
