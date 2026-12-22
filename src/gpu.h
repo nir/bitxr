@@ -47,6 +47,12 @@ public:
     void smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& srcRect, ID3D11Texture2D* dst, int dstW, int dstH,
                int x0, int y0, const float full[4], const float p[4], int eye);
 
+    // GPU time of the work between timerBegin() and timerEnd(), read a few frames later without
+    // waiting: timerRead() returns the ms of the oldest finished measurement, or -1 if none is ready.
+    void timerBegin();
+    void timerEnd();
+    double timerRead();
+
     ID3D11DeviceContext* context() const { return m_context.Get(); }
     ID3D11Device1* device() const { return m_device.Get(); }
 
@@ -89,6 +95,13 @@ private:
     ComPtr<ID3D11SamplerState> m_linear;
     ComPtr<ID3D11Buffer> m_smearParams;
     ComPtr<ID3D11RasterizerState> m_scissor;
+    static constexpr int kTimers = 6;
+    struct Timer {
+        ComPtr<ID3D11Query> disjoint, start, stop;
+        bool pending = false;
+    } m_timers[kTimers];
+    int m_timerNext = 0, m_timerRead = 0;
+    bool m_timerOpen = false;
     ComPtr<ID3D11BlendState> m_blendAlpha;
     ComPtr<ID3D11RasterizerState> m_raster;
     ComPtr<ID3D11Buffer> m_params;

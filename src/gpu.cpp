@@ -399,6 +399,47 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     m_context->RSSetState(m_raster.Get());
 }
 
+void Gpu::timerBegin() {
+    Timer& t = m_timers[m_timerNext];
+    if (t.pending) return;  // all in flight: skip this frame
+    if (!t.disjoint) {
+        D3D11_QUERY_DESC d = {D3D11_QUERY_TIMESTAMP_DISJOINT};
+        D3D11_QUERY_DESC ts = {D3D11_QUERY_TIMESTAMP};
+        if (FAILED(m_device->CreateQuery(&d, &t.disjoint)) || FAILED(m_device->CreateQuery(&ts, &t.start)) ||
+            FAILED(m_device->CreateQuery(&ts, &t.stop)))
+            return;
+    }
+    m_context->Begin(t.disjoint.Get());
+    m_context->End(t.start.Get());
+    m_timerOpen = true;
+}
+
+void Gpu::timerEnd() {
+    if (!m_timerOpen) return;
+    Timer& t = m_timers[m_timerNext];
+    m_context->End(t.stop.Get());
+    m_context->End(t.disjoint.Get());
+    t.pending = true;
+    m_timerOpen = false;
+    m_timerNext = (m_timerNext + 1) % kTimers;
+}
+
+double Gpu::timerRead() {
+    Timer& t = m_timers[m_timerRead];
+    if (!t.pending) return -1;
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+    UINT64 a, b;
+    const UINT f = D3D11_ASYNC_GETDATA_DONOTFLUSH;
+    if (m_context->GetData(t.disjoint.Get(), &dj, sizeof(dj), f) != S_OK ||
+        m_context->GetData(t.start.Get(), &a, sizeof(a), f) != S_OK ||
+        m_context->GetData(t.stop.Get(), &b, sizeof(b), f) != S_OK)
+        return -1;
+    t.pending = false;
+    m_timerRead = (m_timerRead + 1) % kTimers;
+    if (dj.Disjoint || !dj.Frequency || b < a) return -1;
+    return double(b - a) * 1000.0 / double(dj.Frequency);
+}
+
 void Gpu::forget(ID3D11Texture2D* texture) {
     std::erase_if(m_rtvs, [&](const auto& kv) { return std::get<0>(kv.first) == texture; });
 }

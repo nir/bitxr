@@ -119,6 +119,10 @@ struct Session {
     uint64_t windowDown = 0;
     int downSrcW = 0, downSrcH = 0, downDstW = 0, downDstH = 0;
     bool loggedDepthChain = false;
+    // [fov] smear: its GPU time, logged every 10 seconds.
+    double smearMs = 0, smearMax = 0;  // summed over eyes; the most for one eye
+    uint64_t smearFrames = 0;
+    LARGE_INTEGER smearStart{};
 };
 
 double secondsSince(const LARGE_INTEGER& t0) {
@@ -829,6 +833,20 @@ bool ensureSmear(Session& s, Swapchain& sc, uint32_t w, uint32_t h) {
 // one swapchain per eye. Returns true if anything was rewritten. g.mutex held.
 bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     if (!g.runFovSet) return false;
+    // Its cost: the GPU time of each eye's work, read back a few frames later.
+    for (double ms; (ms = s.gpu.timerRead()) >= 0;) {
+        s.smearMs += ms;
+        s.smearMax = std::max(s.smearMax, ms);
+    }
+    if (!s.smearStart.QuadPart) QueryPerformanceCounter(&s.smearStart);
+    if (double el = secondsSince(s.smearStart); el >= 10) {
+        if (s.smearFrames)
+            logf("smear: GPU time %.3f ms a frame on average for both eyes, %.3f ms at most for one eye (%llu frames in %.0f s)",
+                 s.smearMs / s.smearFrames, s.smearMax, (unsigned long long)s.smearFrames, el);
+        s.smearMs = s.smearMax = 0;
+        s.smearFrames = 0;
+        QueryPerformanceCounter(&s.smearStart);
+    }
     out.projs.reserve(in->layerCount);
     out.views.reserve(in->layerCount);
     out.layers.assign(in->layers, in->layers + in->layerCount);
@@ -865,11 +883,13 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             {
                 Vrs::Bypass bypass;
                 Vrs::get().disableOn(s.gpu.context());
+                s.gpu.timerBegin();
                 s.gpu.begin();
                 s.gpu.smear(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format,
                             {r.offset.x, r.offset.y, r.extent.width, r.extent.height}, sc.smearImages[idx], (int)fw,
                             (int)fh, x0, y0, rt, p, v);
                 s.gpu.end();
+                s.gpu.timerEnd();
                 Vrs::get().invalidate(s.gpu.context());
             }
             XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -894,6 +914,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
         any = true;
     }
     if (!any) return false;
+    s.smearFrames++;
     out.info = *in;
     out.info.layers = out.layers.data();
     return true;
