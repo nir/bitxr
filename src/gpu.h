@@ -44,9 +44,9 @@ public:
     // covering the view 'full' (tangents left, right, up, down), and fills the border around it
     // with the blurred, fading mirror (smear_ps.hlsl). 'eye' picks the blur texture.
     // p: smear degrees, pixels inside, blur at the start, blur at the end (0..1). colour: no mirror,
-    // only the edge's colour stretched outwards.
+    // only the edge's colour stretched outwards. strip: how many pixels along each edge to blur.
     void smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& srcRect, ID3D11Texture2D* dst, int dstW, int dstH,
-               int x0, int y0, const float full[4], const float p[4], int eye, bool colour);
+               int x0, int y0, const float full[4], const float p[4], int eye, bool colour, int strip);
 
     // GPU time of the work between timerBegin() and timerEnd(), read a few frames later without
     // waiting: timerRead() returns the ms of the oldest finished measurement, or -1 if none is ready.
@@ -90,10 +90,11 @@ private:
     DXGI_FORMAT m_copyViewFmt = DXGI_FORMAT_UNKNOWN;
     int m_midW = 0, m_midH = 0;
     // smear: DCS's picture with mipmaps, per eye; its shader, sampler, constants, scissor state.
-    ComPtr<ID3D11Texture2D> m_blur[2];
-    ComPtr<ID3D11ShaderResourceView> m_blurSrv[2];
-    D3D11_TEXTURE2D_DESC m_blurDesc[2] = {};
-    DXGI_FORMAT m_blurFmt[2] = {};
+    // Per eye, the picture's four edge strips (top, bottom, left, right) with mipmaps.
+    ComPtr<ID3D11Texture2D> m_blur[2][4];
+    ComPtr<ID3D11ShaderResourceView> m_blurSrv[2][4];
+    int m_blurW[2] = {}, m_blurH[2] = {}, m_blurStrip[2] = {};
+    DXGI_FORMAT m_blurTexFmt[2] = {}, m_blurFmt[2] = {};
     ComPtr<ID3D11PixelShader> m_smearPs;
     ComPtr<ID3D11SamplerState> m_linear;
     ComPtr<ID3D11Buffer> m_smearParams;

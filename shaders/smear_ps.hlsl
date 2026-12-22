@@ -3,15 +3,37 @@
 // side), blurred through its mipmaps and fading to black over smear_deg degrees. The blur
 // starts smear_inside_px pixels inside the edge and grows evenly from smear_blur to
 // smear_blur_end, as in the headset setup. Drawn only over the border, by scissor rects.
+// Only four strips along the picture's edges are blurred (as wide as the smear and the
+// blur reach), not the whole picture.
 cbuffer Smear : register(b1)
 {
     float4 full;   // the frame's view as tangents: left, right, up, down
     float4 rect;   // DCS's picture in the frame: x0, y0, x1, y1 (pixels)
-    float4 size;   // the frame's width, height; 1 for colour only
+    float4 size;   // the frame's width, height; 1 for colour only; the strips' width (pixels)
     float4 smear;  // degrees, pixels inside, blur at the start, blur at the end (0..1)
 };
-Texture2D<float4> pic : register(t0);  // DCS's picture, with mipmaps
+// The picture's edge strips, with mipmaps: top and bottom (its width x size.w), left and right
+// (size.w x its height).
+Texture2D<float4> top : register(t0);
+Texture2D<float4> bottom : register(t1);
+Texture2D<float4> left : register(t2);
+Texture2D<float4> right : register(t3);
 SamplerState lin : register(s0);
+
+// The picture at uv (0..1 over it) from the strip along its nearest edge.
+float3 picAt(float2 uv, float lod)
+{
+    float2 wh = rect.zw - rect.xy;
+    float2 p = saturate(uv) * wh;
+    float s = size.w;
+    float dy = min(p.y, wh.y - p.y), dx = min(p.x, wh.x - p.x);
+    if (dy <= dx) {
+        if (p.y < wh.y * 0.5) return top.SampleLevel(lin, float2(uv.x, p.y / s), lod).rgb;
+        return bottom.SampleLevel(lin, float2(uv.x, (p.y - (wh.y - s)) / s), lod).rgb;
+    }
+    if (p.x < wh.x * 0.5) return left.SampleLevel(lin, float2(p.x / s, uv.y), lod).rgb;
+    return right.SampleLevel(lin, float2((p.x - (wh.x - s)) / s, uv.y), lod).rgb;
+}
 
 float2 tanAt(float2 q)
 {
@@ -57,9 +79,9 @@ float4 main(float4 pos : SV_Position) : SV_Target
         lod = lerp(lod, max(lod, log2(48.0)), saturate(past / (smear.x / 3)));
     }
     float2 uv = (pixAt(tan(radians(am))) - rect.xy) / (rect.zw - rect.xy);
-    float3 c = pic.SampleLevel(lin, uv, lod).rgb;
+    float3 c = picAt(uv, lod);
     if (inside >= 0) {
-        float3 sharp = pic.SampleLevel(lin, uv, 0).rgb;
+        float3 sharp = picAt(uv, 0);
         return float4(lerp(c, sharp, smoothstep(smear.y - 0.5, smear.y + 0.5, inside)), 1);
     }
     return float4(c * (1 - smoothstep(0, 1, past / smear.x)), 1);
