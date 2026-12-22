@@ -930,10 +930,23 @@ void run() {
                 }
                 ctx->OMSetRenderTargets(0, nullptr, nullptr);
                 x.xrReleaseSwapchainImage(chains[e], nullptr);
+                // The headset gets only the part inside the edges plus the smear band, as it does
+                // from DCS, with that part's own field of view; past it, it shows black.
+                const float sm = edges.fovSmear * 3.14159265f / 180.0f;
+                const float wantL = std::tan(std::max(std::atan(p.edges[0]) - sm, f.angleLeft));
+                const float wantR = std::tan(std::min(std::atan(p.edges[1]) + sm, f.angleRight));
+                const float wantU = std::tan(std::min(std::atan(p.edges[2]) + sm, f.angleUp));
+                const float wantD = std::tan(std::max(std::atan(p.edges[3]) - sm, f.angleDown));
+                const float pxX = vw[e] / (p.tan[1] - p.tan[0]), pxY = vh[e] / (p.tan[2] - p.tan[3]);  // per tangent
+                const int x0 = std::clamp((int)std::floor((wantL - p.tan[0]) * pxX), 0, (int)vw[e] - 16);
+                const int x1 = std::clamp((int)std::ceil((wantR - p.tan[0]) * pxX), x0 + 16, (int)vw[e]);
+                const int y0 = std::clamp((int)std::floor((p.tan[2] - wantU) * pxY), 0, (int)vh[e] - 16);
+                const int y1 = std::clamp((int)std::ceil((p.tan[2] - wantD) * pxY), y0 + 16, (int)vh[e]);
                 pv[e].pose = views[e].pose;
-                pv[e].fov = views[e].fov;
+                pv[e].fov = {std::atan(p.tan[0] + x0 / pxX), std::atan(p.tan[0] + x1 / pxX),
+                             std::atan(p.tan[2] - y0 / pxY), std::atan(p.tan[2] - y1 / pxY)};
                 pv[e].subImage.swapchain = chains[e];
-                pv[e].subImage.imageRect = {{0, 0}, {(int32_t)vw[e], (int32_t)vh[e]}};
+                pv[e].subImage.imageRect = {{x0, y0}, {x1 - x0, y1 - y0}};
             }
             layer.space = space;
             layer.viewCount = 2;
