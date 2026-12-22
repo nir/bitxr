@@ -1991,13 +1991,13 @@ void pageView(App& a, float width) {
         if (a.dcs && !setup)
             softText("Close DCS first: the setup needs the headset to itself.");
         else if (setup)
-            softText((st + "\nMove the sliders below until the yellow frame sits just at the edge of what you can "
-                           "see; closing one eye at a time helps. Then point a controller at the green Done button "
+            softText((st + "\nTurn on Yellow edge line and move the sliders below until the line sits just at the edge of "
+                           "what you can see; closing one eye at a time helps. Then point a controller at the green Done button "
                            "floating in front of you and pull the trigger.")
                           .c_str());
         else
             softText(((st.empty() || st == "Closed." ? std::string() : st + "\n") +
-                      "Shows a calm, plain scene in the headset with a yellow frame for each eye and a Done button. Set Virtual "
+                      "Shows a calm, plain scene in the headset with the edges of each eye's view and a Done button. Set Virtual "
                       "Desktop's FOV tangents to 100% first, so the setup sees all the headset can show.")
                          .c_str());
         ImGui::Dummy(ImVec2(0, S(6)));
@@ -2058,13 +2058,21 @@ void pageView(App& a, float width) {
     {
         // An experiment: in the headset setup and in DCS.
         ImGui::Dummy(ImVec2(0, S(4)));
+        bool soft = c.fovSmear > 0;
+        if (switchRow("##fovsoft", "Soft edges",
+                      "Fades the edge of the picture into black instead of cutting it off sharply. It takes effect while flying.",
+                      soft, inner, active)) {
+            c.fovSmear = soft ? 0.0f : 2.5f;
+            ch = true;
+        }
+        ImGui::Dummy(ImVec2(0, S(4)));
         if (switchRow("##fovline", "Yellow edge line",
                       "A bright yellow line around the edge of the picture DCS draws, in the headset setup and in DCS, to check how far out you can see. It takes effect while flying.",
                       c.fovLine, inner, active)) {
             c.fovLine = !c.fovLine;
             ch = true;
         }
-        ImGui::Dummy(ImVec2(0, S(4)));
+#if 0  // The settings the soft edges were tuned with. Config reads fixed values in their place.
         float v = c.fovSmear;
         if (sliderRow(a, "Edge smear", "Edge smear: past each edge, the picture is mirrored, blurred, and fades to black over this many degrees. At 0, a yellow line marks the edge and beyond it is black. It also shows in DCS while Field of view is on, and its settings take effect while flying.",
                       "##fovsmear", &v, 0.0f, 15.0f, "%.1f\xC2\xB0", inner, active)) {
@@ -2104,6 +2112,7 @@ void pageView(App& a, float width) {
             c.fovSmearNarrow = !c.fovSmearNarrow;
             ch = true;
         }
+#endif
     }
     if (ch) a.pending = true;
     {

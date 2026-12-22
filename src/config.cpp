@@ -214,12 +214,20 @@ Config loadConfig() {
     cfg.fovOffH = deg(L"offset_horizontal", "0", -45.0f, 45.0f);
     cfg.fovOffV = deg(L"offset_vertical", "0", -45.0f, 45.0f);
     cfg.fovLine = readString(file, L"edge_line", "0", L"fov") != "0";
+    // Soft edges: the edge smear, on or off. Its look is fixed to what proved itself in flight;
+    // the settings that found it are no longer read (below), so old values can't change it.
+    cfg.fovSmear = atof(readString(file, L"smear_deg", "2.5", L"fov").c_str()) > 0 ? 2.5f : 0.0f;
+    cfg.fovSmearColour = true;
+    cfg.fovSmearNarrow = false;
+    cfg.fovSmearInside = cfg.fovSmearBlur = cfg.fovSmearBlurEnd = 0;
+#if 0
     cfg.fovSmearNarrow = readString(file, L"smear_narrow", "0", L"fov") != "0";
     cfg.fovSmearColour = readString(file, L"smear_colour", "0", L"fov") != "0";
     cfg.fovSmearInside = std::clamp((float)atof(readString(file, L"smear_inside_px", "4", L"fov").c_str()), 0.0f, 32.0f);
     cfg.fovSmearBlurEnd = std::clamp((float)atof(readString(file, L"smear_blur_end", "50", L"fov").c_str()), 0.0f, 100.0f);
     cfg.fovSmearBlur = std::clamp((float)atof(readString(file, L"smear_blur", "50", L"fov").c_str()), 0.0f, 100.0f);
     cfg.fovSmear = std::clamp((float)atof(readString(file, L"smear_deg", "0", L"fov").c_str()), 0.0f, 20.0f);
+#endif
     cfg.panelShow = readString(file, L"show", "0", L"panel") != "0";
     cfg.panelMemory = readString(file, L"memory", "0", L"panel") != "0";
     cfg.panelXDeg = std::clamp((float)atof(readString(file, L"x_deg", "-16", L"panel").c_str()), -45.0f, 45.0f);
