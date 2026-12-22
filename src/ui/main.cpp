@@ -1983,13 +1983,13 @@ void pageView(App& a, float width) {
         if (a.dcs && !setup)
             softText("Close DCS first: the setup needs the headset to itself.");
         else if (setup)
-            softText((st + "\nOne eye at a time, with the other eye closed: move the sliders below until the yellow "
-                           "frame sits just at the edge of what you can see. Then point a controller at the green "
-                           "Done button and pull the trigger.")
+            softText((st + "\nMove the sliders below until the yellow frame sits just at the edge of what you can "
+                           "see; closing one eye at a time helps. Then point a controller at the green Done button "
+                           "floating in front of you and pull the trigger.")
                           .c_str());
         else
             softText(((st.empty() || st == "Closed." ? std::string() : st + "\n") +
-                      "Shows a calm, plain scene in the headset with a yellow frame for each eye. Set Virtual "
+                      "Shows a calm, plain scene in the headset with a yellow frame for each eye and a Done button. Set Virtual "
                       "Desktop's FOV tangents to 100% first, so the setup sees all the headset can show.")
                          .c_str());
         ImGui::Dummy(ImVec2(0, S(6)));

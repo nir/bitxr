@@ -12,7 +12,7 @@ namespace bitxr::vrsetup {
 bool start();     // false if already running
 void stop();      // asks the session to end; returns at once
 void setEdges(const Config& c);  // the page's [fov] sliders, shown live
-bool takeFinished();  // true once after Done on both eyes
+bool takeFinished();  // true once after Done
 void shutdown();  // at the app's exit: ends the session and waits
 bool running();   // until the session has ended and everything is released
 std::string status();  // a line for the page: what it is doing, or why it stopped

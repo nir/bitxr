@@ -40,7 +40,7 @@ std::string g_status = "";
 std::thread g_thread;
 std::atomic<bool> g_running{false}, g_stop{false};
 Config g_edges;        // the page's [fov] values, shown live
-bool g_finished = false;  // both eyes done: the page turns [fov] on
+bool g_finished = false;  // Done was pressed: the page turns [fov] on
 
 // The setup's own log: setup.log in BitXR's folder, new each time the setup opens.
 FILE* g_log = nullptr;
@@ -108,12 +108,13 @@ cbuffer P : register(b0) {
     float4 row0, row1, row2;  // the eye's orientation (view -> world)
     float4 view;      // width, height, the edge smear (degrees, 0: none), its blur (0..1)
     float4 edges;     // the edges DCS would get, as tangents: left, right, up, down
-    float4 pointer;   // the pointer (tangents x, y), 1 if shown, 1 on the active eye
-    float4 button;    // the Done button (tangents x, y), its radius (tangent), 1 when pointed at
-    float4 label;     // the label's centre (tangents x, y), half its width and height (tangents)
+    float4 pointer;   // where the controller points on the panel (metres x, y), 1 if shown
+    float4 button;    // the Done button on the panel (metres x, y), its radius, 1 when pointed at
+    float4 label;     // the numbers on the panel: centre (metres x, y), half their width and height
     float4 blurs;     // the smear's blur: starts this many pixels inside the edge; strength there, at its end (0..1); 1: colour only
+    float4 eyePos;    // the eye's position in the room (metres), and the panel's distance ahead
 };
-Texture2D<float> text : register(t0);  // this eye's label: its width and height in degrees
+Texture2D<float> text : register(t0);  // the panel's numbers: the view's width and height in degrees
 Texture2D<float4> chart : register(t1);  // one tile of the chart, in colour, repeated around the cylinder
 SamplerState lin : register(s0);
 SamplerState aniso : register(s1);
@@ -193,18 +194,19 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float blur = 1 + 128 * lerp(blurs.y, blurs.z, saturate((-inside * degPx - s0) / span));
         c = lerp(chartAt(t, gx * blur, gy * blur), c, smoothstep(blurs.x - 0.5, blurs.x + 0.5, inside));
     }
-    // The label: this eye's width and height in degrees.
-    {
-        float2 q = (t - label.xy) / label.zw;
+    // The panel: the numbers and the Done button, floating in the room for both eyes. p is where
+    // this pixel's line of sight crosses the panel's plane, in metres.
+    float2 p = eyePos.xy + w.xy * ((eyePos.w + eyePos.z) / max(-w.z, 0.05));
+    float2 pw = max(fwidth(p), 1e-5);
+    if (w.z < -0.05) {
+        float2 q = (p - label.xy) / label.zw;
         if (all(abs(q) < 1)) {
             c = lerp(c, float3(0.01, 0.01, 0.01), 0.85);  // a dark backing, so it reads over the chart
             c = lerp(c, float3(0.70, 0.66, 0.45), text.SampleLevel(lin, q * float2(0.5, -0.5) + 0.5, 0));
         }
-    }
-    if (pointer.w > 0.5) {
         // The Done button: a green disc with a tick.
-        float2 q = (t - button.xy) / button.z;
-        float fw = max(fwidth(q.x), 1e-4);
+        q = (p - button.xy) / button.z;
+        float fw = max(pw.x / button.z, 1e-4);
         float disc = 1 - smoothstep(1 - fw, 1 + fw, length(q));
         float3 fill = button.w > 0.5 ? float3(0.08, 0.42, 0.18) : float3(0.04, 0.22, 0.10);
         c = lerp(c, fill, disc * 0.9);
@@ -212,7 +214,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         c = lerp(c, float3(0.55, 0.62, 0.55), (1 - smoothstep(0.07 - fw, 0.07 + fw, tick)) * disc);
         // Where the controller points.
         if (pointer.z > 0.5) {
-            float dist = length((t - pointer.xy) / px);
+            float dist = length((p - pointer.xy) / pw);
             c = lerp(c, float3(0.10, 0.55, 0.65), 1 - smoothstep(4, 5.5, dist));
         }
     }
@@ -297,14 +299,15 @@ struct Params {
     float button[4];
     float label[4];
     float blurs[4];
+    float eyePos[4];
 };
-// Each eye's label and Done button sit off to its own side, so the two eyes' don't overlap.
-constexpr float kSideX = 0.36f;  // tangent, outwards from straight ahead
-constexpr float kButtonY = -0.16f, kButtonR = 0.085f;  // the Done button, below the label (tangents)
-constexpr float kLabelY = 0.09f, kLabelW = 0.2f, kLabelH = 0.1f;  // the label (tangents)
-constexpr int kTextW = 512, kTextH = 256;
+// The panel floats in the room, straight ahead: the numbers, and the Done button under them.
+constexpr float kPanelDist = 1.5f;  // metres ahead
+constexpr float kLabelY = -0.12f, kLabelW = 0.36f, kLabelH = 0.135f;  // metres: centre height, half sizes
+constexpr float kButtonY = -0.36f, kButtonR = 0.07f;
+constexpr int kTextW = 1024, kTextH = 384;
 
-// "92° × 88°" over "83% × 77%" in white on black, as one byte per pixel; lines split by '\n'.
+// Up to three lines in white on black, as one byte per pixel; lines split by '\n'.
 void drawLabel(const char* line, std::vector<uint8_t>& out) {
     out.assign(size_t(kTextW) * kTextH, 0);
     HDC dc = CreateCompatibleDC(nullptr);
@@ -317,19 +320,22 @@ void drawLabel(const char* line, std::vector<uint8_t>& out) {
         return;
     }
     HGDIOBJ oldBmp = SelectObject(dc, bmp);
-    HFONT font = CreateFontW(-96, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    HFONT font = CreateFontW(-72, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
     HGDIOBJ oldFont = SelectObject(dc, font);
     SetBkColor(dc, RGB(0, 0, 0));
     SetTextColor(dc, RGB(255, 255, 255));
     RECT r{0, 0, kTextW, kTextH};
-    wchar_t w[64];
-    MultiByteToWideChar(CP_UTF8, 0, line, -1, w, 64);
+    wchar_t w[256] = {};
+    MultiByteToWideChar(CP_UTF8, 0, line, -1, w, 255);
     ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, nullptr, 0, nullptr);
-    wchar_t* second = wcschr(w, L'\n');
-    if (second) *second++ = 0;
-    RECT top{0, 0, kTextW, kTextH / 2}, bottom{0, kTextH / 2, kTextW, kTextH};
-    DrawTextW(dc, w, -1, second ? &top : &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    if (second) DrawTextW(dc, second, -1, &bottom, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    wchar_t* text = w;
+    for (int i = 0; i < 3 && text; i++) {
+        wchar_t* next = wcschr(text, L'\n');
+        if (next) *next++ = 0;
+        RECT row{0, i * kTextH / 3, kTextW, (i + 1) * kTextH / 3};
+        DrawTextW(dc, text, -1, &row, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        text = next;
+    }
     GdiFlush();
     const uint32_t* p = (const uint32_t*)bits;
     for (size_t i = 0; i < out.size(); i++) out[i] = uint8_t(p[i] & 0xff);
@@ -506,18 +512,16 @@ void run() {
         D3D11_BUFFER_DESC bd{sizeof(Params), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
         dev->CreateBuffer(&bd, nullptr, &cb);
     }
-    // Each eye's label, and the sampler that smooths it.
-    ComPtr<ID3D11Texture2D> textTex[2];
-    ComPtr<ID3D11ShaderResourceView> textSrv[2];
-    std::string shown[2];
+    // The panel's numbers, and the sampler that smooths them.
+    ComPtr<ID3D11Texture2D> textTex;
+    ComPtr<ID3D11ShaderResourceView> textSrv;
+    std::string shown;
     ComPtr<ID3D11SamplerState> sampler;
     {
         D3D11_TEXTURE2D_DESC td{kTextW, kTextH, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
                                 D3D11_BIND_SHADER_RESOURCE};
-        for (int e = 0; e < 2; e++) {
-            dev->CreateTexture2D(&td, nullptr, &textTex[e]);
-            if (textTex[e]) dev->CreateShaderResourceView(textTex[e].Get(), nullptr, &textSrv[e]);
-        }
+        dev->CreateTexture2D(&td, nullptr, &textTex);
+        if (textTex) dev->CreateShaderResourceView(textTex.Get(), nullptr, &textSrv);
         D3D11_SAMPLER_DESC sd{D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP,
                               D3D11_TEXTURE_ADDRESS_CLAMP};
         sd.MaxLOD = D3D11_FLOAT32_MAX;
@@ -632,7 +636,7 @@ void run() {
             x.xrCreateActionSpace(session, &ci, &aimSpace[h]);
         }
     }
-    int eye = 0, hand = 1;  // setting this eye, pointing with this hand's controller
+    int hand = 1;  // pointing with this hand's controller
     bool triggerWas[2] = {};
 
     XrViewConfigurationView vcv[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
@@ -688,7 +692,7 @@ void run() {
                     XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                     bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                     begun = XR_SUCCEEDED(x.xrBeginSession(session, &bi));
-                    setStatus(begun ? "Left eye: close your right eye." : "The session didn't start.");
+                    setStatus(begun ? "The setup is showing in the headset." : "The session didn't start.");
                     if (!begun) exiting = true;
                 } else if (st == XR_SESSION_STATE_STOPPING) {
                     x.xrEndSession(session);
@@ -754,7 +758,7 @@ void run() {
                 if (trig[h] && !triggerWas[h]) hand = h;  // point with the hand that last pulled its trigger
                 triggerWas[h] = trig[h];
             }
-            // Where the pointer meets the active eye's view, 2 m out.
+            // Where the pointer meets the panel.
             XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
             const bool ok = aimSpace[hand] &&
                             XR_SUCCEEDED(x.xrLocateSpace(aimSpace[hand], space, fs.predictedDisplayTime, &loc)) &&
@@ -765,59 +769,46 @@ void run() {
                 const XrQuaternionf& q = loc.pose.orientation;
                 const float fx = -(2 * (q.x * q.z + q.w * q.y)), fy = -(2 * (q.y * q.z - q.w * q.x)),
                             fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
-                const XrVector3f& e = views[eye].pose.position;
-                const float dx = loc.pose.position.x + 2 * fx - e.x, dy = loc.pose.position.y + 2 * fy - e.y,
-                            dz = loc.pose.position.z + 2 * fz - e.z;
-                // Into the eye's own frame: the inverse of its orientation.
-                const XrQuaternionf& r = views[eye].pose.orientation;
-                const float m[3][3] = {
-                    {1 - 2 * (r.y * r.y + r.z * r.z), 2 * (r.x * r.y - r.w * r.z), 2 * (r.x * r.z + r.w * r.y)},
-                    {2 * (r.x * r.y + r.w * r.z), 1 - 2 * (r.x * r.x + r.z * r.z), 2 * (r.y * r.z - r.w * r.x)},
-                    {2 * (r.x * r.z - r.w * r.y), 2 * (r.y * r.z + r.w * r.x), 1 - 2 * (r.x * r.x + r.y * r.y)}};
-                const float vx = m[0][0] * dx + m[1][0] * dy + m[2][0] * dz;
-                const float vy = m[0][1] * dx + m[1][1] * dy + m[2][1] * dz;
-                const float vz = m[0][2] * dx + m[1][2] * dy + m[2][2] * dz;
-                if (vz < -0.05f) {
-                    pointerX = vx / -vz, pointerY = vy / -vz;
+                const float d = fz < -0.05f ? (-kPanelDist - loc.pose.position.z) / fz : -1.0f;
+                if (d > 0) {
+                    pointerX = loc.pose.position.x + d * fx, pointerY = loc.pose.position.y + d * fy;
                     pointerSeen = true;
                 }
             }
-            const float bx = eye ? kSideX : -kSideX;
-            onButton = pointerSeen && std::hypot(pointerX - bx, pointerY - kButtonY) < kButtonR;
+            onButton = pointerSeen && std::hypot(pointerX, pointerY - kButtonY) < kButtonR;
             if (onButton && trig[hand] && !buttonWas) {
-                if (eye == 0) {
-                    eye = 1;
-                    setStatus("Left eye done. Right eye: close your left eye.");
-                } else {
-                    {
-                        std::lock_guard lock(g_mutex);
-                        g_finished = true;
-                    }
-                    setStatus("Both eyes done.");
-                    if (!requested) {
-                        requested = true;
-                        x.xrRequestExitSession(session);
-                    }
+                {
+                    std::lock_guard lock(g_mutex);
+                    g_finished = true;
+                }
+                setStatus("Done.");
+                if (!requested) {
+                    requested = true;
+                    x.xrRequestExitSession(session);
                 }
             }
             buttonWas = trig[hand];
-            // Each eye's label, redrawn when its size changes.
-            for (int e = 0; e < 2; e++) {
-                char line[64];
-                // Degrees, and the share of the headset's own view as tangents (as Virtual Desktop gives it).
+            // The panel's numbers, redrawn when they change. The sliders are mirrored, so one
+            // eye's width and height stand for both; together the eyes reach both outer edges.
+            {
+                auto deg = [&](int e, int k) { return fov::edge(edges, headset, e, k); };
+                // The share of the headset's own view as tangents (as Virtual Desktop gives it).
                 auto tn = [&](int k, bool own) {
-                    return std::tan((own ? headset[e][k] : fov::edge(edges, headset, e, k)) * 3.14159265f / 180.0f);
+                    return std::tan((own ? headset[0][k] : deg(0, k)) * 3.14159265f / 180.0f);
                 };
-                const float pw = 100 * (tn(0, false) + tn(1, false)) / (tn(0, true) + tn(1, true));
-                const float ph = 100 * (tn(2, false) + tn(3, false)) / (tn(2, true) + tn(3, true));
-                snprintf(line, sizeof(line), "%.1f\xC2\xB0 \xC3\x97 %.1f\xC2\xB0\n%.0f%% \xC3\x97 %.0f%%",
-                         fov::edge(edges, headset, e, 0) + fov::edge(edges, headset, e, 1),
-                         fov::edge(edges, headset, e, 2) + fov::edge(edges, headset, e, 3), pw, ph);
-                if (shown[e] == line) continue;
-                shown[e] = line;
-                std::vector<uint8_t> pix;
-                drawLabel(line, pix);
-                if (textTex[e] && !pix.empty()) ctx->UpdateSubresource(textTex[e].Get(), 0, nullptr, pix.data(), kTextW, 0);
+                const float pctW = 100 * (tn(0, false) + tn(1, false)) / (tn(0, true) + tn(1, true));
+                const float pctH = 100 * (tn(2, false) + tn(3, false)) / (tn(2, true) + tn(3, true));
+                char line[192];
+                snprintf(line, sizeof(line),
+                         "%.1f\xC2\xB0 \xC3\x97 %.1f\xC2\xB0 per eye\n%.1f\xC2\xB0 wide with both eyes\n"
+                         "%.0f%% \xC3\x97 %.0f%% of the full view",
+                         deg(0, 0) + deg(0, 1), deg(0, 2) + deg(0, 3), deg(0, 0) + deg(1, 1), pctW, pctH);
+                if (shown != line) {
+                    shown = line;
+                    std::vector<uint8_t> pix;
+                    drawLabel(line, pix);
+                    if (textTex && !pix.empty()) ctx->UpdateSubresource(textTex.Get(), 0, nullptr, pix.data(), kTextW, 0);
+                }
             }
         }
         XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
@@ -850,11 +841,11 @@ void run() {
                 p.blurs[3] = edges.fovSmearColour ? 1.0f : 0.0f;
                 for (int k = 0; k < 4; k++)
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
-                p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen && e == eye ? 1.0f : 0.0f;
-                p.pointer[3] = e == eye ? 1.0f : 0.0f;
-                const float side = e ? kSideX : -kSideX;
-                p.button[0] = side, p.button[1] = kButtonY, p.button[2] = kButtonR, p.button[3] = onButton ? 1.0f : 0.0f;
-                p.label[0] = side, p.label[1] = kLabelY, p.label[2] = kLabelW, p.label[3] = kLabelH;
+                p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen ? 1.0f : 0.0f;
+                p.button[0] = 0, p.button[1] = kButtonY, p.button[2] = kButtonR, p.button[3] = onButton ? 1.0f : 0.0f;
+                p.label[0] = 0, p.label[1] = kLabelY, p.label[2] = kLabelW, p.label[3] = kLabelH;
+                p.eyePos[0] = views[e].pose.position.x, p.eyePos[1] = views[e].pose.position.y;
+                p.eyePos[2] = views[e].pose.position.z, p.eyePos[3] = kPanelDist;
                 ctx->UpdateSubresource(cb.Get(), 0, nullptr, &p, 0, 0);
                 ID3D11RenderTargetView* rtv = rtvs[e][idx].Get();
                 D3D11_VIEWPORT vp{0, 0, (float)vw[e], (float)vh[e], 0, 1};
@@ -865,7 +856,7 @@ void run() {
                 ctx->VSSetShader(vs.Get(), nullptr, 0);
                 ctx->PSSetShader(ps.Get(), nullptr, 0);
                 ctx->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
-                ID3D11ShaderResourceView* srvs[2] = {textSrv[e].Get(), chartSrv.Get()};
+                ID3D11ShaderResourceView* srvs[2] = {textSrv.Get(), chartSrv.Get()};
                 ctx->PSSetShaderResources(0, 2, srvs);
                 ID3D11SamplerState* samplers[2] = {sampler.Get(), anisoSampler.Get()};
                 ctx->PSSetSamplers(0, 2, samplers);
