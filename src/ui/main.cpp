@@ -2011,7 +2011,7 @@ void pageView(App& a, float width) {
     const bool active = layerOn && known && (c.fovOn || setup);
     bool ch = false;
     // DCS takes the switch and the sliders only when it starts.
-    if (a.dcs) softText("The switch above and the five view sliders can only be changed while DCS isn't running.");
+    if (a.dcs) softText("The Turn on switch, the five view sliders and Yellow edge line can only be changed while DCS isn't running.");
     ImGui::Dummy(ImVec2(0, S(4)));
     {
         // Five sliders for both eyes; the app writes the edges they give (fov.h).
@@ -2058,18 +2058,18 @@ void pageView(App& a, float width) {
     {
         // An experiment: in the headset setup and in DCS.
         ImGui::Dummy(ImVec2(0, S(4)));
+        if (switchRow("##fovline", "Yellow edge line",
+                      "For the headset setup only: a bright yellow line around the edges of each eye's view, to check how far out you can see. It doesn't show in DCS.",
+                      c.fovLine, inner, active && !a.dcs)) {
+            c.fovLine = !c.fovLine;
+            ch = true;
+        }
+        ImGui::Dummy(ImVec2(0, S(4)));
         bool soft = c.fovSmear > 0;
         if (switchRow("##fovsoft", "Soft edges",
                       "Fades the edge of the picture into black instead of cutting it off sharply. It takes effect while flying.",
                       soft, inner, active)) {
             c.fovSmear = soft ? 0.0f : 2.5f;
-            ch = true;
-        }
-        ImGui::Dummy(ImVec2(0, S(4)));
-        if (switchRow("##fovline", "Yellow edge line",
-                      "A bright yellow line around the edge of the picture DCS draws, in the headset setup and in DCS, to check how far out you can see. It takes effect while flying.",
-                      c.fovLine, inner, active)) {
-            c.fovLine = !c.fovLine;
             ch = true;
         }
 #if 0  // The settings the soft edges were tuned with. Config reads fixed values in their place.

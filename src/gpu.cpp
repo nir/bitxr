@@ -314,26 +314,16 @@ ID3D11RenderTargetView* Gpu::rtvFor(ID3D11Texture2D* tex, DXGI_FORMAT fmt, UINT 
 }
 
 void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Texture2D* dst, int dstW, int dstH,
-                int x0, int y0, const float full[4], const float p[4], int eye, bool colour, int strip, bool line) {
+                int x0, int y0, const float full[4], const float p[4], int eye, bool colour, int strip) {
     if (eye < 0 || eye > 1 || r.w <= 0 || r.h <= 0) return;
     ID3D11RenderTargetView* rtv = rtvFor(dst, fmt, 0);
     if (!rtv) return;
     const D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.w), (UINT)(r.y + r.h), 1};
-    // The yellow line around the picture: one pixel on it and two outside, where there is room.
-    auto outline = [&] {
-        if (!line) return;
-        const LONG l = std::max(x0 - 2, 0), t = std::max(y0 - 2, 0);
-        const LONG rr = std::min(x0 + r.w + 2, dstW), b = std::min(y0 + r.h + 2, dstH);
-        const D3D11_RECT sides[4] = {{l, t, rr, y0 + 1}, {l, y0 + r.h - 1, rr, b}, {l, t, x0 + 1, b}, {x0 + r.w - 1, t, rr, b}};
-        const float yellow[4] = {1, 1, 0, 1};
-        m_context->ClearView(rtv, yellow, sides, 4);
-    };
     if (p[0] <= 0) {  // no smear: black around, the picture copied into it, and nothing else
         const float black[4] = {0, 0, 0, 1};
         m_context->ClearRenderTargetView(rtv, black);
         m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
         timerMark();
-        outline();
         return;
     }
     // The picture's four edge strips, each with all its mipmaps for the blur.
@@ -421,7 +411,6 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     m_context->PSSetShaderResources(0, 4, none);
     m_context->OMSetRenderTargets(0, nullptr, nullptr);
     m_context->RSSetState(m_raster.Get());
-    outline();
 }
 
 void Gpu::timerBegin() {
