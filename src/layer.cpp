@@ -988,7 +988,8 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
 }
 
 // TEST (branch stencil2): with [fov], DCS's own picture goes to VD as it is, at DCS's size:
-// no copy, no margin, no soft edges, no panel. To see what VD does with its edges.
+// no copy, no margin, no soft edges. The panel is a layer of its own and stays. To see what
+// VD does with the edges of DCS's picture.
 constexpr bool kPlainHandover = true;
 
 // Without downsampling, frames go to the runtime unchanged; this only reads
@@ -1114,7 +1115,6 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     // GPU already at work on it), and hands it in with VD's own display time.
     XrFrameEndInfo out = rewritten ? rewrite.info : *frameEndInfo;
     const XrFrameEndInfo plain = out;
-    if (g.fovOn && kPlainHandover) panel = message = nullptr;  // nothing of BitXR's in the frame
     std::vector<const XrCompositionLayerBaseHeader*> withPanel;
     if (panel || message) {
         withPanel.assign(out.layers, out.layers + out.layerCount);
