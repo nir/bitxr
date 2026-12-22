@@ -686,6 +686,7 @@ void writeIni(App& a) {
             }
     if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"smear_deg", fmt("%g", c.fovSmear));
     if (std::fabs(c.fovSmearBlur - disk.fovSmearBlur) > 1e-4f) writeKey(L"fov", L"smear_blur", fmt("%g", c.fovSmearBlur));
+    if (c.fovSmearColour != disk.fovSmearColour) writeKey(L"fov", L"smear_colour", c.fovSmearColour ? "1" : "0");
     if (std::fabs(c.fovSmearBlurEnd - disk.fovSmearBlurEnd) > 1e-4f)
         writeKey(L"fov", L"smear_blur_end", fmt("%g", c.fovSmearBlurEnd));
     if (std::fabs(c.fovSmearInside - disk.fovSmearInside) > 1e-4f)
@@ -2034,6 +2035,13 @@ void pageView(App& a, float width) {
             ch = true;
         }
         const bool on = active && c.fovSmear > 0;
+        ImGui::Dummy(ImVec2(0, S(4)));
+        if (switchRow("##fovsmearcolour", "Colour only",
+                      "Past the edge, only the colour at the edge is stretched outwards, heavily blurred, instead of a mirror of the picture. No shapes, so nothing moves the wrong way when you turn your head.",
+                      c.fovSmearColour, inner, on)) {
+            c.fovSmearColour = !c.fovSmearColour;
+            ch = true;
+        }
         float in = c.fovSmearInside;
         if (sliderRow(a, "Blur starts inside", "Blur starts inside: how many pixels inside the edge the picture starts to blur, so it runs into the mirror past the edge.",
                       "##fovsmearinside", &in, 0.0f, 32.0f, "%.0f px", inner, on)) {

@@ -314,7 +314,7 @@ ID3D11RenderTargetView* Gpu::rtvFor(ID3D11Texture2D* tex, DXGI_FORMAT fmt, UINT 
 }
 
 void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Texture2D* dst, int dstW, int dstH,
-                int x0, int y0, const float full[4], const float p[4], int eye) {
+                int x0, int y0, const float full[4], const float p[4], int eye, bool colour) {
     if (eye < 0 || eye > 1 || r.w <= 0 || r.h <= 0) return;
     ID3D11RenderTargetView* rtv = rtvFor(dst, fmt, 0);
     if (!rtv) return;
@@ -364,7 +364,7 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
         float full[4], rect[4], size[4], smear[4];
     } c = {{full[0], full[1], full[2], full[3]},
            {(float)x0, (float)y0, (float)(x0 + r.w), (float)(y0 + r.h)},
-           {(float)dstW, (float)dstH, 0, 0},
+           {(float)dstW, (float)dstH, colour ? 1.0f : 0.0f, 0},
            {p[0], p[1], p[2], p[3]}};
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(m_context->Map(m_smearParams.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

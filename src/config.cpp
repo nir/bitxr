@@ -205,6 +205,7 @@ Config loadConfig() {
                                                 {L"right_eye_left", L"right_eye_right", L"right_eye_up", L"right_eye_down"}};
             cfg.fovEdge[e][k] = std::clamp((float)atof(readString(file, keys[e][k], "0", L"fov").c_str()), 0.0f, 89.0f);
         }
+    cfg.fovSmearColour = readString(file, L"smear_colour", "0", L"fov") != "0";
     cfg.fovSmearInside = std::clamp((float)atof(readString(file, L"smear_inside_px", "4", L"fov").c_str()), 0.0f, 32.0f);
     cfg.fovSmearBlurEnd = std::clamp((float)atof(readString(file, L"smear_blur_end", "50", L"fov").c_str()), 0.0f, 100.0f);
     cfg.fovSmearBlur = std::clamp((float)atof(readString(file, L"smear_blur", "50", L"fov").c_str()), 0.0f, 100.0f);

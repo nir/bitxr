@@ -43,9 +43,10 @@ public:
     // [fov] smear: copies srcRect of src (DCS's picture) to (x0, y0) of dst, a frame of dstW x dstH
     // covering the view 'full' (tangents left, right, up, down), and fills the border around it
     // with the blurred, fading mirror (smear_ps.hlsl). 'eye' picks the blur texture.
-    // p: smear degrees, pixels inside, blur at the start, blur at the end (0..1).
+    // p: smear degrees, pixels inside, blur at the start, blur at the end (0..1). colour: no mirror,
+    // only the edge's colour stretched outwards.
     void smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& srcRect, ID3D11Texture2D* dst, int dstW, int dstH,
-               int x0, int y0, const float full[4], const float p[4], int eye);
+               int x0, int y0, const float full[4], const float p[4], int eye, bool colour);
 
     // GPU time of the work between timerBegin() and timerEnd(), read a few frames later without
     // waiting: timerRead() returns the ms of the oldest finished measurement, or -1 if none is ready.

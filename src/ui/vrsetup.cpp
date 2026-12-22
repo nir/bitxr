@@ -111,7 +111,7 @@ cbuffer P : register(b0) {
     float4 pointer;   // the pointer (tangents x, y), 1 if shown, 1 on the active eye
     float4 button;    // the Done button (tangents x, y), its radius (tangent), 1 when pointed at
     float4 label;     // the label's centre (tangents x, y), half its width and height (tangents)
-    float4 blurs;     // the smear's blur: starts this many pixels inside the edge; strength there, at its end (0..1)
+    float4 blurs;     // the smear's blur: starts this many pixels inside the edge; strength there, at its end (0..1); 1: colour only
 };
 Texture2D<float> text : register(t0);  // this eye's label: its width and height in degrees
 Texture2D<float4> chart : register(t1);  // one tile of the chart, in colour, repeated around the cylinder
@@ -176,8 +176,14 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float past = max(abs(am.x - ad.x), abs(am.y - ad.y)) * 0.5;  // degrees past the edge
         float k = past / smear;  // 0 at the edge, 1 at the end
         if (k >= 1) return float4(0, 0, 0, 1);
-        float2 rm = radians(am);
         float blur = 1 + 128 * lerp(blurs.y, blurs.z, saturate((past - s0) / span));
+        if (blurs.w > 0.5) {
+            // Colour only: the nearest point on the edge, ever more blurred over the first third
+            // of the smear (from where the picture's own blur left off), so it joins without a seam.
+            am = clamp(ad, float2(ed.x, ed.w), float2(ed.y, ed.z));
+            blur = lerp(blur, max(blur, 48), saturate(past / (smear / 3)));
+        }
+        float2 rm = radians(am);
         float3 m = chartAt(sin(rm) / cos(rm), gx * blur, gy * blur);  // (the cbuffer's "tan" hides tan())
         return float4(m * (1 - smoothstep(0, 1, k)), 1);
     }
@@ -841,6 +847,7 @@ void run() {
                     for (int j = 0; j < 3; j++) p.row[i][j] = m[i][j];
                 p.view[0] = (float)vw[e], p.view[1] = (float)vh[e], p.view[2] = edges.fovSmear;
                 p.blurs[0] = edges.fovSmearInside, p.blurs[1] = edges.fovSmearBlur / 100, p.blurs[2] = edges.fovSmearBlurEnd / 100;
+                p.blurs[3] = edges.fovSmearColour ? 1.0f : 0.0f;
                 for (int k = 0; k < 4; k++)
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen && e == eye ? 1.0f : 0.0f;

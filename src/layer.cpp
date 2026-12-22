@@ -887,7 +887,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
                 s.gpu.begin();
                 s.gpu.smear(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format,
                             {r.offset.x, r.offset.y, r.extent.width, r.extent.height}, sc.smearImages[idx], (int)fw,
-                            (int)fh, x0, y0, rt, p, v);
+                            (int)fh, x0, y0, rt, p, v, g.cfg.fovSmearColour);
                 s.gpu.end();
                 s.gpu.timerEnd();
                 Vrs::get().invalidate(s.gpu.context());

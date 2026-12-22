@@ -7,7 +7,7 @@ cbuffer Smear : register(b1)
 {
     float4 full;   // the frame's view as tangents: left, right, up, down
     float4 rect;   // DCS's picture in the frame: x0, y0, x1, y1 (pixels)
-    float4 size;   // the frame's width, height
+    float4 size;   // the frame's width, height; 1 for colour only
     float4 smear;  // degrees, pixels inside, blur at the start, blur at the end (0..1)
 };
 Texture2D<float4> pic : register(t0);  // DCS's picture, with mipmaps
@@ -50,6 +50,12 @@ float4 main(float4 pos : SV_Position) : SV_Target
         s = past;
     }
     float lod = log2(1 + 128 * lerp(smear.z, smear.w, saturate((s - s0) / span)));
+    if (size.z > 0.5 && inside < 0) {
+        // Colour only: the nearest point on the edge, ever more blurred over the first third
+        // of the smear (from where the picture's own blur left off), so it joins without a seam.
+        am = clamp(ad, float2(ed.x, ed.w), float2(ed.y, ed.z));
+        lod = lerp(lod, max(lod, log2(48.0)), saturate(past / (smear.x / 3)));
+    }
     float2 uv = (pixAt(tan(radians(am))) - rect.xy) / (rect.zw - rect.xy);
     float3 c = pic.SampleLevel(lin, uv, lod).rgb;
     if (inside >= 0) {
