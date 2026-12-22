@@ -87,14 +87,14 @@ private:
     D3D11_TEXTURE2D_DESC m_copyDesc = {};
     DXGI_FORMAT m_copyViewFmt = DXGI_FORMAT_UNKNOWN;
     int m_midW = 0, m_midH = 0;
-    // smear: per eye and edge (top, bottom, left, right), the edge's row of DCS's picture and
-    // the short blurred line made from it; the shaders, sampler, constants, scissor state.
-    ComPtr<ID3D11Texture2D> m_edge[2][4], m_line[2][4];
-    ComPtr<ID3D11ShaderResourceView> m_edgeSrv[2][4], m_lineSrv[2][4];
-    ComPtr<ID3D11RenderTargetView> m_lineRtv[2][4];
-    int m_edgeW[2] = {}, m_edgeH[2] = {};
-    DXGI_FORMAT m_edgeTexFmt[2] = {}, m_edgeFmt[2] = {};
-    ComPtr<ID3D11PixelShader> m_smearPs, m_smearLinePs;
+    // smear: per eye and edge (top, bottom, left, right), the strip of DCS's picture along the
+    // edge and the small soft copy made from it; the shaders, sampler, constants, scissor state.
+    ComPtr<ID3D11Texture2D> m_strip[2][4], m_quarter[2][4], m_soft[2][4];
+    ComPtr<ID3D11ShaderResourceView> m_stripSrv[2][4], m_quarterSrv[2][4], m_softSrv[2][4];
+    ComPtr<ID3D11RenderTargetView> m_quarterRtv[2][4], m_softRtv[2][4];
+    int m_stripW[2] = {}, m_stripH[2] = {}, m_stripDepth[2][4] = {};
+    DXGI_FORMAT m_stripTexFmt[2] = {}, m_stripFmt[2] = {};
+    ComPtr<ID3D11PixelShader> m_smearPs, m_smearSoftPs;
     ComPtr<ID3D11SamplerState> m_linear;
     ComPtr<ID3D11Buffer> m_smearParams;
     ComPtr<ID3D11RasterizerState> m_scissor;

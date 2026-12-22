@@ -58,7 +58,7 @@ add_shader(overlay_ps    ps_5_0)
 add_shader(downscale_h_ps ps_5_0)
 add_shader(downscale_v_ps ps_5_0)
 add_shader(smear_ps ps_5_0)
-add_shader(smear_line_ps ps_5_0)
+add_shader(smear_soft_ps ps_5_0)
 
 # Two variants of the settings app: the default carries the layer and installs
 # it itself (BitXR.exe); BITXR_MSI=ON builds it without the layer, for the BitXR

@@ -9,7 +9,7 @@
 #include "overlay_ps.h"
 #include "downscale_h_ps.h"
 #include "downscale_v_ps.h"
-#include "smear_line_ps.h"
+#include "smear_soft_ps.h"
 #include "smear_ps.h"
 
 namespace bitxr {
@@ -48,7 +48,7 @@ bool Gpu::init(ID3D11Device* device) {
     if (SUCCEEDED(hr)) hr = m_device->CreateRasterizerState(&rd, &m_raster);
     if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(g_smear_ps, sizeof(g_smear_ps), nullptr, &m_smearPs);
     if (SUCCEEDED(hr))
-        hr = m_device->CreatePixelShader(g_smear_line_ps, sizeof(g_smear_line_ps), nullptr, &m_smearLinePs);
+        hr = m_device->CreatePixelShader(g_smear_soft_ps, sizeof(g_smear_soft_ps), nullptr, &m_smearSoftPs);
     if (SUCCEEDED(hr)) {
         D3D11_RASTERIZER_DESC sr = rd;
         sr.ScissorEnable = TRUE;
@@ -328,18 +328,27 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     timerMark();  // the clear and the copy alone, for the log
     if (band[0] <= 0 && band[1] <= 0 && band[2] <= 0 && band[3] <= 0) return;  // no soft edges
 
-    constexpr int kLine = 128;  // the blurred lines' length
+    // Each strip goes as far into the picture as its band is wide, in steps of 32 pixels, so
+    // that the textures stay while the offsets slide the view. Order: top, bottom, left, right.
+    int depth[4];
+    for (int i = 0; i < 4; i++) {
+        const int b = band[i < 2 ? 2 + i : i - 2];
+        depth[i] = std::clamp((b + 31) / 32 * 32, 1, i < 2 ? r.h : r.w);
+    }
+    auto width = [&](int i) { return i < 2 ? r.w : depth[i]; };
+    auto height = [&](int i) { return i < 2 ? depth[i] : r.h; };
     D3D11_TEXTURE2D_DESC sd;
     src->GetDesc(&sd);
-    if (!m_edge[eye][0] || m_edgeW[eye] != r.w || m_edgeH[eye] != r.h || m_edgeTexFmt[eye] != sd.Format ||
-        m_edgeFmt[eye] != fmt) {
+    if (!m_strip[eye][0] || m_stripW[eye] != r.w || m_stripH[eye] != r.h || m_stripTexFmt[eye] != sd.Format ||
+        m_stripFmt[eye] != fmt || memcmp(m_stripDepth[eye], depth, sizeof(depth)) != 0) {
         HRESULT hr = S_OK;
         for (int i = 0; i < 4; i++) {
-            m_edge[eye][i].Reset(), m_edgeSrv[eye][i].Reset();
-            m_line[eye][i].Reset(), m_lineSrv[eye][i].Reset(), m_lineRtv[eye][i].Reset();
+            m_strip[eye][i].Reset(), m_stripSrv[eye][i].Reset();
+            m_quarter[eye][i].Reset(), m_quarterSrv[eye][i].Reset(), m_quarterRtv[eye][i].Reset();
+            m_soft[eye][i].Reset(), m_softSrv[eye][i].Reset(), m_softRtv[eye][i].Reset();
             D3D11_TEXTURE2D_DESC d = {};
-            d.Width = i < 2 ? r.w : 1;
-            d.Height = i < 2 ? 1 : r.h;
+            d.Width = width(i);
+            d.Height = height(i);
             d.MipLevels = 1;
             d.ArraySize = 1;
             d.Format = sd.Format;
@@ -350,27 +359,33 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
             v.Format = fmt;
             v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
             v.Texture2D.MipLevels = 1;
-            if (SUCCEEDED(hr)) hr = m_device->CreateTexture2D(&d, nullptr, &m_edge[eye][i]);
-            if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_edge[eye][i].Get(), &v, &m_edgeSrv[eye][i]);
-            d.Width = kLine, d.Height = 1, d.Format = fmt;
+            if (SUCCEEDED(hr)) hr = m_device->CreateTexture2D(&d, nullptr, &m_strip[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_strip[eye][i].Get(), &v, &m_stripSrv[eye][i]);
+            d.Width = std::max(1, width(i) / 4), d.Height = std::max(1, height(i) / 4), d.Format = fmt;
             d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-            if (SUCCEEDED(hr)) hr = m_device->CreateTexture2D(&d, nullptr, &m_line[eye][i]);
-            if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_line[eye][i].Get(), &v, &m_lineSrv[eye][i]);
-            if (SUCCEEDED(hr)) hr = m_device->CreateRenderTargetView(m_line[eye][i].Get(), nullptr, &m_lineRtv[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateTexture2D(&d, nullptr, &m_quarter[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_quarter[eye][i].Get(), &v, &m_quarterSrv[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateRenderTargetView(m_quarter[eye][i].Get(), nullptr, &m_quarterRtv[eye][i]);
+            d.Width = std::max(1, width(i) / 16), d.Height = std::max(1, height(i) / 16);
+            if (SUCCEEDED(hr)) hr = m_device->CreateTexture2D(&d, nullptr, &m_soft[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_soft[eye][i].Get(), &v, &m_softSrv[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateRenderTargetView(m_soft[eye][i].Get(), nullptr, &m_softRtv[eye][i]);
         }
         if (FAILED(hr)) {
             logf("smear: the soft edges' textures failed 0x%08x", hr);
-            for (int i = 0; i < 4; i++) m_edge[eye][i].Reset();
+            for (int i = 0; i < 4; i++) m_strip[eye][i].Reset();
             return;
         }
-        m_edgeW[eye] = r.w, m_edgeH[eye] = r.h;
-        m_edgeTexFmt[eye] = sd.Format, m_edgeFmt[eye] = fmt;
+        m_stripW[eye] = r.w, m_stripH[eye] = r.h;
+        m_stripTexFmt[eye] = sd.Format, m_stripFmt[eye] = fmt;
+        memcpy(m_stripDepth[eye], depth, sizeof(depth));
         logf("smear: %s eye's picture %dx%d goes at %d,%d of a %dx%d frame; soft edges %d/%d/%d/%d px",
              eye ? "right" : "left", r.w, r.h, x0, y0, dstW, dstH, band[0], band[1], band[2], band[3]);
     }
     const UINT L = r.x, T = r.y, R = r.x + r.w, B = r.y + r.h;
-    const D3D11_BOX rows[4] = {{L, T, 0, R, T + 1, 1}, {L, B - 1, 0, R, B, 1}, {L, T, 0, L + 1, B, 1}, {R - 1, T, 0, R, B, 1}};
-    auto constants = [&](const float (&c)[8]) {
+    const UINT dt = depth[0], db = depth[1], dl = depth[2], dr = depth[3];
+    const D3D11_BOX boxes[4] = {{L, T, 0, R, T + dt, 1}, {L, B - db, 0, R, B, 1}, {L, T, 0, L + dl, B, 1}, {R - dr, T, 0, R, B, 1}};
+    auto constants = [&](const float (&c)[12]) {
         D3D11_MAPPED_SUBRESOURCE m;
         if (FAILED(m_context->Map(m_smearParams.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
         memcpy(m.pData, c, sizeof(c));
@@ -382,23 +397,32 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     ID3D11SamplerState* ss[] = {m_linear.Get()};
     m_context->PSSetSamplers(0, 1, ss);
     m_context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-    // The blurred lines.
-    const D3D11_VIEWPORT line = {0, 0, (float)kLine, 1, 0, 1};
-    m_context->RSSetViewports(1, &line);
+    // The soft copies.
     m_context->RSSetState(m_raster.Get());
-    m_context->PSSetShader(m_smearLinePs.Get(), nullptr, 0);
+    m_context->PSSetShader(m_smearSoftPs.Get(), nullptr, 0);
     for (int i = 0; i < 4; i++) {
-        m_context->CopySubresourceRegion(m_edge[eye][i].Get(), 0, 0, 0, 0, src, 0, &rows[i]);
-        const float c[8] = {(float)kLine, i < 2 ? 0.0f : 1.0f};
-        if (!constants(c)) return;
-        ID3D11RenderTargetView* to = m_lineRtv[eye][i].Get();
-        m_context->OMSetRenderTargets(1, &to, nullptr);
-        m_context->PSSetShaderResources(0, 1, m_edgeSrv[eye][i].GetAddressOf());
-        m_context->Draw(3, 0);
+        m_context->CopySubresourceRegion(m_strip[eye][i].Get(), 0, 0, 0, 0, src, 0, &boxes[i]);
+        // To a quarter (each texel its own 4 x 4 pixels), then to a sixteenth, overlapping.
+        auto shrink = [&](int by, float area, float taps, ID3D11ShaderResourceView* from, ID3D11RenderTargetView* to) {
+            const float w = (float)std::max(1, width(i) / by), h = (float)std::max(1, height(i) / by);
+            const float c[12] = {w, h, area, taps};
+            if (!constants(c)) return false;
+            const D3D11_VIEWPORT part = {0, 0, w, h, 0, 1};
+            m_context->RSSetViewports(1, &part);
+            ID3D11ShaderResourceView* none = nullptr;
+            m_context->PSSetShaderResources(0, 1, &none);
+            m_context->OMSetRenderTargets(1, &to, nullptr);
+            m_context->PSSetShaderResources(0, 1, &from);
+            m_context->Draw(3, 0);
+            return true;
+        };
+        if (!shrink(4, 1, 2, m_stripSrv[eye][i].Get(), m_quarterRtv[eye][i].Get())) return;
+        if (!shrink(16, 2, 4, m_quarterSrv[eye][i].Get(), m_softRtv[eye][i].Get())) return;
     }
-    // The band around the picture.
-    const float c[8] = {(float)x0, (float)y0, (float)(x0 + r.w), (float)(y0 + r.h),
-                        (float)band[0], (float)band[1], (float)band[2], (float)band[3]};
+    // The bands around the picture.
+    const float c[12] = {(float)x0, (float)y0, (float)(x0 + r.w), (float)(y0 + r.h),
+                         (float)band[0], (float)band[1], (float)band[2], (float)band[3],
+                         (float)depth[2], (float)depth[3], (float)depth[0], (float)depth[1]};
     if (!constants(c)) return;
     m_context->OMSetRenderTargets(1, &rtv, nullptr);
     const D3D11_VIEWPORT vp = {0, 0, (float)dstW, (float)dstH, 0, 1};
@@ -406,7 +430,7 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     m_context->RSSetState(m_scissor.Get());
     m_context->PSSetShader(m_smearPs.Get(), nullptr, 0);
     ID3D11ShaderResourceView* srvs[4];
-    for (int i = 0; i < 4; i++) srvs[i] = m_lineSrv[eye][i].Get();
+    for (int i = 0; i < 4; i++) srvs[i] = m_softSrv[eye][i].Get();
     m_context->PSSetShaderResources(0, 4, srvs);
     const int ix1 = x0 + r.w, iy1 = y0 + r.h;
     const int ox0 = std::max(x0 - band[0], 0), oy0 = std::max(y0 - band[2], 0);

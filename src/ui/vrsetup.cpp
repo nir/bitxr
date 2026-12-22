@@ -158,8 +158,8 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (pointer.w > 0.5 && inside > -2 && inside < 1) return float4(1, 1, 0, 1);
     if (inside < 0) {
         if (smear <= 0) return float4(0, 0, 0, 1);
-        // The soft edges, as DCS gets them (smear_ps.hlsl): the colour along the edge, heavily
-        // blurred, stretched outwards and fading to black across the smear's degrees.
+        // The soft edges, as DCS gets them (smear_ps.hlsl): the last strip inside the edge, as
+        // wide as the soft edge, shifted outwards past it, blurred and fading to black.
         float2 lo = float2(edges.x, edges.w), hi = float2(edges.y, edges.z);
         float2 q = clamp(t, lo, hi);  // the nearest point of the picture
         float2 at = float2(t.x < lo.x ? lo.x : hi.x, t.y < lo.y ? lo.y : hi.y);  // the edges on that side
@@ -168,17 +168,14 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float2 k2 = (t - q) * sign(t - q) / width;
         float k = max(k2.x, k2.y);
         if (k >= 1) return float4(0, 0, 0, 1);
-        // Along the edge: the top and bottom run across, the left and right up and down.
-        float2 along = k2.y >= k2.x ? float2(1, 0) : float2(0, 1);
-        float len = dot(hi - lo, along);
-        const int N = 16;
-        float wide = max(len / 64 / dot(px, along) / N * 2, 1);  // the taps' spacing, pixels
+        if (k2.y >= k2.x) q.y = t.y - sign(t.y - q.y) * width.y;
+        else q.x = t.x - sign(t.x - q.x) * width.x;
+        // Blurred over an area of about 32 pixels each way, as DCS's soft copies are.
         float3 soft = 0;
-        for (int i = 0; i < N; i++) {
-            float2 s = clamp(q + along * len / 32 * ((i + 0.5) / N - 0.5), lo, hi);
-            soft += chartAt(s, gx * wide, gy * wide);
-        }
-        return float4(soft / N * (1 - smoothstep(0, 1, saturate(k))), 1);
+        for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 4; i++)
+                soft += chartAt(clamp(q + (float2(i, j) - 1.5) * 8 * px, lo, hi), gx * 10, gy * 10);
+        return float4(soft / 16 * (1 - smoothstep(0, 1, saturate(k))), 1);
     }
     // The panel, floating in the room for both eyes. p is where this pixel's line of sight
     // crosses its plane, in metres.
