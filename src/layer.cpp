@@ -917,10 +917,11 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             const float dt[4] = {std::tan(df.angleLeft), std::tan(df.angleRight), std::tan(df.angleUp), std::tan(df.angleDown)};
             if (dt[1] - dt[0] <= 0 || dt[2] - dt[3] <= 0) continue;
             const double px = r.extent.width / double(dt[1] - dt[0]), py = r.extent.height / double(dt[2] - dt[3]);
-            // TEST (branch stencil2): the frame covers the headset's whole view, as VD expects
-            // it, at DCS's pixels per tangent; black around DCS's picture, no soft edges.
-            const float want[4] = {std::tan(rf.angleLeft), std::tan(rf.angleRight), std::tan(rf.angleUp),
-                                   std::tan(rf.angleDown)};
+            // TEST (branch stencil2): the frame is DCS's picture plus 2 degrees of black on the
+            // inner (nose) edge only, within the headset's own view; no soft edges.
+            const float inner = 2.0f * 3.14159265f / 180.0f;
+            const float want[4] = {v == 1 ? std::tan(std::max(df.angleLeft - inner, rf.angleLeft)) : dt[0],
+                                   v == 0 ? std::tan(std::min(df.angleRight + inner, rf.angleRight)) : dt[1], dt[2], dt[3]};
             const int x0 = (int)std::lround(px * (dt[0] - want[0])), y0 = (int)std::lround(py * (want[2] - dt[2]));
             const int x1 = (int)std::lround(px * (want[1] - dt[1])), y1 = (int)std::lround(py * (dt[3] - want[3]));
             const uint32_t fw = (uint32_t)(r.extent.width + x0 + x1), fh = (uint32_t)(r.extent.height + y0 + y1);
@@ -955,7 +956,9 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             view.subImage.swapchain = sc.smear;
             view.subImage.imageRect = {{0, 0}, {(int32_t)fw, (int32_t)fh}};
             view.subImage.imageArrayIndex = 0;
-            view.fov = rf;
+            // The angles exactly as the whole pixels give them.
+            view.fov = {(float)std::atan(dt[0] - x0 / px), (float)std::atan(dt[1] + x1 / px),
+                        (float)std::atan(dt[2] + y0 / py), (float)std::atan(dt[3] - y1 / py)};
             changed = true;
         }
         if (!changed) continue;
