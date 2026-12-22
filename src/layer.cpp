@@ -801,7 +801,7 @@ bool downsampleFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out, bo
     return true;
 }
 
-// Creates (or re-creates at a new size) the full-view swapchain for one eye's smear. g.mutex held.
+// Creates (or re-creates at a new size) the swapchain for one eye's smear. g.mutex held.
 bool ensureSmear(Session& s, Swapchain& sc, uint32_t w, uint32_t h) {
     if (sc.smear != XR_NULL_HANDLE && sc.smearW == w && sc.smearH == h) return true;
     destroySmear(&s, sc);
@@ -828,13 +828,13 @@ bool ensureSmear(Session& s, Swapchain& sc, uint32_t w, uint32_t h) {
     for (auto& img : imgs) sc.smearImages.push_back(img.texture);
     sc.smearW = w;
     sc.smearH = h;
-    logf("smear: full-view swapchain %ux%u, %u images", w, h, n);
+    logf("smear: swapchain %ux%u, %u images", w, h, n);
     return true;
 }
 
-// [fov] smear_deg > 0: each eye's picture goes into the middle of a frame covering the
-// headset's whole view, at the same pixels per tangent, with the blurred, fading mirror
-// around it; the view then reports the headset's own field of view. Only for DCS's usual
+// [fov] smear_deg > 0: each eye's picture goes into the middle of a frame just smear_deg
+// wider on each side (within the headset's own view), at the same pixels per tangent, with
+// the blurred, fading mirror around it; the view then reports that wider field of view. Only for DCS's usual
 // one swapchain per eye. Returns true if anything was rewritten. g.mutex held.
 bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     if (!g.runFovSet) return false;
@@ -880,11 +880,18 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             const XrFovf& df = view.fov;     // what DCS drew
             const XrFovf& rf = g.runFov[v];  // the headset's own
             const float dt[4] = {std::tan(df.angleLeft), std::tan(df.angleRight), std::tan(df.angleUp), std::tan(df.angleDown)};
-            const float rt[4] = {std::tan(rf.angleLeft), std::tan(rf.angleRight), std::tan(rf.angleUp), std::tan(rf.angleDown)};
             if (dt[1] - dt[0] <= 0 || dt[2] - dt[3] <= 0) continue;
             const double px = r.extent.width / double(dt[1] - dt[0]), py = r.extent.height / double(dt[2] - dt[3]);
-            const int x0 = (int)std::lround(px * (dt[0] - rt[0])), y0 = (int)std::lround(py * (rt[2] - dt[2]));
-            const uint32_t fw = (uint32_t)std::lround(px * (rt[1] - rt[0])), fh = (uint32_t)std::lround(py * (rt[2] - rt[3]));
+            // The frame: DCS's view widened by the smear on each side, within the headset's own.
+            const float sm = g.cfg.fovSmear * 3.14159265f / 180.0f;
+            const float want[4] = {std::tan(std::max(df.angleLeft - sm, rf.angleLeft)), std::tan(std::min(df.angleRight + sm, rf.angleRight)),
+                                   std::tan(std::min(df.angleUp + sm, rf.angleUp)), std::tan(std::max(df.angleDown - sm, rf.angleDown))};
+            const int x0 = (int)std::lround(px * (dt[0] - want[0])), y0 = (int)std::lround(py * (want[2] - dt[2]));
+            const int x1 = (int)std::lround(px * (want[1] - dt[1])), y1 = (int)std::lround(py * (dt[3] - want[3]));
+            const uint32_t fw = (uint32_t)(r.extent.width + x0 + x1), fh = (uint32_t)(r.extent.height + y0 + y1);
+            // Its tangents exactly as the whole pixels give them.
+            const float rt[4] = {(float)(dt[0] - x0 / px), (float)(dt[1] + x1 / px), (float)(dt[2] + y0 / py),
+                                 (float)(dt[3] - y1 / py)};
             if (x0 < 0 || y0 < 0 || x0 + r.extent.width > (int)fw || y0 + r.extent.height > (int)fh) continue;
             if (fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;  // nothing to add
             if (!ensureSmear(s, sc, fw, fh)) continue;
@@ -932,7 +939,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             view.subImage.swapchain = sc.smear;
             view.subImage.imageRect = {{0, 0}, {(int32_t)fw, (int32_t)fh}};
             view.subImage.imageArrayIndex = 0;
-            view.fov = rf;
+            view.fov = {std::atan(rt[0]), std::atan(rt[1]), std::atan(rt[2]), std::atan(rt[3])};
             changed = true;
         }
         if (!changed) continue;
