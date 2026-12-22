@@ -25,6 +25,9 @@
 
 #include "log.h"
 #include "fov.h"
+#include "mask.h"
+
+#include <nvapi.h>
 
 using Microsoft::WRL::ComPtr;
 
@@ -409,7 +412,10 @@ void run() {
     XrSpace aimSpace[2] = {};
     std::vector<ComPtr<ID3D11RenderTargetView>> rtvs[2];
     uint32_t vw[2] = {}, vh[2] = {};
+    ID3D11NvShadingRateResourceView* maskSrrv[2] = {};  // geometry foveation's masks (made later)
     auto cleanup = [&] {
+        for (auto& v : maskSrrv)
+            if (v) v->Release(), v = nullptr;
         for (auto& c : chains)
             if (c) x.xrDestroySwapchain(c);
         for (auto& a : aimSpace)
@@ -507,6 +513,17 @@ void run() {
         sd.MaxLOD = D3D11_FLOAT32_MAX;
         dev->CreateSamplerState(&sd, &anisoSampler);
     }
+    // Geometry foveation, as the game layer does it: NVIDIA's variable rate shading with the
+    // same mask (mask.cpp) from the page's settings, so the chart shows what it does.
+    bool vrsOk = NvAPI_Initialize() == NVAPI_OK;
+    if (vrsOk) {
+        NV_D3D1x_GRAPHICS_CAPS caps = {};
+        vrsOk = NvAPI_D3D1x_GetGraphicsCapabilities(dev.Get(), NV_D3D1x_GRAPHICS_CAPS_VER, &caps) == NVAPI_OK &&
+                caps.bVariablePixelRateShadingSupported;
+    }
+    slog("geometry foveation %s", vrsOk ? "available" : "not available");
+    ComPtr<ID3D11Texture2D> maskTex[2];
+    std::vector<uint8_t> maskShown[2];
 
     XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};
     binding.device = dev.Get();
@@ -819,7 +836,65 @@ void run() {
                 ctx->PSSetShaderResources(0, 2, srvs);
                 ID3D11SamplerState* samplers[2] = {sampler.Get(), anisoSampler.Get()};
                 ctx->PSSetSamplers(0, 2, samplers);
+                // Geometry foveation: the mask for this eye's whole view, rebuilt when it changes.
+                bool fove = false;
+                if (vrsOk && edges.vrs) {
+                    const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
+                    const int tw = int(vw[e] + T - 1) / T, th = int(vh[e] + T - 1) / T;
+                    MaskGeometry geo;
+                    for (int ee = 0; ee < 2; ee++) {
+                        const XrFovf& ff = views[ee].fov;
+                        geo.tan[ee][0] = std::tan(ff.angleLeft), geo.tan[ee][1] = std::tan(ff.angleRight);
+                        geo.tan[ee][2] = std::tan(ff.angleUp), geo.tan[ee][3] = std::tan(ff.angleDown);
+                    }
+                    const XrVector3f &a0 = views[0].pose.position, &a1 = views[1].pose.position;
+                    const float ipd = std::sqrt((a1.x - a0.x) * (a1.x - a0.x) + (a1.y - a0.y) * (a1.y - a0.y) +
+                                                (a1.z - a0.z) * (a1.z - a0.z));
+                    if (ipd > 0.04f && ipd < 0.09f) geo.ipd = ipd;
+                    std::vector<uint8_t> px;
+                    buildMask(edges, geo, px, tw, th, (int)vw[e], (int)vh[e], e);
+                    if (!maskTex[e]) {
+                        D3D11_TEXTURE2D_DESC td{(UINT)tw, (UINT)th, 1, 1, DXGI_FORMAT_R8_UINT, {1, 0}, D3D11_USAGE_DEFAULT,
+                                                D3D11_BIND_SHADER_RESOURCE};
+                        dev->CreateTexture2D(&td, nullptr, &maskTex[e]);
+                        if (maskTex[e]) {
+                            NV_D3D11_SHADING_RATE_RESOURCE_VIEW_DESC d = {};
+                            d.version = NV_D3D11_SHADING_RATE_RESOURCE_VIEW_DESC_VER;
+                            d.Format = DXGI_FORMAT_R8_UINT;
+                            d.ViewDimension = NV_SRRV_DIMENSION_TEXTURE2D;
+                            if (NvAPI_D3D11_CreateShadingRateResourceView(dev.Get(), maskTex[e].Get(), &d, &maskSrrv[e]) != NVAPI_OK)
+                                maskSrrv[e] = nullptr;
+                        }
+                    }
+                    if (maskSrrv[e] && px != maskShown[e]) {
+                        ctx->UpdateSubresource(maskTex[e].Get(), 0, nullptr, px.data(), (UINT)tw, 0);
+                        maskShown[e] = px;
+                    }
+                    fove = maskSrrv[e] != nullptr;
+                }
+                if (fove) {
+                    static const NV_PIXEL_SHADING_RATE kNvRates[kRateCount] = {
+                        NV_PIXEL_X1_PER_RASTER_PIXEL,      NV_PIXEL_X1_PER_2X1_RASTER_PIXELS, NV_PIXEL_X1_PER_1X2_RASTER_PIXELS,
+                        NV_PIXEL_X1_PER_2X2_RASTER_PIXELS, NV_PIXEL_X1_PER_4X2_RASTER_PIXELS, NV_PIXEL_X1_PER_2X4_RASTER_PIXELS,
+                        NV_PIXEL_X1_PER_4X4_RASTER_PIXELS};
+                    NvAPI_D3D11_RSSetShadingRateResourceView(ctx.Get(), maskSrrv[e]);
+                    NV_D3D11_VIEWPORT_SHADING_RATE_DESC vps[1] = {};
+                    vps[0].enableVariablePixelShadingRate = true;
+                    for (int i = 0; i < NV_MAX_PIXEL_SHADING_RATES; i++)
+                        vps[0].shadingRateTable[i] = i < kRateCount ? kNvRates[i] : NV_PIXEL_X1_PER_RASTER_PIXEL;
+                    NV_D3D11_VIEWPORTS_SHADING_RATE_DESC desc = {};
+                    desc.version = NV_D3D11_VIEWPORTS_SHADING_RATE_DESC_VER;
+                    desc.numViewports = 1;
+                    desc.pViewports = vps;
+                    NvAPI_D3D11_RSSetViewportsPixelShadingRates(ctx.Get(), &desc);
+                }
                 ctx->Draw(3, 0);
+                if (fove) {
+                    NV_D3D11_VIEWPORTS_SHADING_RATE_DESC desc = {};
+                    desc.version = NV_D3D11_VIEWPORTS_SHADING_RATE_DESC_VER;
+                    desc.numViewports = 0;  // off again
+                    NvAPI_D3D11_RSSetViewportsPixelShadingRates(ctx.Get(), &desc);
+                }
                 ctx->OMSetRenderTargets(0, nullptr, nullptr);
                 x.xrReleaseSwapchainImage(chains[e], nullptr);
                 pv[e].pose = views[e].pose;

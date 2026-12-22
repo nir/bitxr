@@ -121,11 +121,11 @@ add_executable(bitxr_ui WIN32
   ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
 target_include_directories(bitxr_ui PRIVATE src ${OPENXR_INCLUDE_DIR} ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends
-  ${CMAKE_CURRENT_BINARY_DIR})
+  ${CMAKE_CURRENT_BINARY_DIR} ${nvapi_SOURCE_DIR})
 target_compile_definitions(bitxr_ui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS
   BITXR_VERSION="${PROJECT_VERSION}")
 target_compile_options(bitxr_ui PRIVATE /utf-8)
-target_link_libraries(bitxr_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32 uuid version)
+target_link_libraries(bitxr_ui PRIVATE d3d11 dxgi d3dcompiler windowscodecs ole32 shell32 advapi32 uuid version ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib)
 
 # The app carries the layer so it can install it: the DLL, its manifest and the
 # example ini go in as resources, and the resource is rebuilt when they change.
