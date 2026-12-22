@@ -917,16 +917,13 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             const float dt[4] = {std::tan(df.angleLeft), std::tan(df.angleRight), std::tan(df.angleUp), std::tan(df.angleDown)};
             if (dt[1] - dt[0] <= 0 || dt[2] - dt[3] <= 0) continue;
             const double px = r.extent.width / double(dt[1] - dt[0]), py = r.extent.height / double(dt[2] - dt[3]);
-            // The frame: DCS's view widened by fov::kFrameDeg on each side, within the headset's own.
-            const float sm = fov::kFrameDeg * 3.14159265f / 180.0f;
-            const float want[4] = {std::tan(std::max(df.angleLeft - sm, rf.angleLeft)), std::tan(std::min(df.angleRight + sm, rf.angleRight)),
-                                   std::tan(std::min(df.angleUp + sm, rf.angleUp)), std::tan(std::max(df.angleDown - sm, rf.angleDown))};
+            // TEST (branch stencil2): the frame covers the headset's whole view, as VD expects
+            // it, at DCS's pixels per tangent; black around DCS's picture, no soft edges.
+            const float want[4] = {std::tan(rf.angleLeft), std::tan(rf.angleRight), std::tan(rf.angleUp),
+                                   std::tan(rf.angleDown)};
             const int x0 = (int)std::lround(px * (dt[0] - want[0])), y0 = (int)std::lround(py * (want[2] - dt[2]));
             const int x1 = (int)std::lround(px * (want[1] - dt[1])), y1 = (int)std::lround(py * (dt[3] - want[3]));
             const uint32_t fw = (uint32_t)(r.extent.width + x0 + x1), fh = (uint32_t)(r.extent.height + y0 + y1);
-            // Its tangents exactly as the whole pixels give them.
-            const float rt[4] = {(float)(dt[0] - x0 / px), (float)(dt[1] + x1 / px), (float)(dt[2] + y0 / py),
-                                 (float)(dt[3] - y1 / py)};
             if (x0 < 0 || y0 < 0 || x0 + r.extent.width > (int)fw || y0 + r.extent.height > (int)fh) continue;
             if (fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;  // nothing to add
             if (!ensureSmear(s, sc, fw, fh)) continue;
@@ -935,18 +932,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             if (XR_FAILED(g.next.AcquireSwapchainImage(sc.smear, &ai, &idx)) || idx >= sc.smearImages.size()) continue;
             XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
             g.next.WaitSwapchainImage(sc.smear, &wi);
-            // The soft edges' width past each edge: the smear's degrees in pixels there, as far
-            // as the frame has room.
-            int band[4] = {};
-            if (g.cfg.fovSmear > 0) {
-                const double deg = g.cfg.fovSmear * 3.14159265358979 / 180.0;
-                const int room[4] = {x0, x1, y0, y1};
-                for (int e = 0; e < 4; e++) {
-                    const double t = std::fabs(dt[e]);
-                    const double w = (e < 2 ? px : py) * (std::tan(std::atan(t) + deg) - t);
-                    band[e] = std::min((int)std::lround(w), room[e]);
-                }
-            }
+            const int band[4] = {};  // TEST: no soft edges
             {
                 Vrs::Bypass bypass;
                 Vrs::get().disableOn(s.gpu.context());
@@ -969,7 +955,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             view.subImage.swapchain = sc.smear;
             view.subImage.imageRect = {{0, 0}, {(int32_t)fw, (int32_t)fh}};
             view.subImage.imageArrayIndex = 0;
-            view.fov = {std::atan(rt[0]), std::atan(rt[1]), std::atan(rt[2]), std::atan(rt[3])};
+            view.fov = rf;
             changed = true;
         }
         if (!changed) continue;
@@ -986,11 +972,6 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     out.info.layers = out.layers.data();
     return true;
 }
-
-// TEST (branch stencil2): with [fov], DCS's own picture goes to VD as it is, at DCS's size:
-// no copy, no margin, no soft edges. The panel is a layer of its own and stays. To see what
-// VD does with the edges of DCS's picture.
-constexpr bool kPlainHandover = true;
 
 // Without downsampling, frames go to the runtime unchanged; this only reads
 // the projection views.
@@ -1087,7 +1068,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             const bool dump = g.dumpPending;
             g.dumpPending = false;
             if (g.cfg.downsample) rewritten = downsampleFrame(s, frameEndInfo, rewrite, dump);
-            else if (g.fovOn && !kPlainHandover) rewritten = smearFrame(s, frameEndInfo, rewrite);
+            else if (g.fovOn) rewritten = smearFrame(s, frameEndInfo, rewrite);
             if (dump && !rewritten) {  // not downsampling: dump what the app rendered
                 for (uint32_t l = 0; l < frameEndInfo->layerCount; l++) {
                     if (frameEndInfo->layers[l]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
