@@ -219,8 +219,11 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
         put(soft, kSoft, 28, y, TA_LEFT, name);
         put(soft, c, kW - 28, y, TA_RIGHT, value);
     };
-    line(204, "Geometry", st.geometry ? kGood : kSoft, st.geometry ? "Foveated" : "Full detail");
-    line(236, "Effects",
+    if (st.smearMs >= 0) snprintf(s, sizeof(s), "On, %.2f ms p50", st.smearMs);
+    else strcpy_s(s, "Off");
+    line(204, "Soft edges", st.smearMs >= 0 ? kGood : kSoft, s);
+    line(236, "Geometry", st.geometry ? kGood : kSoft, st.geometry ? "Foveated" : "Full detail");
+    line(268, "Effects",
          st.ssaoOff || st.ssaoSkipped ? kAlert : st.stepDown ? kWarn : st.effects ? kGood : kSoft,
          st.ssaoOff       ? "SSAO off"
          : st.ssaoSkipped ? "Adaptive: SSAO off"
@@ -230,10 +233,7 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
                           : "Foveated");
     if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
     else strcpy_s(s, "Off");
-    line(268, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
-    if (st.smearMs >= 0) snprintf(s, sizeof(s), "On, %.2f ms p50", st.smearMs);
-    else strcpy_s(s, "Off");
-    line(300, "Edge smear", st.smearMs >= 0 ? kGood : kSoft, s);
+    line(300, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
     put(soft, kSoft, kW - 28, height - 22, TA_RIGHT, "BitXR " BITXR_VERSION);
     if (t.memory) {
         constexpr int kX = 100;
