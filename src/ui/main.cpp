@@ -752,6 +752,10 @@ bool isDefaultMask(const Config& c) {
 
 void poll(App& a) {
     double t = now();
+    // The headset setup: take what was changed on its panel, and show it what the page has.
+    if (vrsetup::takeEdits(a.cfg)) a.pending = true;
+    if (vrsetup::takeFinished() && !a.cfg.fovOn) a.cfg.fovOn = true, a.pending = true;
+    if (vrsetup::running()) vrsetup::setEdges(a.cfg);
     // Throttled live writes: at most ~6 per second while dragging.
     if (a.pending && (t - a.lastWrite > 0.16 || !ImGui::IsMouseDown(0))) writeIni(a);
     if (t - a.lastPoll < 1.0) return;
@@ -1957,10 +1961,6 @@ void navItem(App& a, const char* label, Page page, float width) {
 // [fov]: the view DCS draws, four edges per eye, set in the headset with DCS closed.
 void pageView(App& a, float width) {
     Config& c = a.cfg;
-    if (vrsetup::takeFinished() && !c.fovOn) {
-        c.fovOn = true;
-        writeIni(a);
-    }
     CardScope card = beginCard(width);
     float inner = width - 2 * padX();
     ImVec2 t0 = ImGui::GetCursorScreenPos();
@@ -1974,7 +1974,6 @@ void pageView(App& a, float width) {
         writeIni(a);
     }
     const bool setup = vrsetup::running();
-    if (setup) vrsetup::setEdges(c);
     softText("Narrows the view DCS draws to what you can actually see through the lenses, edge by edge for each "
              "eye. DCS then draws a smaller picture, so the GPU has less work; beyond the edges the headset shows "
              "black. DCS takes the view when it starts, so set it here with DCS closed.");
@@ -1991,13 +1990,13 @@ void pageView(App& a, float width) {
         if (a.dcs && !setup)
             softText("Close DCS first: the setup needs the headset to itself.");
         else if (setup)
-            softText((st + "\nTurn on Yellow edge line and move the sliders below until the line sits just at the edge of "
-                           "what you can see; closing one eye at a time helps. Then point a controller at the green Done button "
-                           "floating in front of you and pull the trigger.")
+            softText((st + "\nThe panel floating in front of you has the same sliders and switches: point a controller at them and "
+                           "pull the trigger. Turn on Yellow edge line and narrow the view until the line sits just at the edge of "
+                           "what you can see, then press Done.")
                           .c_str());
         else
             softText(((st.empty() || st == "Closed." ? std::string() : st + "\n") +
-                      "Shows a calm, plain scene in the headset with the edges of each eye's view and a Done button. Set Virtual "
+                      "Shows a calm, plain scene in the headset with the edges of each eye's view and a panel to set them. Set Virtual "
                       "Desktop's FOV tangents to 100% first, so the setup sees all the headset can show.")
                          .c_str());
         ImGui::Dummy(ImVec2(0, S(6)));
@@ -2019,29 +2018,23 @@ void pageView(App& a, float width) {
         fov::Shape s = known ? fov::shape(c, headset) : m;
         struct Row {
             const char *name, *help;
-            float* v;
-            float lo, hi, step;
         };
         const Row rows[5] = {
-            {"Horizontal field of view", "Horizontal field of view: how wide you see, in degrees, from the left eye's outer edge to the right eye's. It is the number headsets advertise. The lower it is, the less DCS draws.", &s.h, 20, m.h, 0.5f},
-            {"Binocular overlap", "Binocular overlap: how wide the middle part that both eyes see is, in degrees. The lower it is, the less of your view has depth, and the less DCS draws.", &s.overlap, 20, std::max(20.0f, std::min(m.overlap, s.h)), 0.5f},
-            {"Vertical field of view", "Vertical field of view: how far you see from the top to the bottom, in degrees.", &s.v, 20, m.v, 0.5f},
-            {"Vertical offset", "Vertical offset: moves the view up (plus) or down (minus) without changing its height. 0 is the headset's own centre.", &s.offV, -10, 10, 0.25f},
-            {"Horizontal offset", "Horizontal offset: moves both eyes' views right (plus) or left (minus). For a headset that sits unevenly on your face.", &s.offH, -10, 10, 0.25f}};
+            {"Horizontal field of view", "Horizontal field of view: how wide you see, in degrees, from the left eye's outer edge to the right eye's. It is the number headsets advertise. The lower it is, the less DCS draws."},
+            {"Binocular overlap", "Binocular overlap: how wide the middle part that both eyes see is, in degrees. The lower it is, the less of your view has depth, and the less DCS draws."},
+            {"Vertical field of view", "Vertical field of view: how far you see from the top to the bottom, in degrees."},
+            {"Vertical offset", "Vertical offset: moves the view up (plus) or down (minus) without changing its height. 0 is the headset's own centre."},
+            {"Horizontal offset", "Horizontal offset: moves both eyes' views right (plus) or left (minus). For a headset that sits unevenly on your face."}};
         for (int k = 0; k < 5; k++) {
-            const Row& r = rows[k];
-            float v = std::clamp(*r.v, r.lo, r.hi);
+            float lo, hi, step;
+            fov::range(k, s, m, lo, hi, step);
+            float v = std::clamp(fov::field(s, k), lo, hi);
             char id[16];
             snprintf(id, sizeof(id), "##fov%d", k);
-            if (sliderRow(a, r.name, r.help, id, &v, r.lo, r.hi, r.step < 0.5f ? "%.2f\xC2\xB0" : "%.1f\xC2\xB0", inner,
+            if (sliderRow(a, rows[k].name, rows[k].help, id, &v, lo, hi, step < 0.5f ? "%.2f\xC2\xB0" : "%.1f\xC2\xB0", inner,
                           active && !a.dcs)) {
-                *r.v = v >= r.hi - 0.25f && k < 3 ? r.hi : std::round(v / r.step) * r.step;
-                c.fovH = s.h >= m.h - 0.01f ? 0 : s.h;
-                c.fovOverlap = s.overlap >= m.overlap - 0.01f ? 0 : s.overlap;
-                c.fovV = s.v >= m.v - 0.01f ? 0 : s.v;
-                c.fovOffH = s.offH;
-                c.fovOffV = s.offV;
-                fov::edgesFrom({c.fovH, c.fovOverlap, c.fovV, c.fovOffH, c.fovOffV}, headset, c.fovEdge);
+                fov::field(s, k) = v >= hi - 0.25f && k < 3 ? hi : std::round(v / step) * step;
+                fov::store(c, s, headset);
                 ch = true;
             }
         }
@@ -2553,6 +2546,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         // (the Push-to-talk page: 30 times, to follow the controllers; the
         // Pacing page with live stats: 4 times).
         const DWORD idleMs = app.pending                                               ? 16
+                             : vrsetup::running()                                      ? 50
                              : app.page == Page::kPtt && app.cfg.ptt && app.pttAlive   ? 33
                              : app.page == Page::kPacing && (app.cfg.pacingLive || app.cfg.pacingMaxWaitAuto)         ? 250
                                                                                        : 500;

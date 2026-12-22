@@ -26,6 +26,7 @@
 #include "log.h"
 #include "fov.h"
 #include "mask.h"
+#include "vrpanel.h"
 
 #include <nvapi.h>
 
@@ -41,6 +42,7 @@ std::thread g_thread;
 std::atomic<bool> g_running{false}, g_stop{false};
 Config g_edges;        // the page's [fov] values, shown live
 bool g_finished = false;  // Done was pressed: the page turns [fov] on
+bool g_edited = false;    // g_edges was changed on the panel, and the page hasn't taken it yet
 
 // The setup's own log: setup.log in BitXR's folder, new each time the setup opens.
 FILE* g_log = nullptr;
@@ -109,21 +111,16 @@ cbuffer P : register(b0) {
     float4 view;      // width, height, the edge smear (degrees, 0: none), its blur (0..1)
     float4 edges;     // the edges DCS would get, as tangents: left, right, up, down
     float4 pointer;   // where the controller points on the panel (metres x, y), 1 if shown; 1: the yellow edge line
-    float4 button;    // the Done button on the panel (metres x, y), its radius, 1 when pointed at
-    float4 label;     // the numbers on the panel: centre (metres x, y), half their width and height
+    float4 label;     // the panel: centre (metres x, y), half its width and height
     float4 blurs;     // the smear's blur: starts this many pixels inside the edge; strength there, at its end (0..1); 1: colour only
     float4 eyePos;    // the eye's position in the room (metres), and the panel's distance ahead
 };
-Texture2D<float> text : register(t0);  // the panel's numbers: the view's width and height in degrees
+Texture2D<float4> text : register(t0);  // the panel's picture (vrpanel.h)
 Texture2D<float4> chart : register(t1);  // one tile of the chart, in colour, repeated around the cylinder
 SamplerState lin : register(s0);
 SamplerState aniso : register(s1);
 static const float3 kBlack = float3(0.008, 0.008, 0.008);
 static const float3 kWhite = float3(0.50, 0.50, 0.50);
-float segDist(float2 p, float2 a, float2 b) {
-    float2 pa = p - a, ba = b - a;
-    return length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba)));
-}
 // The chart at cylinder position cu (tiles), el degrees up, with the given texture gradients.
 float3 chartColour(float2 cu, float el, float2 gx, float2 gy) {
     float3 c = chart.SampleGrad(aniso, cu, gx, gy).rgb;  // its colours blur with it
@@ -196,24 +193,13 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float blur = 1 + 128 * lerp(blurs.y, blurs.z, saturate((-inside * degPx - s0) / span));
         c = lerp(chartAt(t, gx * blur, gy * blur), c, smoothstep(blurs.x - 0.5, blurs.x + 0.5, inside));
     }
-    // The panel: the numbers and the Done button, floating in the room for both eyes. p is where
-    // this pixel's line of sight crosses the panel's plane, in metres.
+    // The panel, floating in the room for both eyes. p is where this pixel's line of sight
+    // crosses its plane, in metres.
     float2 p = eyePos.xy + w.xy * ((eyePos.w + eyePos.z) / max(-w.z, 0.05));
     float2 pw = max(fwidth(p), 1e-5);
     if (w.z < -0.05) {
         float2 q = (p - label.xy) / label.zw;
-        if (all(abs(q) < 1)) {
-            c = lerp(c, float3(0.01, 0.01, 0.01), 0.85);  // a dark backing, so it reads over the chart
-            c = lerp(c, float3(0.70, 0.66, 0.45), text.SampleLevel(lin, q * float2(0.5, -0.5) + 0.5, 0));
-        }
-        // The Done button: a green disc with a tick.
-        q = (p - button.xy) / button.z;
-        float fw = max(pw.x / button.z, 1e-4);
-        float disc = 1 - smoothstep(1 - fw, 1 + fw, length(q));
-        float3 fill = button.w > 0.5 ? float3(0.08, 0.42, 0.18) : float3(0.04, 0.22, 0.10);
-        c = lerp(c, fill, disc * 0.9);
-        float tick = min(segDist(q, float2(-0.45, 0.0), float2(-0.12, -0.33)), segDist(q, float2(-0.12, -0.33), float2(0.48, 0.3)));
-        c = lerp(c, float3(0.55, 0.62, 0.55), (1 - smoothstep(0.07 - fw, 0.07 + fw, tick)) * disc);
+        if (all(abs(q) < 1)) c = lerp(c, text.SampleLevel(lin, q * float2(0.5, -0.5) + 0.5, 0).rgb, 0.94);
         // Where the controller points.
         if (pointer.z > 0.5) {
             float dist = length((p - pointer.xy) / pw);
@@ -298,56 +284,13 @@ struct Params {
     float view[4];
     float edges[4];
     float pointer[4];
-    float button[4];
     float label[4];
     float blurs[4];
     float eyePos[4];
 };
-// The panel floats in the room, straight ahead: the numbers, and the Done button under them.
+// The panel floats in the room, straight ahead and a little low.
 constexpr float kPanelDist = 1.5f;  // metres ahead
-constexpr float kLabelY = -0.12f, kLabelW = 0.36f, kLabelH = 0.135f;  // metres: centre height, half sizes
-constexpr float kButtonY = -0.36f, kButtonR = 0.07f;
-constexpr int kTextW = 1024, kTextH = 384;
-
-// Up to three lines in white on black, as one byte per pixel; lines split by '\n'.
-void drawLabel(const char* line, std::vector<uint8_t>& out) {
-    out.assign(size_t(kTextW) * kTextH, 0);
-    HDC dc = CreateCompatibleDC(nullptr);
-    BITMAPINFO bi{};
-    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), kTextW, -kTextH, 1, 32, BI_RGB};
-    void* bits = nullptr;
-    HBITMAP bmp = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
-    if (!bmp) {
-        if (dc) DeleteDC(dc);
-        return;
-    }
-    HGDIOBJ oldBmp = SelectObject(dc, bmp);
-    HFONT font = CreateFontW(-72, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
-    HGDIOBJ oldFont = SelectObject(dc, font);
-    SetBkColor(dc, RGB(0, 0, 0));
-    SetTextColor(dc, RGB(255, 255, 255));
-    RECT r{0, 0, kTextW, kTextH};
-    wchar_t w[256] = {};
-    MultiByteToWideChar(CP_UTF8, 0, line, -1, w, 255);
-    ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, nullptr, 0, nullptr);
-    wchar_t* text = w;
-    for (int i = 0; i < 3 && text; i++) {
-        wchar_t* next = wcschr(text, L'\n');
-        if (next) *next++ = 0;
-        RECT row{0, i * kTextH / 3, kTextW, (i + 1) * kTextH / 3};
-        DrawTextW(dc, text, -1, &row, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        text = next;
-    }
-    GdiFlush();
-    const uint32_t* p = (const uint32_t*)bits;
-    for (size_t i = 0; i < out.size(); i++) out[i] = uint8_t(p[i] & 0xff);
-    SelectObject(dc, oldFont);
-    DeleteObject(font);
-    SelectObject(dc, oldBmp);
-    DeleteObject(bmp);
-    DeleteDC(dc);
-}
-
+constexpr float kPanelY = -0.16f, kPanelW = 0.40f, kPanelH = kPanelW * vrpanel::kH / vrpanel::kW;  // centre height, half sizes
 
 #define XRF(name) PFN_##name name = nullptr
 struct Xr {
@@ -514,13 +457,13 @@ void run() {
         D3D11_BUFFER_DESC bd{sizeof(Params), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
         dev->CreateBuffer(&bd, nullptr, &cb);
     }
-    // The panel's numbers, and the sampler that smooths them.
+    // The panel's picture, and the sampler that smooths it.
     ComPtr<ID3D11Texture2D> textTex;
     ComPtr<ID3D11ShaderResourceView> textSrv;
     std::string shown;
     ComPtr<ID3D11SamplerState> sampler;
     {
-        D3D11_TEXTURE2D_DESC td{kTextW, kTextH, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+        D3D11_TEXTURE2D_DESC td{vrpanel::kW, vrpanel::kH, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, {1, 0}, D3D11_USAGE_DEFAULT,
                                 D3D11_BIND_SHADER_RESOURCE};
         dev->CreateTexture2D(&td, nullptr, &textTex);
         if (textTex) dev->CreateShaderResourceView(textTex.Get(), nullptr, &textSrv);
@@ -678,7 +621,8 @@ void run() {
     setStatus("Waiting for the headset...");
 
     bool begun = false, exiting = false, requested = false;
-    bool pointerSeen = false, onButton = false, buttonWas = false, headsetSaved = false;
+    bool pointerSeen = false, triggerHeld = false, headsetSaved = false;
+    int over = vrpanel::kNone, held = -1;  // the control pointed at; the slider being dragged
     float pointerX = 0, pointerY = 0;
     while (!exiting) {
         if (g_stop && !requested) {
@@ -738,11 +682,6 @@ void run() {
             slog("headset view: left eye %.1f/%.1f/%.1f/%.1f, right eye %.1f/%.1f/%.1f/%.1f degrees", headset[0][0],
                  headset[0][1], headset[0][2], headset[0][3], headset[1][0], headset[1][1], headset[1][2], headset[1][3]);
         }
-        Config edges;
-        {
-            std::lock_guard lock(g_mutex);
-            edges = g_edges;
-        }
         // The controllers.
         if (located) {
             XrActiveActionSet as{set, XR_NULL_PATH};
@@ -777,8 +716,57 @@ void run() {
                     pointerSeen = true;
                 }
             }
-            onButton = pointerSeen && std::hypot(pointerX, pointerY - kButtonY) < kButtonR;
-            if (onButton && trig[hand] && !buttonWas) {
+        }
+        // The panel: what the controller does to it, and its picture.
+        float hs[2][4];  // the headset's view as the page reads it, to a hundredth of a degree
+        for (int e = 0; e < 2; e++)
+            for (int k = 0; k < 4; k++) hs[e][k] = std::round(headset[e][k] * 100) / 100;
+        Config edges;
+        {
+            std::lock_guard lock(g_mutex);
+            edges = g_edges;
+        }
+        if (located) {
+            const fov::Shape m = fov::full(hs);
+            fov::Shape s = fov::shape(edges, hs);
+            const float px = (pointerX / kPanelW * 0.5f + 0.5f) * vrpanel::kW;
+            const float py = (0.5f - (pointerY - kPanelY) / kPanelH * 0.5f) * vrpanel::kH;
+            over = pointerSeen ? vrpanel::hit(px, py) : vrpanel::kNone;
+            const bool down = hand >= 0 && triggerWas[hand], pressed = down && !triggerHeld;
+            triggerHeld = down;
+            if (!down) held = -1;
+            if (pressed && over >= vrpanel::kTrack && over < vrpanel::kLess) held = over - vrpanel::kTrack;
+            bool edited = false;
+            if (held >= 0) {
+                over = vrpanel::kTrack + held;
+                float lo, hi, step;
+                fov::range(held, s, m, lo, hi, step);
+                const float v = vrpanel::valueAt(px, lo, hi, step);
+                if (pointerSeen && std::fabs(v - fov::field(s, held)) > 0.01f) {
+                    fov::field(s, held) = v;
+                    fov::store(edges, s, hs);
+                    edited = true;
+                }
+            } else if (pressed && over >= vrpanel::kLess && over < vrpanel::kLineSwitch) {
+                const int k = (over - vrpanel::kLess) % 5;
+                float lo, hi, step;
+                fov::range(k, s, m, lo, hi, step);
+                const float v = std::clamp(fov::field(s, k), lo, hi) + (over >= vrpanel::kMore ? step : -step);
+                fov::field(s, k) = std::clamp(v, lo, hi);
+                fov::store(edges, s, hs);
+                edited = true;
+            } else if (pressed && over == vrpanel::kLineSwitch) {
+                edges.fovLine = !edges.fovLine;
+                edited = true;
+            } else if (pressed && over == vrpanel::kSoftSwitch) {
+                edges.fovSmear = edges.fovSmear > 0 ? 0.0f : 2.5f;
+                edited = true;
+            } else if (pressed && over == vrpanel::kReset) {
+                edges.fovH = edges.fovOverlap = edges.fovV = edges.fovOffH = edges.fovOffV = 0;
+                for (auto& eye : edges.fovEdge)
+                    for (float& v : eye) v = 0;
+                edited = true;
+            } else if (pressed && over == vrpanel::kDone) {
                 {
                     std::lock_guard lock(g_mutex);
                     g_finished = true;
@@ -789,28 +777,29 @@ void run() {
                     x.xrRequestExitSession(session);
                 }
             }
-            buttonWas = trig[hand];
-            // The panel's numbers, redrawn when they change. The sliders are mirrored, so one
-            // eye's width and height stand for both; together the eyes reach both outer edges.
-            {
-                auto deg = [&](int e, int k) { return fov::edge(edges, headset, e, k); };
-                // The share of the headset's own view as tangents (as Virtual Desktop gives it).
-                auto tn = [&](int k, bool own) {
-                    return std::tan((own ? headset[0][k] : deg(0, k)) * 3.14159265f / 180.0f);
-                };
-                const float pctW = 100 * (tn(0, false) + tn(1, false)) / (tn(0, true) + tn(1, true));
-                const float pctH = 100 * (tn(2, false) + tn(3, false)) / (tn(2, true) + tn(3, true));
-                char line[192];
-                snprintf(line, sizeof(line),
-                         "%.1f\xC2\xB0 \xC3\x97 %.1f\xC2\xB0 per eye\n%.1f\xC2\xB0 wide with both eyes\n"
-                         "%.0f%% \xC3\x97 %.0f%% of the full view",
-                         deg(0, 0) + deg(0, 1), deg(0, 2) + deg(0, 3), deg(0, 0) + deg(1, 1), pctW, pctH);
-                if (shown != line) {
-                    shown = line;
-                    std::vector<uint8_t> pix;
-                    drawLabel(line, pix);
-                    if (textTex && !pix.empty()) ctx->UpdateSubresource(textTex.Get(), 0, nullptr, pix.data(), kTextW, 0);
-                }
+            if (edited) {
+                std::lock_guard lock(g_mutex);
+                g_edges = edges;
+                g_edited = true;
+            }
+            s = fov::shape(edges, hs);
+            vrpanel::State st{};
+            st.s = s, st.m = m;
+            auto deg = [&](int e, int k) { return fov::edge(edges, hs, e, k); };
+            st.wide = deg(0, 0) + deg(1, 1), st.both = deg(0, 1) + deg(1, 0), st.high = deg(0, 2) + deg(0, 3);
+            // The share of the headset's own view as tangents (as Virtual Desktop gives it).
+            auto tn = [](float d) { return std::tan(d * 3.14159265f / 180.0f); };
+            st.pctW = 100 * (tn(deg(0, 0)) + tn(deg(0, 1))) / (tn(hs[0][0]) + tn(hs[0][1]));
+            st.pctH = 100 * (tn(deg(0, 2)) + tn(deg(0, 3))) / (tn(hs[0][2]) + tn(hs[0][3]));
+            st.line = edges.fovLine, st.soft = edges.fovSmear > 0, st.over = over;
+            char key[256];
+            snprintf(key, sizeof(key), "%.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %d %d %d %.0f", s.h, s.overlap, s.v, s.offH,
+                     s.offV, st.wide, st.both, st.high, st.pctW, (int)st.line, (int)st.soft, st.over, st.pctH);
+            if (shown != key) {
+                shown = key;
+                std::vector<uint32_t> pix;
+                vrpanel::draw(st, pix);
+                if (textTex) ctx->UpdateSubresource(textTex.Get(), 0, nullptr, pix.data(), vrpanel::kW * 4, 0);
             }
         }
         XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
@@ -845,8 +834,7 @@ void run() {
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen ? 1.0f : 0.0f;
                 p.pointer[3] = edges.fovLine ? 1.0f : 0.0f;
-                p.button[0] = 0, p.button[1] = kButtonY, p.button[2] = kButtonR, p.button[3] = onButton ? 1.0f : 0.0f;
-                p.label[0] = 0, p.label[1] = kLabelY, p.label[2] = kLabelW, p.label[3] = kLabelH;
+                p.label[0] = 0, p.label[1] = kPanelY, p.label[2] = kPanelW, p.label[3] = kPanelH;
                 p.eyePos[0] = views[e].pose.position.x, p.eyePos[1] = views[e].pose.position.y;
                 p.eyePos[2] = views[e].pose.position.z, p.eyePos[3] = kPanelDist;
                 ctx->UpdateSubresource(cb.Get(), 0, nullptr, &p, 0, 0);
@@ -962,6 +950,7 @@ bool start() {
     {
         std::lock_guard lock(g_mutex);
         g_finished = false;
+        g_edited = false;
     }
     if (!g_log) _wfopen_s(&g_log, (dataDir() + L"\\setup.log").c_str(), L"w");
     if (g_thread.joinable()) g_thread.join();
@@ -978,7 +967,18 @@ void stop() { g_stop = true; }
 
 void setEdges(const Config& c) {
     std::lock_guard lock(g_mutex);
-    g_edges = c;
+    if (!g_edited) g_edges = c;  // the panel's changes first reach the page
+}
+
+bool takeEdits(Config& c) {
+    std::lock_guard lock(g_mutex);
+    if (!g_edited) return false;
+    g_edited = false;
+    c.fovH = g_edges.fovH, c.fovOverlap = g_edges.fovOverlap, c.fovV = g_edges.fovV;
+    c.fovOffH = g_edges.fovOffH, c.fovOffV = g_edges.fovOffV;
+    std::copy(&g_edges.fovEdge[0][0], &g_edges.fovEdge[0][0] + 8, &c.fovEdge[0][0]);
+    c.fovSmear = g_edges.fovSmear, c.fovLine = g_edges.fovLine;
+    return true;
 }
 
 bool takeFinished() {

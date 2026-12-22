@@ -70,4 +70,24 @@ inline Shape shape(const Config& c, const float hs[2][4]) {
     return {ll + rr, lr + rl, up + down, (rr - ll) / 2, (up - down) / 2 - centreV(hs)};
 }
 
+// The sliders' ranges, in the order horizontal, overlap, vertical, vertical offset, horizontal offset.
+inline void range(int k, const Shape& s, const Shape& m, float& lo, float& hi, float& step) {
+    lo = k < 3 ? 20.0f : -10.0f;
+    hi = k == 0 ? m.h : k == 1 ? std::max(20.0f, std::min(m.overlap, s.h)) : k == 2 ? m.v : 10.0f;
+    step = k < 3 ? 0.5f : 0.25f;
+}
+
+inline float& field(Shape& s, int k) { return k == 0 ? s.h : k == 1 ? s.overlap : k == 2 ? s.v : k == 3 ? s.offV : s.offH; }
+
+// Stores the sliders' values (a size at the headset's largest as 0) and the edges they give.
+inline void store(Config& c, const Shape& s, const float hs[2][4]) {
+    const Shape m = full(hs);
+    c.fovH = s.h >= m.h - 0.01f ? 0 : s.h;
+    c.fovOverlap = s.overlap >= m.overlap - 0.01f ? 0 : s.overlap;
+    c.fovV = s.v >= m.v - 0.01f ? 0 : s.v;
+    c.fovOffH = s.offH;
+    c.fovOffV = s.offV;
+    edgesFrom({c.fovH, c.fovOverlap, c.fovV, c.fovOffH, c.fovOffV}, hs, c.fovEdge);
+}
+
 }  // namespace bitxr::fov

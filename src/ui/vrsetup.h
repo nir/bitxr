@@ -12,6 +12,7 @@ namespace bitxr::vrsetup {
 bool start();     // false if already running
 void stop();      // asks the session to end; returns at once
 void setEdges(const Config& c);  // the page's [fov] sliders, shown live
+bool takeEdits(Config& c);  // changes made on the headset's panel since the last call
 bool takeFinished();  // true once after Done
 void shutdown();  // at the app's exit: ends the session and waits
 bool running();   // until the session has ended and everything is released
