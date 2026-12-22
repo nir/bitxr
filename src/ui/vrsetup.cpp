@@ -108,7 +108,7 @@ cbuffer P : register(b0) {
     float4 row0, row1, row2;  // the eye's orientation (view -> world)
     float4 view;      // width, height, the edge smear (degrees, 0: none), its blur (0..1)
     float4 edges;     // the edges DCS would get, as tangents: left, right, up, down
-    float4 pointer;   // where the controller points on the panel (metres x, y), 1 if shown
+    float4 pointer;   // where the controller points on the panel (metres x, y), 1 if shown; 1: the yellow edge line
     float4 button;    // the Done button on the panel (metres x, y), its radius, 1 when pointed at
     float4 label;     // the numbers on the panel: centre (metres x, y), half their width and height
     float4 blurs;     // the smear's blur: starts this many pixels inside the edge; strength there, at its end (0..1); 1: colour only
@@ -163,6 +163,8 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float2 px = fwidth(t);
     float inX = min(t.x - edges.x, edges.y - t.x) / px.x, inY = min(edges.z - t.y, t.y - edges.w) / px.y;
     float inside = min(inX, inY);
+    // The yellow edge line: one pixel inside the edges and two outside.
+    if (pointer.w > 0.5 && inside > -2 && inside < 1) return float4(1, 1, 0, 1);
     if (inside < 0) {
         if (smear <= 0) return float4(0, 0, 0, 1);
         // The edge smear: the picture mirrored across each edge (in degrees, side by side),
@@ -842,6 +844,7 @@ void run() {
                 for (int k = 0; k < 4; k++)
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen ? 1.0f : 0.0f;
+                p.pointer[3] = edges.fovLine ? 1.0f : 0.0f;
                 p.button[0] = 0, p.button[1] = kButtonY, p.button[2] = kButtonR, p.button[3] = onButton ? 1.0f : 0.0f;
                 p.label[0] = 0, p.label[1] = kLabelY, p.label[2] = kLabelW, p.label[3] = kLabelH;
                 p.eyePos[0] = views[e].pose.position.x, p.eyePos[1] = views[e].pose.position.y;

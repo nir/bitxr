@@ -44,8 +44,9 @@ inline float centreV(const float hs[2][4]) { return (std::min(hs[0][2], hs[1][2]
 inline void edgesFrom(const Shape& s, const float hs[2][4], float out[2][4]) {
     const Shape m = full(hs);
     const float h = (s.h > 0 ? s.h : m.h) / 2, o = (s.overlap > 0 ? s.overlap : m.overlap) / 2;
+    const float both = std::min(o, h);  // both eyes can't see more than the whole view is wide
     const float v = (s.v > 0 ? s.v : m.v) / 2, mid = centreV(hs) + s.offV;
-    const float want[2][4] = {{h - s.offH, o + s.offH, v + mid, v - mid}, {o - s.offH, h + s.offH, v + mid, v - mid}};
+    const float want[2][4] = {{h - s.offH, both + s.offH, v + mid, v - mid}, {both - s.offH, h + s.offH, v + mid, v - mid}};
     for (int e = 0; e < 2; e++)
         for (int k = 0; k < 4; k++) out[e][k] = want[e][k] >= hs[e][k] - 0.01f ? 0.0f : std::max(want[e][k], 1.0f);
 }

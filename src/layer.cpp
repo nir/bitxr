@@ -894,7 +894,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             const float rt[4] = {(float)(dt[0] - x0 / px), (float)(dt[1] + x1 / px), (float)(dt[2] + y0 / py),
                                  (float)(dt[3] - y1 / py)};
             if (x0 < 0 || y0 < 0 || x0 + r.extent.width > (int)fw || y0 + r.extent.height > (int)fh) continue;
-            if (fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;  // nothing to add
+            if (!g.cfg.fovLine && fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;  // nothing to add
             if (!ensureSmear(s, sc, fw, fh)) continue;
             uint32_t idx = 0;
             XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -925,7 +925,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
                 s.gpu.begin();
                 s.gpu.smear(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format,
                             {r.offset.x, r.offset.y, r.extent.width, r.extent.height}, sc.smearImages[idx], (int)fw,
-                            (int)fh, x0, y0, rt, p, v, g.cfg.fovSmearColour, strip);
+                            (int)fh, x0, y0, rt, p, v, g.cfg.fovSmearColour, strip, g.cfg.fovLine);
                 s.gpu.end();
                 s.gpu.timerEnd();
                 Vrs::get().invalidate(s.gpu.context());

@@ -694,6 +694,7 @@ void writeIni(App& a) {
     if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"smear_deg", fmt("%g", c.fovSmear));
     if (std::fabs(c.fovSmearBlur - disk.fovSmearBlur) > 1e-4f) writeKey(L"fov", L"smear_blur", fmt("%g", c.fovSmearBlur));
     if (c.fovSmearColour != disk.fovSmearColour) writeKey(L"fov", L"smear_colour", c.fovSmearColour ? "1" : "0");
+    if (c.fovLine != disk.fovLine) writeKey(L"fov", L"edge_line", c.fovLine ? "1" : "0");
     if (c.fovSmearNarrow != disk.fovSmearNarrow) writeKey(L"fov", L"smear_narrow", c.fovSmearNarrow ? "1" : "0");
     if (std::fabs(c.fovSmearBlurEnd - disk.fovSmearBlurEnd) > 1e-4f)
         writeKey(L"fov", L"smear_blur_end", fmt("%g", c.fovSmearBlurEnd));
@@ -2023,7 +2024,7 @@ void pageView(App& a, float width) {
         };
         const Row rows[5] = {
             {"Horizontal field of view", "Horizontal field of view: how wide you see, in degrees, from the left eye's outer edge to the right eye's. It is the number headsets advertise. The lower it is, the less DCS draws.", &s.h, 20, m.h, 0.5f},
-            {"Binocular overlap", "Binocular overlap: how wide the middle part that both eyes see is, in degrees. The lower it is, the less of your view has depth, and the less DCS draws.", &s.overlap, 20, m.overlap, 0.5f},
+            {"Binocular overlap", "Binocular overlap: how wide the middle part that both eyes see is, in degrees. The lower it is, the less of your view has depth, and the less DCS draws.", &s.overlap, 20, std::max(20.0f, std::min(m.overlap, s.h)), 0.5f},
             {"Vertical field of view", "Vertical field of view: how far you see from the top to the bottom, in degrees.", &s.v, 20, m.v, 0.5f},
             {"Vertical offset", "Vertical offset: moves the view up (plus) or down (minus) without changing its height. 0 is the headset's own centre.", &s.offV, -10, 10, 0.25f},
             {"Horizontal offset", "Horizontal offset: moves both eyes' views right (plus) or left (minus). For a headset that sits unevenly on your face.", &s.offH, -10, 10, 0.25f}};
@@ -2056,6 +2057,13 @@ void pageView(App& a, float width) {
     }
     {
         // An experiment: in the headset setup and in DCS.
+        ImGui::Dummy(ImVec2(0, S(4)));
+        if (switchRow("##fovline", "Yellow edge line",
+                      "A bright yellow line around the edge of the picture DCS draws, in the headset setup and in DCS, to check how far out you can see. It takes effect while flying.",
+                      c.fovLine, inner, active)) {
+            c.fovLine = !c.fovLine;
+            ch = true;
+        }
         ImGui::Dummy(ImVec2(0, S(4)));
         float v = c.fovSmear;
         if (sliderRow(a, "Edge smear", "Edge smear: past each edge, the picture is mirrored, blurred, and fades to black over this many degrees. At 0, a yellow line marks the edge and beyond it is black. It also shows in DCS while Field of view is on, and its settings take effect while flying.",

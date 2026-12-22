@@ -213,6 +213,7 @@ Config loadConfig() {
     cfg.fovV = deg(L"vertical", "0", 0.0f, 178.0f);
     cfg.fovOffH = deg(L"offset_horizontal", "0", -45.0f, 45.0f);
     cfg.fovOffV = deg(L"offset_vertical", "0", -45.0f, 45.0f);
+    cfg.fovLine = readString(file, L"edge_line", "0", L"fov") != "0";
     cfg.fovSmearNarrow = readString(file, L"smear_narrow", "0", L"fov") != "0";
     cfg.fovSmearColour = readString(file, L"smear_colour", "0", L"fov") != "0";
     cfg.fovSmearInside = std::clamp((float)atof(readString(file, L"smear_inside_px", "4", L"fov").c_str()), 0.0f, 32.0f);

@@ -46,7 +46,7 @@ public:
     // p: smear degrees, pixels inside, blur at the start, blur at the end (0..1). colour: no mirror,
     // only the edge's colour stretched outwards. strip: how many pixels along each edge to blur.
     void smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& srcRect, ID3D11Texture2D* dst, int dstW, int dstH,
-               int x0, int y0, const float full[4], const float p[4], int eye, bool colour, int strip);
+               int x0, int y0, const float full[4], const float p[4], int eye, bool colour, int strip, bool line);
 
     // GPU time of the work between timerBegin() and timerEnd(), read a few frames later without
     // waiting: timerRead() returns the ms of the oldest finished measurement, or -1 if none is ready.
