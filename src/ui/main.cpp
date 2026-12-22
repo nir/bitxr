@@ -2048,9 +2048,13 @@ void pageView(App& a, float width) {
             const fov::Shape now = fov::shape(c, headset);
             const bool cut = std::fabs(ll + rr - now.h) > 0.1f || std::fabs(up + dn - now.v) > 0.1f ||
                              std::fabs(lr + rl - std::min(now.overlap, now.h)) > 0.1f;
+            // Against the headset's own view, as tangents: that is how the picture's pixels go.
+            auto tn = [](float d) { return std::tan(d * 3.14159265f / 180.0f); };
+            const float w = (tn(ll) + tn(lr)) / (tn(headset[0][0]) + tn(headset[0][1]));
+            const float h = (tn(up) + tn(dn)) / (tn(headset[0][2]) + tn(headset[0][3]));
             char got[200];
-            snprintf(got, sizeof(got), "You get %.1f\xC2\xB0 \xC3\x97 %.1f\xC2\xB0, with %.1f\xC2\xB0 seen by both eyes.%s", ll + rr,
-                     up + dn, lr + rl, cut ? " Limited by your headset." : "");
+            snprintf(got, sizeof(got), "DCS draws %.0f%% of the width and %.0f%% of the height: %.0f%% of the pixels.%s", 100 * w,
+                     100 * h, 100 * w * h, cut ? " Limited by your headset." : "");
             ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(9)));
             ImGui::PushTextWrapPos(p.x + inner - buttonWidth(label) - S(24) - ImGui::GetWindowPos().x);
             softText(got);
