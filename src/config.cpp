@@ -96,6 +96,11 @@ void carrySettings(const std::wstring& from, const std::wstring& to) {
         const wchar_t *section, *key;
         const char* def;
     } kKeep[] = {
+        // Geometry: the switch and the mask's sliders and rates.
+        {L"bitxr", L"vrs", "1"},                   {L"mask.binocular", L"inner_deg", "20"},
+        {L"mask.binocular", L"outer_deg", "29"},   {L"mask.binocular", L"edge_deg", "40"},
+        {L"mask.binocular", L"center_y_deg", "-13"}, {L"mask.binocular", L"near", "0.35"},
+        {L"mask.binocular", L"mid_rate", "2x1"},   {L"mask.binocular", L"far_rate", "2x2"},
         {L"mask.binocular", L"center_x_deg", "0"}, {L"pacing", L"debug", "0"},
         {L"pacing", L"return_immediately", "0"},   {L"pacing", L"max_wait_auto", "0"},
         {L"pacing", L"max_wait_ms", "0"},          {L"effects", L"adaptive_ssao_off", "1"},
