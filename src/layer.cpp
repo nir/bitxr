@@ -136,6 +136,10 @@ struct State {
     bool fovOn = false;
     float headset[2][4] = {};
     bool headsetKnown = false, headsetSaved = false;
+    // The tangents DCS gets (left, right, up, down), once the picture size is set: the smaller
+    // eye's edges widened evenly on both sides so both eyes' pictures are the same size.
+    bool fovTanSet = false;
+    float fovTan[2][4] = {};
     bool dumpPending = false;  // dump_frame changed: save the next frame
 
     std::unordered_map<XrSession, std::unique_ptr<Session>> sessions;
@@ -181,20 +185,43 @@ XrResult XRAPI_CALL hook_xrEnumerateViewConfigurationViews(XrInstance instance, 
     XrResult res = g.next.EnumerateViewConfigurationViews(instance, systemId, type, capacity, count, views);
     if (XR_SUCCEEDED(res) && views && capacity > 0 && type == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
         std::lock_guard lock(g.mutex);
-        for (uint32_t i = 0; i < *count && i < capacity && i < 2; i++) {
-            if (g.fovOn && g.headsetKnown) {
-                float t[4], h[4];
+        // [fov]: each eye's picture at the headset's sharpness, then the smaller one widened to match.
+        if (g.fovOn && g.headsetKnown && *count >= 2 && capacity >= 2) {
+            float t[2][4], h[2][4], dens[2][2], px[2][2];  // dens: pixels per tangent unit; px: picture size
+            for (int i = 0; i < 2; i++) {
                 for (int e = 0; e < 4; e++) {
-                    h[e] = edgeTan(e, g.headset[i][e]);
-                    t[e] = edgeTan(e, fov::edge(g.cfg, g.headset, (int)i, e));
+                    h[i][e] = edgeTan(e, g.headset[i][e]);
+                    t[i][e] = edgeTan(e, fov::edge(g.cfg, g.headset, i, e));
                 }
-                const float sx = (t[1] - t[0]) / (h[1] - h[0]), sy = (t[2] - t[3]) / (h[2] - h[3]);
-                const uint32_t w = views[i].recommendedImageRectWidth, hh = views[i].recommendedImageRectHeight;
-                views[i].recommendedImageRectWidth = std::max(16u, uint32_t(w * sx + 1) & ~1u);
-                views[i].recommendedImageRectHeight = std::max(16u, uint32_t(hh * sy + 1) & ~1u);
-                logf("fov: %s eye's picture %ux%u instead of %ux%u", i ? "right" : "left",
-                     views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight, w, hh);
-            } else if (g.fovOn) {
+                dens[i][0] = views[i].recommendedImageRectWidth / (h[i][1] - h[i][0]);
+                dens[i][1] = views[i].recommendedImageRectHeight / (h[i][2] - h[i][3]);
+                px[i][0] = (t[i][1] - t[i][0]) * dens[i][0];
+                px[i][1] = (t[i][2] - t[i][3]) * dens[i][1];
+            }
+            const uint32_t W = std::max(16u, uint32_t(std::max(px[0][0], px[1][0]) + 1) & ~1u);
+            const uint32_t H = std::max(16u, uint32_t(std::max(px[0][1], px[1][1]) + 1) & ~1u);
+            for (int i = 0; i < 2; i++) {
+                // Half the missing pixels on each side; past the headset's own edge, the rest goes to the other side.
+                auto widen = [&](float& lo, float& hi, float hLo, float hHi, float add) {
+                    float a = add / 2;
+                    float nlo = lo - a, nhi = hi + a;
+                    if (nlo < hLo) nhi += hLo - nlo, nlo = hLo;
+                    if (nhi > hHi) nlo -= nhi - hHi, nhi = hHi;
+                    lo = std::max(nlo, hLo), hi = nhi;
+                };
+                widen(t[i][0], t[i][1], h[i][0], h[i][1], (W - px[i][0]) / dens[i][0]);
+                widen(t[i][3], t[i][2], h[i][3], h[i][2], (H - px[i][1]) / dens[i][1]);
+                memcpy(g.fovTan[i], t[i], sizeof(t[i]));
+                logf("fov: %s eye's picture %ux%u instead of %ux%u; tangents %.3f/%.3f/%.3f/%.3f", i ? "right" : "left", W, H,
+                     views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight, t[i][0], t[i][1], t[i][2],
+                     t[i][3]);
+                views[i].recommendedImageRectWidth = W;
+                views[i].recommendedImageRectHeight = H;
+            }
+            g.fovTanSet = true;
+        }
+        for (uint32_t i = 0; i < *count && i < capacity && i < 2; i++) {
+            if (g.fovOn && !g.headsetKnown) {
                 logf("fov: the headset's own view isn't known yet (open the headset setup in the app once): "
                      "full-size pictures this time");
             }
@@ -527,6 +554,13 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
         }
         for (int i = 0; i < 2; i++) {
             XrFovf& f = views[i].fov;
+            if (g.fovTanSet) {  // as the picture size was set, within the headset's own view
+                f.angleLeft = std::max(f.angleLeft, std::atan(g.fovTan[i][0]));
+                f.angleRight = std::min(f.angleRight, std::atan(g.fovTan[i][1]));
+                f.angleUp = std::min(f.angleUp, std::atan(g.fovTan[i][2]));
+                f.angleDown = std::max(f.angleDown, std::atan(g.fovTan[i][3]));
+                continue;
+            }
             const float k = 3.14159265f / 180.0f;
             f.angleLeft = -fov::edge(g.cfg, seen, i, 0) * k, f.angleRight = fov::edge(g.cfg, seen, i, 1) * k;
             f.angleUp = fov::edge(g.cfg, seen, i, 2) * k, f.angleDown = -fov::edge(g.cfg, seen, i, 3) * k;
