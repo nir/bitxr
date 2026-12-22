@@ -99,6 +99,15 @@ void carrySettings(const std::wstring& from, const std::wstring& to) {
         {L"mask.binocular", L"center_x_deg", "0"}, {L"pacing", L"debug", "0"},
         {L"pacing", L"return_immediately", "0"},   {L"pacing", L"max_wait_auto", "0"},
         {L"pacing", L"max_wait_ms", "0"},          {L"effects", L"adaptive_ssao_off", "1"},
+        // Field of view: the switch, the sliders, the edges they give and the two edge switches.
+        {L"fov", L"on", "0"},                      {L"fov", L"edge_line", "0"},
+        {L"fov", L"smear_deg", "2.5"},             {L"fov", L"horizontal", "-1"},
+        {L"fov", L"overlap", "0"},                 {L"fov", L"vertical", "0"},
+        {L"fov", L"offset_horizontal", "0"},       {L"fov", L"offset_vertical", "0"},
+        {L"fov", L"left_eye_left", "0"},           {L"fov", L"left_eye_right", "0"},
+        {L"fov", L"left_eye_up", "0"},             {L"fov", L"left_eye_down", "0"},
+        {L"fov", L"right_eye_left", "0"},          {L"fov", L"right_eye_right", "0"},
+        {L"fov", L"right_eye_up", "0"},            {L"fov", L"right_eye_down", "0"},
     };
     for (const auto& k : kKeep) {
         const std::string was = trim(readString(from, k.key, "", k.section));
