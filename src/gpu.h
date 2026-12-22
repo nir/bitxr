@@ -50,9 +50,11 @@ public:
 
     // GPU time of the work between timerBegin() and timerEnd(), read a few frames later without
     // waiting: timerRead() returns the ms of the oldest finished measurement, or -1 if none is ready.
+    // timerMark() inside it notes a point (smear: after the copy); 'mark' gets the ms up to it.
     void timerBegin();
+    void timerMark();
     void timerEnd();
-    double timerRead();
+    double timerRead(double* mark = nullptr);
 
     ID3D11DeviceContext* context() const { return m_context.Get(); }
     ID3D11Device1* device() const { return m_device.Get(); }
@@ -98,7 +100,8 @@ private:
     ComPtr<ID3D11RasterizerState> m_scissor;
     static constexpr int kTimers = 6;
     struct Timer {
-        ComPtr<ID3D11Query> disjoint, start, stop;
+        ComPtr<ID3D11Query> disjoint, start, mid, stop;
+        bool marked = false;
         bool pending = false;
     } m_timers[kTimers];
     int m_timerNext = 0, m_timerRead = 0;

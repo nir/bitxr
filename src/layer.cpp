@@ -121,6 +121,7 @@ struct Session {
     bool loggedDepthChain = false;
     // [fov] smear: its GPU time, logged every 10 seconds.
     double smearMs = 0, smearMax = 0;  // summed over eyes; the most for one eye
+    double smearCopyMs = 0;            // of that, copying DCS's picture into the frame
     uint64_t smearFrames = 0;
     LARGE_INTEGER smearStart{};
 };
@@ -834,16 +835,18 @@ bool ensureSmear(Session& s, Swapchain& sc, uint32_t w, uint32_t h) {
 bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     if (!g.runFovSet) return false;
     // Its cost: the GPU time of each eye's work, read back a few frames later.
-    for (double ms; (ms = s.gpu.timerRead()) >= 0;) {
+    for (double ms, copy; (ms = s.gpu.timerRead(&copy)) >= 0;) {
         s.smearMs += ms;
         s.smearMax = std::max(s.smearMax, ms);
+        if (copy >= 0) s.smearCopyMs += copy;
     }
     if (!s.smearStart.QuadPart) QueryPerformanceCounter(&s.smearStart);
     if (double el = secondsSince(s.smearStart); el >= 10) {
         if (s.smearFrames)
-            logf("smear: GPU time %.3f ms a frame on average for both eyes, %.3f ms at most for one eye (%llu frames in %.0f s)",
-                 s.smearMs / s.smearFrames, s.smearMax, (unsigned long long)s.smearFrames, el);
-        s.smearMs = s.smearMax = 0;
+            logf("smear: GPU time %.3f ms a frame on average for both eyes, of which the copy into the frame %.3f ms; "
+                 "%.3f ms at most for one eye (%llu frames in %.0f s)",
+                 s.smearMs / s.smearFrames, s.smearCopyMs / s.smearFrames, s.smearMax, (unsigned long long)s.smearFrames, el);
+        s.smearMs = s.smearMax = s.smearCopyMs = 0;
         s.smearFrames = 0;
         QueryPerformanceCounter(&s.smearStart);
     }

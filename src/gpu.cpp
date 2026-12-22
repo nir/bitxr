@@ -357,6 +357,7 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     }
     D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.w), (UINT)(r.y + r.h), 1};
     m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
+    timerMark();  // the copy alone, for the log
     m_context->CopySubresourceRegion(m_blur[eye].Get(), 0, 0, 0, 0, src, 0, &box);
     m_context->GenerateMips(m_blurSrv[eye].Get());
 
@@ -406,12 +407,20 @@ void Gpu::timerBegin() {
         D3D11_QUERY_DESC d = {D3D11_QUERY_TIMESTAMP_DISJOINT};
         D3D11_QUERY_DESC ts = {D3D11_QUERY_TIMESTAMP};
         if (FAILED(m_device->CreateQuery(&d, &t.disjoint)) || FAILED(m_device->CreateQuery(&ts, &t.start)) ||
-            FAILED(m_device->CreateQuery(&ts, &t.stop)))
+            FAILED(m_device->CreateQuery(&ts, &t.mid)) || FAILED(m_device->CreateQuery(&ts, &t.stop)))
             return;
     }
     m_context->Begin(t.disjoint.Get());
     m_context->End(t.start.Get());
+    t.marked = false;
     m_timerOpen = true;
+}
+
+void Gpu::timerMark() {
+    if (!m_timerOpen) return;
+    Timer& t = m_timers[m_timerNext];
+    m_context->End(t.mid.Get());
+    t.marked = true;
 }
 
 void Gpu::timerEnd() {
@@ -424,19 +433,22 @@ void Gpu::timerEnd() {
     m_timerNext = (m_timerNext + 1) % kTimers;
 }
 
-double Gpu::timerRead() {
+double Gpu::timerRead(double* mark) {
+    if (mark) *mark = -1;
     Timer& t = m_timers[m_timerRead];
     if (!t.pending) return -1;
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
-    UINT64 a, b;
+    UINT64 a, b, m = 0;
     const UINT f = D3D11_ASYNC_GETDATA_DONOTFLUSH;
     if (m_context->GetData(t.disjoint.Get(), &dj, sizeof(dj), f) != S_OK ||
         m_context->GetData(t.start.Get(), &a, sizeof(a), f) != S_OK ||
-        m_context->GetData(t.stop.Get(), &b, sizeof(b), f) != S_OK)
+        m_context->GetData(t.stop.Get(), &b, sizeof(b), f) != S_OK ||
+        (t.marked && m_context->GetData(t.mid.Get(), &m, sizeof(m), f) != S_OK))
         return -1;
     t.pending = false;
     m_timerRead = (m_timerRead + 1) % kTimers;
     if (dj.Disjoint || !dj.Frequency || b < a) return -1;
+    if (mark && t.marked && m >= a && m <= b) *mark = double(m - a) * 1000.0 / double(dj.Frequency);
     return double(b - a) * 1000.0 / double(dj.Frequency);
 }
 
