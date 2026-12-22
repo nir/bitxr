@@ -96,6 +96,12 @@ struct Swapchain {
     std::vector<ID3D11Texture2D*> outputImages;
     uint32_t outW = 0, outH = 0;
     bool outputFailed = false;
+
+    // [fov] smear: a runtime swapchain covering the headset's whole view, DCS's picture in its middle.
+    XrSwapchain smear = XR_NULL_HANDLE;
+    std::vector<ID3D11Texture2D*> smearImages;
+    uint32_t smearW = 0, smearH = 0;
+    bool smearFailed = false;
 };
 
 struct Session {
@@ -140,6 +146,9 @@ struct State {
     // eye's edges widened evenly on both sides so both eyes' pictures are the same size.
     bool fovTanSet = false;
     float fovTan[2][4] = {};
+    // The headset's own view in the latest xrLocateViews, before DCS's edges replace it.
+    bool runFovSet = false;
+    XrFovf runFov[2] = {};
     bool dumpPending = false;  // dump_frame changed: save the next frame
 
     std::unordered_map<XrSession, std::unique_ptr<Session>> sessions;
@@ -261,7 +270,18 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     return res;
 }
 
+void destroySmear(Session* s, Swapchain& sc) {
+    if (sc.smear == XR_NULL_HANDLE) return;
+    if (s)
+        for (auto* tex : sc.smearImages) s->gpu.forget(tex);
+    g.next.DestroySwapchain(sc.smear);
+    sc.smear = XR_NULL_HANDLE;
+    sc.smearImages.clear();
+    sc.smearW = sc.smearH = 0;
+}
+
 void destroyOutput(Session* s, Swapchain& sc) {
+    destroySmear(s, sc);
     if (sc.output == XR_NULL_HANDLE) return;
     if (s)
         for (auto* tex : sc.outputImages) s->gpu.forget(tex);
@@ -539,6 +559,8 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
     if (g.fovOn && XR_SUCCEEDED(res) && views && capacity >= 2 && *count >= 2 &&
         info->viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
         float seen[2][4];
+        g.runFov[0] = views[0].fov, g.runFov[1] = views[1].fov;
+        g.runFovSet = true;
         for (int i = 0; i < 2; i++) {
             const XrFovf& f = views[i].fov;
             const float k = 180.0f / 3.14159265f;
@@ -770,6 +792,113 @@ bool downsampleFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out, bo
     return true;
 }
 
+// Creates (or re-creates at a new size) the full-view swapchain for one eye's smear. g.mutex held.
+bool ensureSmear(Session& s, Swapchain& sc, uint32_t w, uint32_t h) {
+    if (sc.smear != XR_NULL_HANDLE && sc.smearW == w && sc.smearH == h) return true;
+    destroySmear(&s, sc);
+    if (sc.smearFailed) return false;
+    XrSwapchainCreateInfo ci = sc.info;
+    ci.next = nullptr;
+    ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+    ci.createFlags &= ~XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
+    ci.width = w;
+    ci.height = h;
+    ci.mipCount = 1;
+    ci.arraySize = 1;
+    XrResult res = g.next.CreateSwapchain(sc.session, &ci, &sc.smear);
+    if (XR_FAILED(res)) {
+        logf("smear: creating a %ux%u swapchain failed (%d); DCS's picture is sent as it is", w, h, res);
+        sc.smear = XR_NULL_HANDLE;
+        sc.smearFailed = true;
+        return false;
+    }
+    uint32_t n = 0;
+    g.next.EnumerateSwapchainImages(sc.smear, 0, &n, nullptr);
+    std::vector<XrSwapchainImageD3D11KHR> imgs(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+    g.next.EnumerateSwapchainImages(sc.smear, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(imgs.data()));
+    for (auto& img : imgs) sc.smearImages.push_back(img.texture);
+    sc.smearW = w;
+    sc.smearH = h;
+    logf("smear: full-view swapchain %ux%u, %u images", w, h, n);
+    return true;
+}
+
+// [fov] smear_deg > 0: each eye's picture goes into the middle of a frame covering the
+// headset's whole view, at the same pixels per tangent, with the blurred, fading mirror
+// around it; the view then reports the headset's own field of view. Only for DCS's usual
+// one swapchain per eye. Returns true if anything was rewritten. g.mutex held.
+bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
+    if (!g.runFovSet) return false;
+    out.projs.reserve(in->layerCount);
+    out.views.reserve(in->layerCount);
+    out.layers.assign(in->layers, in->layers + in->layerCount);
+    bool any = false;
+    for (uint32_t l = 0; l < in->layerCount; l++) {
+        if (in->layers[l]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+        auto* proj = reinterpret_cast<const XrCompositionLayerProjection*>(in->layers[l]);
+        if (proj->viewCount != 2 || proj->views[0].subImage.swapchain == proj->views[1].subImage.swapchain) continue;
+        std::vector<XrCompositionLayerProjectionView> views(proj->views, proj->views + proj->viewCount);
+        bool changed = false;
+        for (int v = 0; v < 2; v++) {
+            auto& view = views[v];
+            auto scit = g.swapchains.find(view.subImage.swapchain);
+            if (scit == g.swapchains.end() || scit->second->lastReleased < 0 || scit->second->info.arraySize != 1) continue;
+            Swapchain& sc = *scit->second;
+            const XrRect2Di& r = view.subImage.imageRect;
+            const XrFovf& df = view.fov;     // what DCS drew
+            const XrFovf& rf = g.runFov[v];  // the headset's own
+            const float dt[4] = {std::tan(df.angleLeft), std::tan(df.angleRight), std::tan(df.angleUp), std::tan(df.angleDown)};
+            const float rt[4] = {std::tan(rf.angleLeft), std::tan(rf.angleRight), std::tan(rf.angleUp), std::tan(rf.angleDown)};
+            if (dt[1] - dt[0] <= 0 || dt[2] - dt[3] <= 0) continue;
+            const double px = r.extent.width / double(dt[1] - dt[0]), py = r.extent.height / double(dt[2] - dt[3]);
+            const int x0 = (int)std::lround(px * (dt[0] - rt[0])), y0 = (int)std::lround(py * (rt[2] - dt[2]));
+            const uint32_t fw = (uint32_t)std::lround(px * (rt[1] - rt[0])), fh = (uint32_t)std::lround(py * (rt[2] - rt[3]));
+            if (x0 < 0 || y0 < 0 || x0 + r.extent.width > (int)fw || y0 + r.extent.height > (int)fh) continue;
+            if (fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;  // nothing to add
+            if (!ensureSmear(s, sc, fw, fh)) continue;
+            uint32_t idx = 0;
+            XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            if (XR_FAILED(g.next.AcquireSwapchainImage(sc.smear, &ai, &idx)) || idx >= sc.smearImages.size()) continue;
+            XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
+            g.next.WaitSwapchainImage(sc.smear, &wi);
+            const float p[4] = {g.cfg.fovSmear, g.cfg.fovSmearInside, g.cfg.fovSmearBlur / 100, g.cfg.fovSmearBlurEnd / 100};
+            {
+                Vrs::Bypass bypass;
+                Vrs::get().disableOn(s.gpu.context());
+                s.gpu.begin();
+                s.gpu.smear(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format,
+                            {r.offset.x, r.offset.y, r.extent.width, r.extent.height}, sc.smearImages[idx], (int)fw,
+                            (int)fh, x0, y0, rt, p, v);
+                s.gpu.end();
+                Vrs::get().invalidate(s.gpu.context());
+            }
+            XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+            g.next.ReleaseSwapchainImage(sc.smear, &ri);
+            if (view.next && !s.loggedDepthChain) {
+                logf("smear: projection views carry extension structs (e.g. depth); left out for the smeared views");
+                s.loggedDepthChain = true;
+            }
+            view.next = nullptr;  // a depth picture would no longer match
+            view.subImage.swapchain = sc.smear;
+            view.subImage.imageRect = {{0, 0}, {(int32_t)fw, (int32_t)fh}};
+            view.subImage.imageArrayIndex = 0;
+            view.fov = rf;
+            changed = true;
+        }
+        if (!changed) continue;
+        out.views.push_back(std::move(views));
+        XrCompositionLayerProjection p = *proj;
+        p.views = out.views.back().data();
+        out.projs.push_back(p);
+        out.layers[l] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&out.projs.back());
+        any = true;
+    }
+    if (!any) return false;
+    out.info = *in;
+    out.info.layers = out.layers.data();
+    return true;
+}
+
 // Without downsampling, frames go to the runtime unchanged; this only reads
 // the projection views.
 XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) {
@@ -856,6 +985,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             const bool dump = g.dumpPending;
             g.dumpPending = false;
             if (g.cfg.downsample) rewritten = downsampleFrame(s, frameEndInfo, rewrite, dump);
+            else if (g.fovOn && g.cfg.fovSmear > 0) rewritten = smearFrame(s, frameEndInfo, rewrite);
             if (dump && !rewritten) {  // not downsampling: dump what the app rendered
                 for (uint32_t l = 0; l < frameEndInfo->layerCount; l++) {
                     if (frameEndInfo->layers[l]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;

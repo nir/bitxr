@@ -40,6 +40,13 @@ public:
     void downsample(ID3D11Texture2D* src, DXGI_FORMAT srcFormat, UINT srcSlice, const Rect& srcRect,
                     ID3D11Texture2D* dst, DXGI_FORMAT dstFormat, UINT dstSlice, const Rect& dstRect);
 
+    // [fov] smear: copies srcRect of src (DCS's picture) to (x0, y0) of dst, a frame of dstW x dstH
+    // covering the view 'full' (tangents left, right, up, down), and fills the border around it
+    // with the blurred, fading mirror (smear_ps.hlsl). 'eye' picks the blur texture.
+    // p: smear degrees, pixels inside, blur at the start, blur at the end (0..1).
+    void smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& srcRect, ID3D11Texture2D* dst, int dstW, int dstH,
+               int x0, int y0, const float full[4], const float p[4], int eye);
+
     ID3D11DeviceContext* context() const { return m_context.Get(); }
     ID3D11Device1* device() const { return m_device.Get(); }
 
@@ -73,6 +80,15 @@ private:
     D3D11_TEXTURE2D_DESC m_copyDesc = {};
     DXGI_FORMAT m_copyViewFmt = DXGI_FORMAT_UNKNOWN;
     int m_midW = 0, m_midH = 0;
+    // smear: DCS's picture with mipmaps, per eye; its shader, sampler, constants, scissor state.
+    ComPtr<ID3D11Texture2D> m_blur[2];
+    ComPtr<ID3D11ShaderResourceView> m_blurSrv[2];
+    D3D11_TEXTURE2D_DESC m_blurDesc[2] = {};
+    DXGI_FORMAT m_blurFmt[2] = {};
+    ComPtr<ID3D11PixelShader> m_smearPs;
+    ComPtr<ID3D11SamplerState> m_linear;
+    ComPtr<ID3D11Buffer> m_smearParams;
+    ComPtr<ID3D11RasterizerState> m_scissor;
     ComPtr<ID3D11BlendState> m_blendAlpha;
     ComPtr<ID3D11RasterizerState> m_raster;
     ComPtr<ID3D11Buffer> m_params;

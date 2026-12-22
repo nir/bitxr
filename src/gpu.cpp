@@ -1,6 +1,7 @@
 #include "gpu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "fullscreen_vs.h"
@@ -8,6 +9,7 @@
 #include "overlay_ps.h"
 #include "downscale_h_ps.h"
 #include "downscale_v_ps.h"
+#include "smear_ps.h"
 
 namespace bitxr {
 
@@ -43,6 +45,27 @@ bool Gpu::init(ID3D11Device* device) {
     rd.CullMode = D3D11_CULL_NONE;
     rd.DepthClipEnable = TRUE;
     if (SUCCEEDED(hr)) hr = m_device->CreateRasterizerState(&rd, &m_raster);
+    if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(g_smear_ps, sizeof(g_smear_ps), nullptr, &m_smearPs);
+    if (SUCCEEDED(hr)) {
+        D3D11_RASTERIZER_DESC sr = rd;
+        sr.ScissorEnable = TRUE;
+        hr = m_device->CreateRasterizerState(&sr, &m_scissor);
+    }
+    if (SUCCEEDED(hr)) {
+        D3D11_SAMPLER_DESC sd = {};
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        hr = m_device->CreateSamplerState(&sd, &m_linear);
+    }
+    if (SUCCEEDED(hr)) {
+        D3D11_BUFFER_DESC sb = {};
+        sb.ByteWidth = 64;
+        sb.Usage = D3D11_USAGE_DYNAMIC;
+        sb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        sb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        hr = m_device->CreateBuffer(&sb, nullptr, &m_smearParams);
+    }
 
     D3D11_BUFFER_DESC bd = {};
     bd.ByteWidth = sizeof(Params);
@@ -288,6 +311,92 @@ ID3D11RenderTargetView* Gpu::rtvFor(ID3D11Texture2D* tex, DXGI_FORMAT fmt, UINT 
     }
     m_rtvs[key] = rtv;
     return rtv.Get();
+}
+
+void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Texture2D* dst, int dstW, int dstH,
+                int x0, int y0, const float full[4], const float p[4], int eye) {
+    if (eye < 0 || eye > 1 || r.w <= 0 || r.h <= 0) return;
+    ID3D11RenderTargetView* rtv = rtvFor(dst, fmt, 0);
+    if (!rtv) return;
+    // DCS's picture, with all its mipmaps for the blur.
+    D3D11_TEXTURE2D_DESC sd;
+    src->GetDesc(&sd);
+    if (!m_blur[eye] || m_blurDesc[eye].Width != (UINT)r.w || m_blurDesc[eye].Height != (UINT)r.h ||
+        m_blurDesc[eye].Format != sd.Format || m_blurFmt[eye] != fmt) {
+        m_blur[eye].Reset();
+        m_blurSrv[eye].Reset();
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = r.w;
+        d.Height = r.h;
+        d.MipLevels = 0;
+        d.ArraySize = 1;
+        d.Format = sd.Format;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        HRESULT hr = m_device->CreateTexture2D(&d, nullptr, &m_blur[eye]);
+        if (SUCCEEDED(hr)) {
+            D3D11_SHADER_RESOURCE_VIEW_DESC v = {};
+            v.Format = fmt;
+            v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            v.Texture2D.MipLevels = (UINT)-1;
+            hr = m_device->CreateShaderResourceView(m_blur[eye].Get(), &v, &m_blurSrv[eye]);
+        }
+        if (FAILED(hr)) {
+            logf("smear: the %dx%d blur texture failed 0x%08x", r.w, r.h, hr);
+            m_blur[eye].Reset();
+            m_blurSrv[eye].Reset();
+            return;
+        }
+        m_blurDesc[eye] = d;
+        m_blurDesc[eye].Width = r.w, m_blurDesc[eye].Height = r.h;
+        m_blurFmt[eye] = fmt;
+        logf("smear: %s eye's picture %dx%d goes at %d,%d of a %dx%d frame", eye ? "right" : "left", r.w, r.h, x0, y0,
+             dstW, dstH);
+    }
+    D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.w), (UINT)(r.y + r.h), 1};
+    m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
+    m_context->CopySubresourceRegion(m_blur[eye].Get(), 0, 0, 0, 0, src, 0, &box);
+    m_context->GenerateMips(m_blurSrv[eye].Get());
+
+    struct {
+        float full[4], rect[4], size[4], smear[4];
+    } c = {{full[0], full[1], full[2], full[3]},
+           {(float)x0, (float)y0, (float)(x0 + r.w), (float)(y0 + r.h)},
+           {(float)dstW, (float)dstH, 0, 0},
+           {p[0], p[1], p[2], p[3]}};
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(m_context->Map(m_smearParams.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, &c, sizeof(c));
+    m_context->Unmap(m_smearParams.Get(), 0);
+
+    D3D11_VIEWPORT vp = {0, 0, (float)dstW, (float)dstH, 0, 1};
+    m_context->RSSetViewports(1, &vp);
+    m_context->RSSetState(m_scissor.Get());
+    m_context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    m_context->OMSetRenderTargets(1, &rtv, nullptr);
+    m_context->PSSetShader(m_smearPs.Get(), nullptr, 0);
+    ID3D11Buffer* cbs[] = {m_smearParams.Get()};
+    m_context->PSSetConstantBuffers(1, 1, cbs);
+    ID3D11ShaderResourceView* srvs[] = {m_blurSrv[eye].Get()};
+    m_context->PSSetShaderResources(0, 1, srvs);
+    ID3D11SamplerState* ss[] = {m_linear.Get()};
+    m_context->PSSetSamplers(0, 1, ss);
+    // Everything but the picture's inside, less the blur's pixels inside its edges.
+    const int in = (int)std::ceil(p[1]) + 1;
+    const int ix0 = std::min(x0 + in, x0 + r.w / 2), iy0 = std::min(y0 + in, y0 + r.h / 2);
+    const int ix1 = std::max(x0 + r.w - in, ix0), iy1 = std::max(y0 + r.h - in, iy0);
+    D3D11_RECT bands[4] = {{0, 0, dstW, iy0}, {0, iy1, dstW, dstH}, {0, iy0, ix0, iy1}, {ix1, iy0, dstW, iy1}};
+    for (auto& b : bands) {
+        if (b.right <= b.left || b.bottom <= b.top) continue;
+        m_context->RSSetScissorRects(1, &b);
+        m_context->Draw(3, 0);
+    }
+    ID3D11ShaderResourceView* none[] = {nullptr};
+    m_context->PSSetShaderResources(0, 1, none);
+    m_context->OMSetRenderTargets(0, nullptr, nullptr);
+    m_context->RSSetState(m_raster.Get());
 }
 
 void Gpu::forget(ID3D11Texture2D* texture) {
