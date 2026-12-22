@@ -687,6 +687,7 @@ void writeIni(App& a) {
     if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"smear_deg", fmt("%g", c.fovSmear));
     if (std::fabs(c.fovSmearBlur - disk.fovSmearBlur) > 1e-4f) writeKey(L"fov", L"smear_blur", fmt("%g", c.fovSmearBlur));
     if (c.fovSmearColour != disk.fovSmearColour) writeKey(L"fov", L"smear_colour", c.fovSmearColour ? "1" : "0");
+    if (c.fovSmearNarrow != disk.fovSmearNarrow) writeKey(L"fov", L"smear_narrow", c.fovSmearNarrow ? "1" : "0");
     if (std::fabs(c.fovSmearBlurEnd - disk.fovSmearBlurEnd) > 1e-4f)
         writeKey(L"fov", L"smear_blur_end", fmt("%g", c.fovSmearBlurEnd));
     if (std::fabs(c.fovSmearInside - disk.fovSmearInside) > 1e-4f)
@@ -2060,6 +2061,13 @@ void pageView(App& a, float width) {
         if (sliderRow(a, "Blur at the end", "Blur at the end: how blurred the mirror is at the outer end of the smear. The blur grows evenly from the start to here.",
                       "##fovsmearblurend", &be, 0.0f, 100.0f, "%.0f%%", inner, on)) {
             c.fovSmearBlurEnd = std::round(be);
+            ch = true;
+        }
+        ImGui::Dummy(ImVec2(0, S(4)));
+        if (switchRow("##fovsmearnarrow", "Narrow blur strips",
+                      "In DCS, the blur reads only a narrow strip along each edge, just what the smear mirrors, so it costs less. The blur then averages only that strip. Not shown in the headset setup.",
+                      c.fovSmearNarrow, inner, on)) {
+            c.fovSmearNarrow = !c.fovSmearNarrow;
             ch = true;
         }
     }

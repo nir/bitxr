@@ -896,7 +896,8 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
                 }
                 double reach = 1 + 128.0 * std::max(p[2], p[3]);
                 if (g.cfg.fovSmearColour) reach = std::max(reach, 48.0);
-                strip = (int)std::ceil(band + p[1] + 1.5 * reach) + 2;
+                // Narrow: only the band and a small margin; the blur then averages just that strip.
+                strip = (int)std::ceil(band + p[1] + (g.cfg.fovSmearNarrow ? 16.0 : 1.5 * reach)) + 2;
             }
             {
                 Vrs::Bypass bypass;
