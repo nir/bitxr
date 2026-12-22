@@ -695,6 +695,7 @@ void writeIni(App& a) {
     if (std::fabs(c.fovSmearBlur - disk.fovSmearBlur) > 1e-4f) writeKey(L"fov", L"smear_blur", fmt("%g", c.fovSmearBlur));
     if (c.fovSmearColour != disk.fovSmearColour) writeKey(L"fov", L"smear_colour", c.fovSmearColour ? "1" : "0");
     if (c.fovLine != disk.fovLine) writeKey(L"fov", L"edge_line", c.fovLine ? "1" : "0");
+    if (c.fovNoseFix != disk.fovNoseFix) writeKey(L"fov", L"nose_fix", c.fovNoseFix ? "1" : "0");
     if (c.fovSmearNarrow != disk.fovSmearNarrow) writeKey(L"fov", L"smear_narrow", c.fovSmearNarrow ? "1" : "0");
     if (std::fabs(c.fovSmearBlurEnd - disk.fovSmearBlurEnd) > 1e-4f)
         writeKey(L"fov", L"smear_blur_end", fmt("%g", c.fovSmearBlurEnd));
@@ -2082,6 +2083,13 @@ void pageView(App& a, float width) {
                       "Marks the edges in the headset setup so they're easy to see.",
                       c.fovLine, inner, active && !a.dcs)) {
             c.fovLine = !c.fovLine;
+            ch = true;
+        }
+        ImGui::Dummy(ImVec2(0, S(4)));
+        if (switchRow("##fovnose", "Fix Virtual Desktop's nose-edge distortion",
+                      "Virtual Desktop's FOV tangents can smear the picture's edge next to your nose. Turn this on to fix that when setting the field of view here.",
+                      c.fovNoseFix, inner, active)) {
+            c.fovNoseFix = !c.fovNoseFix;
             ch = true;
         }
         ImGui::Dummy(ImVec2(0, S(4)));

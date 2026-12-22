@@ -917,17 +917,18 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             const float dt[4] = {std::tan(df.angleLeft), std::tan(df.angleRight), std::tan(df.angleUp), std::tan(df.angleDown)};
             if (dt[1] - dt[0] <= 0 || dt[2] - dt[3] <= 0) continue;
             const double px = r.extent.width / double(dt[1] - dt[0]), py = r.extent.height / double(dt[2] - dt[3]);
-            // TEST (branch stencil2): the frame is DCS's picture plus 3.5 degrees of black on the
-            // inner (nose) edge only, within the headset's own view. Soft edges ([fov] fade_deg): the
+            // TEST (branch stencil2): the frame is DCS's picture with [fov] nose_fix plus 3.5 degrees
+            // of black on the inner (nose) edge, within the headset's own view. Soft edges ([fov] fade_deg): the
             // picture itself fades to black over that many degrees inside each of its edges.
-            const float inner = 3.5f * 3.14159265f / 180.0f;
+            const float inner = g.cfg.fovNoseFix ? 3.5f * 3.14159265f / 180.0f : 0.0f;
             const float want[4] = {v == 1 ? std::tan(std::max(df.angleLeft - inner, rf.angleLeft)) : dt[0],
                                    v == 0 ? std::tan(std::min(df.angleRight + inner, rf.angleRight)) : dt[1], dt[2], dt[3]};
             const int x0 = (int)std::lround(px * (dt[0] - want[0])), y0 = (int)std::lround(py * (want[2] - dt[2]));
             const int x1 = (int)std::lround(px * (want[1] - dt[1])), y1 = (int)std::lround(py * (dt[3] - want[3]));
             const uint32_t fw = (uint32_t)(r.extent.width + x0 + x1), fh = (uint32_t)(r.extent.height + y0 + y1);
             if (x0 < 0 || y0 < 0 || x0 + r.extent.width > (int)fw || y0 + r.extent.height > (int)fh) continue;
-            if (fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;  // nothing to add
+            // Nothing to add and nothing to fade: DCS's picture goes on untouched.
+            if (g.cfg.fovSmear <= 0 && fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;
             if (!ensureSmear(s, sc, fw, fh)) continue;
             uint32_t idx = 0;
             XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};

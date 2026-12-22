@@ -106,6 +106,7 @@ void carrySettings(const std::wstring& from, const std::wstring& to) {
         {L"pacing", L"max_wait_ms", "0"},          {L"effects", L"adaptive_ssao_off", "1"},
         // Field of view: the switch, the sliders, the edges they give and the two edge switches.
         {L"fov", L"on", "0"},                      {L"fov", L"edge_line", "0"},
+        {L"fov", L"nose_fix", "0"},
         {L"fov", L"fade_deg", "0"},                {L"fov", L"horizontal", "-1"},
         {L"fov", L"overlap", "0"},                 {L"fov", L"vertical", "0"},
         {L"fov", L"offset_horizontal", "0"},       {L"fov", L"offset_vertical", "0"},
@@ -228,6 +229,7 @@ Config loadConfig() {
     cfg.fovOffH = deg(L"offset_horizontal", "0", -45.0f, 45.0f);
     cfg.fovOffV = deg(L"offset_vertical", "0", -45.0f, 45.0f);
     cfg.fovLine = readString(file, L"edge_line", "0", L"fov") != "0";
+    cfg.fovNoseFix = readString(file, L"nose_fix", "0", L"fov") != "0";
     // Soft edges: the picture fades to black over this many degrees inside each edge; 0: off.
     cfg.fovSmear = std::clamp((float)atof(readString(file, L"fade_deg", "0", L"fov").c_str()), 0.0f, 5.0f);
     cfg.fovSmearColour = true;
