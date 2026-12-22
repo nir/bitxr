@@ -171,6 +171,11 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         return float4(m * (1 - smoothstep(0, 1, k)), 1);
     }
     if (smear <= 0) c = lerp(c, float3(0.62, 0.52, 0.10), 1 - smoothstep(2.5, 3.5, inside));
+    else if (inside < 5) {
+        // The blur starts 4 pixels inside the edge, so the picture runs into its mirror blurred.
+        float blur = 1 + 128 * view.w;
+        c = lerp(chartAt(t, gx * blur, gy * blur), c, smoothstep(3.5, 4.5, inside));
+    }
     // The label: this eye's width and height in degrees.
     {
         float2 q = (t - label.xy) / label.zw;
