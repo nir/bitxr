@@ -2036,45 +2036,12 @@ void pageView(App& a, float width) {
                 ch = true;
             }
         }
-        // What you get, and Reset.
-        ImGui::Dummy(ImVec2(0, S(2)));
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const char* label = "Reset";
-        bool any = false;
-        for (auto& eye : c.fovEdge)
-            for (float v : eye) any = any || v > 0;
-        if (known) {
-            const float ll = fov::edge(c, headset, 0, 0), lr = fov::edge(c, headset, 0, 1), rl = fov::edge(c, headset, 1, 0);
-            const float rr = fov::edge(c, headset, 1, 1), up = fov::edge(c, headset, 0, 2), dn = fov::edge(c, headset, 0, 3);
-            const fov::Shape now = fov::shape(c, headset);
-            const bool cut = std::fabs(ll + rr - now.h) > 0.1f || std::fabs(up + dn - now.v) > 0.1f ||
-                             std::fabs(lr + rl - std::min(now.overlap, now.h)) > 0.1f;
-            // Against the headset's own view, as tangents: that is how the picture's pixels go.
-            auto tn = [](float d) { return std::tan(d * 3.14159265f / 180.0f); };
-            const float w = (tn(ll) + tn(lr)) / (tn(headset[0][0]) + tn(headset[0][1]));
-            const float h = (tn(up) + tn(dn)) / (tn(headset[0][2]) + tn(headset[0][3]));
-            char got[300];
-            const float saved = 100 * (1 - w * h);
-            if (saved >= 0.5f)
-                snprintf(got, sizeof(got), "Using these settings, DCS draws %.0f%% fewer pixels than with your headset's full view. "
-                         "In Virtual Desktop's terms, that's FOV tangents of %.0f%% \xC3\x97 %.0f%%.%s",
-                         saved, 100 * w, 100 * h, cut ? " Limited by your headset." : "");
-            else
-                snprintf(got, sizeof(got), "Using these settings, DCS still draws your headset's full view, so no pixels are saved yet.%s",
-                         cut ? " Limited by your headset." : "");
-            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(9)));
-            ImGui::PushTextWrapPos(p.x + inner - buttonWidth(label) - S(24) - ImGui::GetWindowPos().x);
-            softText(got);
-            ImGui::PopTextWrapPos();
+        float fade = c.fovSmear;
+        if (sliderRow(a, "Soft edges", "Fades the picture to black over this many degrees inside its edges. 0 is off. Can be changed while flying.",
+                      "##fovsoft", &fade, 0.0f, 5.0f, "%.1f\xC2\xB0", inner, active)) {
+            c.fovSmear = std::round(fade * 2) / 2;
+            ch = true;
         }
-        if (button("fovreset", label, ImVec2(p.x + inner - buttonWidth(label), p.y), active && !a.dcs && any, true)) {
-            for (auto& eye : c.fovEdge)
-                for (float& v : eye) v = 0;
-            c.fovH = c.fovOverlap = c.fovV = c.fovOffH = c.fovOffV = 0;
-            writeIni(a);
-        }
-        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(42)));
-        ImGui::Dummy(ImVec2(0, 0));
     }
     {
         // An experiment: in the headset setup and in DCS.
@@ -2090,13 +2057,6 @@ void pageView(App& a, float width) {
                       "Virtual Desktop's FOV tangents can smear the picture's edge next to your nose. Turn this on to fix that when setting the field of view here.",
                       c.fovNoseFix, inner, active)) {
             c.fovNoseFix = !c.fovNoseFix;
-            ch = true;
-        }
-        ImGui::Dummy(ImVec2(0, S(4)));
-        float fade = c.fovSmear;
-        if (sliderRow(a, "Soft edges", "Fades the picture to black over this many degrees inside its edges. 0 is off. Can be changed while flying.",
-                      "##fovsoft", &fade, 0.0f, 5.0f, "%.1f\xC2\xB0", inner, active)) {
-            c.fovSmear = std::round(fade * 2) / 2;
             ch = true;
         }
 #if 0  // The settings the soft edges were tuned with. Config reads fixed values in their place.
