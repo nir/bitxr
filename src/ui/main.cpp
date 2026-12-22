@@ -2047,7 +2047,7 @@ void pageView(App& a, float width) {
         // An experiment: in the headset setup and in DCS.
         ImGui::Dummy(ImVec2(0, S(4)));
         if (switchRow("##fovline", "Yellow edge line",
-                      "Marks the edges in the headset setup so they're easy to see.",
+                      "Marks the edges of the field of view in the headset setup so they're easy to see.",
                       c.fovLine, inner, active && !a.dcs)) {
             c.fovLine = !c.fovLine;
             ch = true;
