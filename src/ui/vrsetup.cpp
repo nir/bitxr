@@ -114,7 +114,7 @@ cbuffer P : register(b0) {
     float4 blurs;     // the smear's blur: starts this many pixels inside the edge; strength there, at its end (0..1)
 };
 Texture2D<float> text : register(t0);  // this eye's label: its width and height in degrees
-Texture2D<float> chart : register(t1);  // one tile of the chart, repeated around the cylinder
+Texture2D<float4> chart : register(t1);  // one tile of the chart, in colour, repeated around the cylinder
 SamplerState lin : register(s0);
 SamplerState aniso : register(s1);
 static const float3 kBlack = float3(0.008, 0.008, 0.008);
@@ -123,17 +123,9 @@ float segDist(float2 p, float2 a, float2 b) {
     float2 pa = p - a, ba = b - a;
     return length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba)));
 }
-// Each of a tile's nine pattern blocks has its own shade, shifted from tile to tile.
-static const float3 kTint[9] = {
-    float3(1.00, 0.55, 0.55), float3(0.55, 1.00, 0.55), float3(0.60, 0.70, 1.00),
-    float3(1.00, 0.90, 0.50), float3(0.50, 1.00, 1.00), float3(1.00, 0.60, 1.00),
-    float3(1.00, 0.75, 0.50), float3(0.75, 0.60, 1.00), float3(0.85, 0.85, 0.85)};
 // The chart at cylinder position cu (tiles), el degrees up, with the given texture gradients.
 float3 chartColour(float2 cu, float el, float2 gx, float2 gy) {
-    float2 f = frac(cu), tile = floor(cu);
-    int bx = f.x < 0.29 ? 0 : f.x > 0.71 ? 2 : 1, by = f.y < 0.29 ? 0 : f.y > 0.71 ? 2 : 1;
-    int i = (bx + by * 3 + int(tile.x) * 4 + int(tile.y) * 7) % 9;
-    float3 c = lerp(kBlack, kWhite * kTint[i < 0 ? i + 9 : i], chart.SampleGrad(aniso, cu, gx, gy));
+    float3 c = chart.SampleGrad(aniso, cu, gx, gy).rgb;  // its colours blur with it
     return lerp(c, float3(0.06, 0.06, 0.06), smoothstep(68, 72, abs(el)));
 }
 // The chart seen along tangent t, with the pixel's own texture gradients.
@@ -221,10 +213,11 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     return float4(c, 1);
 }
 )";
-// One square tile of the chart, n x n, one byte per pixel; 128 is mid grey. Along with
-// a mild checkerboard: a large star pattern in the middle, one in each corner, and line
-// groups that close in on each other on the four sides. Each pixel averages 2 x 2 samples.
-void makeChart(int n, std::vector<uint8_t>& out) {
+// One square tile of the chart, n x n, as sRGB colour (4 bytes a pixel). Along with a mild
+// checkerboard: a large star pattern in the middle, one in each corner, and line groups that
+// close in on each other on the four sides; each of the nine blocks in its own colour. Each
+// pixel averages 2 x 2 samples. The colours are in the texture, so its mipmaps blur them too.
+void makeChart(int n, std::vector<uint32_t>& out) {
     auto at = [](float x, float y) -> float {
         auto star = [&](float cx, float cy, float r, int spokes) -> float {
             float dx = x - cx, dy = y - cy, d = std::sqrt(dx * dx + dy * dy);
@@ -257,12 +250,27 @@ void makeChart(int n, std::vector<uint8_t>& out) {
         int cx = int(std::floor(x * 64)), cy = int(std::floor(y * 64));
         return ((cx + cy) & 1) ? 0.62f : 0.38f;
     };
+    static const float kTint[9][3] = {{1.00f, 0.55f, 0.55f}, {0.55f, 1.00f, 0.55f}, {0.60f, 0.70f, 1.00f},
+                                      {1.00f, 0.90f, 0.50f}, {0.50f, 1.00f, 1.00f}, {1.00f, 0.60f, 1.00f},
+                                      {1.00f, 0.75f, 0.50f}, {0.75f, 0.60f, 1.00f}, {0.85f, 0.85f, 0.85f}};
+    const float kBlack = 0.008f, kWhite = 0.5f;  // linear
+    auto srgb = [](float l) {
+        l = std::clamp(l, 0.0f, 1.0f);
+        float v = l <= 0.0031308f ? l * 12.92f : 1.055f * std::pow(l, 1 / 2.4f) - 0.055f;
+        return (uint32_t)std::lround(v * 255);
+    };
     out.resize(size_t(n) * n);
     for (int j = 0; j < n; j++)
         for (int i = 0; i < n; i++) {
             float sum = 0;
             for (int k = 0; k < 4; k++) sum += at((i + 0.25f + 0.5f * (k & 1)) / n, (j + 0.25f + 0.5f * (k >> 1)) / n);
-            out[size_t(j) * n + i] = uint8_t(std::lround(std::clamp(sum / 4, 0.0f, 1.0f) * 255));
+            const float v = std::clamp(sum / 4, 0.0f, 1.0f);
+            const float fx = (i + 0.5f) / n, fy = (j + 0.5f) / n;
+            const int bx = fx < 0.29f ? 0 : fx > 0.71f ? 2 : 1, by = fy < 0.29f ? 0 : fy > 0.71f ? 2 : 1;
+            const float* t = kTint[bx + by * 3];
+            uint32_t c = 0xFF000000u;
+            for (int ch = 0; ch < 3; ch++) c |= srgb(kBlack + (kWhite * t[ch] - kBlack) * v) << (8 * ch);
+            out[size_t(j) * n + i] = c;
         }
 }
 constexpr int kChartN = 2048;
@@ -514,13 +522,13 @@ void run() {
     ComPtr<ID3D11ShaderResourceView> chartSrv;
     ComPtr<ID3D11SamplerState> anisoSampler;
     {
-        std::vector<uint8_t> px;
+        std::vector<uint32_t> px;
         makeChart(kChartN, px);
-        D3D11_TEXTURE2D_DESC td{kChartN, kChartN, 0, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+        D3D11_TEXTURE2D_DESC td{kChartN, kChartN, 0, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, {1, 0}, D3D11_USAGE_DEFAULT,
                                 D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, D3D11_RESOURCE_MISC_GENERATE_MIPS};
         dev->CreateTexture2D(&td, nullptr, &chartTex);
         if (chartTex) {
-            ctx->UpdateSubresource(chartTex.Get(), 0, nullptr, px.data(), kChartN, 0);
+            ctx->UpdateSubresource(chartTex.Get(), 0, nullptr, px.data(), kChartN * 4, 0);
             dev->CreateShaderResourceView(chartTex.Get(), nullptr, &chartSrv);
             if (chartSrv) ctx->GenerateMips(chartSrv.Get());
         }
