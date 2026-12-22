@@ -987,6 +987,10 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     return true;
 }
 
+// TEST (branch stencil2): with [fov], DCS's own picture goes to VD as it is, at DCS's size:
+// no copy, no margin, no soft edges, no panel. To see what VD does with its edges.
+constexpr bool kPlainHandover = true;
+
 // Without downsampling, frames go to the runtime unchanged; this only reads
 // the projection views.
 XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) {
@@ -1082,7 +1086,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             const bool dump = g.dumpPending;
             g.dumpPending = false;
             if (g.cfg.downsample) rewritten = downsampleFrame(s, frameEndInfo, rewrite, dump);
-            else if (g.fovOn) rewritten = smearFrame(s, frameEndInfo, rewrite);
+            else if (g.fovOn && !kPlainHandover) rewritten = smearFrame(s, frameEndInfo, rewrite);
             if (dump && !rewritten) {  // not downsampling: dump what the app rendered
                 for (uint32_t l = 0; l < frameEndInfo->layerCount; l++) {
                     if (frameEndInfo->layers[l]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
@@ -1110,6 +1114,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     // GPU already at work on it), and hands it in with VD's own display time.
     XrFrameEndInfo out = rewritten ? rewrite.info : *frameEndInfo;
     const XrFrameEndInfo plain = out;
+    if (g.fovOn && kPlainHandover) panel = message = nullptr;  // nothing of BitXR's in the frame
     std::vector<const XrCompositionLayerBaseHeader*> withPanel;
     if (panel || message) {
         withPanel.assign(out.layers, out.layers + out.layerCount);
