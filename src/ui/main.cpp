@@ -2046,13 +2046,6 @@ void pageView(App& a, float width) {
     {
         // An experiment: in the headset setup and in DCS.
         ImGui::Dummy(ImVec2(0, S(4)));
-        if (switchRow("##fovline", "Yellow edge line",
-                      "Marks the edges of the field of view in the headset setup so they're easy to see.",
-                      c.fovLine, inner, active && !a.dcs)) {
-            c.fovLine = !c.fovLine;
-            ch = true;
-        }
-        ImGui::Dummy(ImVec2(0, S(4)));
         if (switchRow("##fovnose", "Fix Virtual Desktop's nose-edge distortion",
                       "Virtual Desktop's FOV tangents can smear the picture's edge next to your nose. Turn this on to fix that when setting the field of view here.",
                       c.fovNoseFix, inner, active)) {
