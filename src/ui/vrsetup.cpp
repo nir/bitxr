@@ -180,10 +180,10 @@ struct Params {
 // Each eye's label and Done button sit off to its own side, so the two eyes' don't overlap.
 constexpr float kSideX = 0.36f;  // tangent, outwards from straight ahead
 constexpr float kButtonY = -0.16f, kButtonR = 0.085f;  // the Done button, below the label (tangents)
-constexpr float kLabelY = 0.07f, kLabelW = 0.2f, kLabelH = 0.05f;  // the label (tangents)
-constexpr int kTextW = 512, kTextH = 128;
+constexpr float kLabelY = 0.09f, kLabelW = 0.2f, kLabelH = 0.1f;  // the label (tangents)
+constexpr int kTextW = 512, kTextH = 256;
 
-// "92° × 88°" in white on black, as one byte per pixel.
+// "92° × 88°" over "83% × 77%" in white on black, as one byte per pixel; lines split by '\n'.
 void drawLabel(const char* line, std::vector<uint8_t>& out) {
     out.assign(size_t(kTextW) * kTextH, 0);
     HDC dc = CreateCompatibleDC(nullptr);
@@ -204,7 +204,11 @@ void drawLabel(const char* line, std::vector<uint8_t>& out) {
     wchar_t w[64];
     MultiByteToWideChar(CP_UTF8, 0, line, -1, w, 64);
     ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, nullptr, 0, nullptr);
-    DrawTextW(dc, w, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    wchar_t* second = wcschr(w, L'\n');
+    if (second) *second++ = 0;
+    RECT top{0, 0, kTextW, kTextH / 2}, bottom{0, kTextH / 2, kTextW, kTextH};
+    DrawTextW(dc, w, -1, second ? &top : &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (second) DrawTextW(dc, second, -1, &bottom, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     GdiFlush();
     const uint32_t* p = (const uint32_t*)bits;
     for (size_t i = 0; i < out.size(); i++) out[i] = uint8_t(p[i] & 0xff);
@@ -644,9 +648,15 @@ void run() {
             // Each eye's label, redrawn when its size changes.
             for (int e = 0; e < 2; e++) {
                 char line[64];
-                snprintf(line, sizeof(line), "%.0f\xC2\xB0 \xC3\x97 %.0f\xC2\xB0",
+                // Degrees, and the share of the headset's own view as tangents (as Virtual Desktop gives it).
+                auto tn = [&](int k, bool own) {
+                    return std::tan((own ? headset[e][k] : fov::edge(edges, headset, e, k)) * 3.14159265f / 180.0f);
+                };
+                const float pw = 100 * (tn(0, false) + tn(1, false)) / (tn(0, true) + tn(1, true));
+                const float ph = 100 * (tn(2, false) + tn(3, false)) / (tn(2, true) + tn(3, true));
+                snprintf(line, sizeof(line), "%.0f\xC2\xB0 \xC3\x97 %.0f\xC2\xB0\n%.0f%% \xC3\x97 %.0f%%",
                          fov::edge(edges, headset, e, 0) + fov::edge(edges, headset, e, 1),
-                         fov::edge(edges, headset, e, 2) + fov::edge(edges, headset, e, 3));
+                         fov::edge(edges, headset, e, 2) + fov::edge(edges, headset, e, 3), pw, ph);
                 if (shown[e] == line) continue;
                 shown[e] = line;
                 std::vector<uint8_t> pix;
