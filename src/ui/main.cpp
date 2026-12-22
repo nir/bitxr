@@ -685,6 +685,7 @@ void writeIni(App& a) {
                 writeKey(L"fov", std::wstring(key.begin(), key.end()).c_str(), fmt("%g", c.fovEdge[e][k]));
             }
     if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"smear_deg", fmt("%g", c.fovSmear));
+    if (std::fabs(c.fovSmearBlur - disk.fovSmearBlur) > 1e-4f) writeKey(L"fov", L"smear_blur", fmt("%g", c.fovSmearBlur));
     if (c.panelShow != disk.panelShow) writeKey(L"panel", L"show", c.panelShow ? "1" : "0");
     if (c.panelMemory != disk.panelMemory) writeKey(L"panel", L"memory", c.panelMemory ? "1" : "0");
     if (std::fabs(c.panelXDeg - disk.panelXDeg) > 1e-4f) writeKey(L"panel", L"x_deg", fmt("%.0f", c.panelXDeg));
@@ -2026,6 +2027,12 @@ void pageView(App& a, float width) {
         if (sliderRow(a, "Edge smear", "Edge smear: past each edge, the picture is mirrored, blurred, and fades to black over this many degrees. At 0, a yellow line marks the edge and beyond it is black. For now it shows only in the headset setup.",
                       "##fovsmear", &v, 0.0f, 15.0f, "%.1f\xC2\xB0", inner, active)) {
             c.fovSmear = std::round(v * 2) / 2;
+            ch = true;
+        }
+        float b = c.fovSmearBlur;
+        if (sliderRow(a, "Smear blur", "Smear blur: how much the mirrored picture past the edge blurs on its way out. At 0 it stays sharp.",
+                      "##fovsmearblur", &b, 0.0f, 100.0f, "%.0f%%", inner, active && c.fovSmear > 0)) {
+            c.fovSmearBlur = std::round(b);
             ch = true;
         }
     }

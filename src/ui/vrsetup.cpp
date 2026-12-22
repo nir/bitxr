@@ -103,7 +103,7 @@ const char* kScenePs = R"(
 cbuffer P : register(b0) {
     float4 tan;       // the headset's own view: left, right, up, down
     float4 row0, row1, row2;  // the eye's orientation (view -> world)
-    float4 view;      // width, height, the edge smear (degrees, 0: none)
+    float4 view;      // width, height, the edge smear (degrees, 0: none), its blur (0..1)
     float4 edges;     // the edges DCS would get, as tangents: left, right, up, down
     float4 pointer;   // the pointer (tangents x, y), 1 if shown, 1 on the active eye
     float4 button;    // the Done button (tangents x, y), its radius (tangent), 1 when pointed at
@@ -166,7 +166,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float k = max(abs(am.x - ad.x), abs(am.y - ad.y)) * 0.5 / smear;  // 0 at the edge, 1 at the end
         if (k >= 1) return float4(0, 0, 0, 1);
         float2 rm = radians(am);
-        float blur = 1 + 64 * k;
+        float blur = 1 + 128 * view.w * k;
         float3 m = chartAt(sin(rm) / cos(rm), gx * blur, gy * blur);  // (the cbuffer's "tan" hides tan())
         return float4(m * (1 - smoothstep(0, 1, k)), 1);
     }
@@ -792,7 +792,7 @@ void run() {
                     {2 * (q.x * q.z - q.w * q.y), 2 * (q.y * q.z + q.w * q.x), 1 - 2 * (q.x * q.x + q.y * q.y)}};
                 for (int i = 0; i < 3; i++)
                     for (int j = 0; j < 3; j++) p.row[i][j] = m[i][j];
-                p.view[0] = (float)vw[e], p.view[1] = (float)vh[e], p.view[2] = edges.fovSmear;
+                p.view[0] = (float)vw[e], p.view[1] = (float)vh[e], p.view[2] = edges.fovSmear, p.view[3] = edges.fovSmearBlur / 100;
                 for (int k = 0; k < 4; k++)
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen && e == eye ? 1.0f : 0.0f;
