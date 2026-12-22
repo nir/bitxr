@@ -129,12 +129,6 @@ float3 chartAt(float2 t, float2 gx, float2 gy) {
     float3 c = lerp(kBlack, kWhite, chart.SampleGrad(aniso, cu, gx, gy));
     return lerp(c, float3(0.06, 0.06, 0.06), smoothstep(68, 72, abs(el)));
 }
-// How far out the edges reach along direction dir from straight ahead, in degrees.
-float edgeDeg(float2 dir) {
-    float s = min(dir.x > 0 ? edges.y / dir.x : edges.x / min(dir.x, -1e-6),
-                  dir.y > 0 ? edges.z / dir.y : edges.w / min(dir.y, -1e-6));
-    return degrees(atan(s));
-}
 float4 main(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy / view.xy;
     float2 t = float2(lerp(tan.x, tan.y, uv.x), lerp(tan.z, tan.w, uv.y));
@@ -159,22 +153,22 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float inside = min(inX, inY);
     if (inside < 0) {
         if (smear <= 0) return float4(0, 0, 0, 1);
-        // The edge smear: the colours from just inside the edge, carried outwards along lines
-        // from straight ahead, spread along the edge more the further out, fading to black.
-        float r = length(t);
-        float deg = degrees(atan(r));
-        float phi = atan2(t.y, t.x);
-        float k = (deg - edgeDeg(t / max(r, 1e-6))) / smear;  // 0 at the edge, 1 at the end
+        // The edge smear: the picture mirrored across each edge (in degrees, side by side),
+        // blurring more the further out (through the chart's smoother mipmaps, so the
+        // fine lines can't shimmer), fading to black over the smear's degrees.
+        float2 ad = degrees(atan(t));
+        float4 ed = degrees(atan(edges));  // left, right, up, down (left and down negative)
+        float2 am = ad;
+        if (ad.x > ed.y) am.x = 2 * ed.y - ad.x;
+        if (ad.x < ed.x) am.x = 2 * ed.x - ad.x;
+        if (ad.y > ed.z) am.y = 2 * ed.z - ad.y;
+        if (ad.y < ed.w) am.y = 2 * ed.w - ad.y;
+        float k = max(abs(am.x - ad.x), abs(am.y - ad.y)) * 0.5 / smear;  // 0 at the edge, 1 at the end
         if (k >= 1) return float4(0, 0, 0, 1);
-        float3 s = 0;
-        float spread = 0.02 + 0.18 * k;  // radians either side
-        [unroll] for (int i = -3; i <= 3; i++) {
-            float p = phi + spread * i / 3.0;
-            float2 dir = float2(cos(p), sin(p));
-            float th = radians(max(edgeDeg(dir) - 1.0, 0.0));
-            s += chartAt(dir * (sin(th) / cos(th)), gx, gy);  // (the cbuffer's "tan" hides tan())
-        }
-        return float4(s / 7.0 * (1 - smoothstep(0, 1, k)), 1);
+        float2 rm = radians(am);
+        float blur = 1 + 64 * k;
+        float3 m = chartAt(sin(rm) / cos(rm), gx * blur, gy * blur);  // (the cbuffer's "tan" hides tan())
+        return float4(m * (1 - smoothstep(0, 1, k)), 1);
     }
     if (smear <= 0) c = lerp(c, float3(0.62, 0.52, 0.10), 1 - smoothstep(2.5, 3.5, inside));
     // The label: this eye's width and height in degrees.

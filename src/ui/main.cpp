@@ -2023,7 +2023,7 @@ void pageView(App& a, float width) {
         // An experiment, for now seen only in the headset setup.
         ImGui::Dummy(ImVec2(0, S(4)));
         float v = c.fovSmear;
-        if (sliderRow(a, "Edge smear", "Edge smear: past each edge, the colours along it are stretched outwards and fade to black over this many degrees. At 0, a yellow line marks the edge and beyond it is black. For now it shows only in the headset setup.",
+        if (sliderRow(a, "Edge smear", "Edge smear: past each edge, the picture is mirrored, blurred, and fades to black over this many degrees. At 0, a yellow line marks the edge and beyond it is black. For now it shows only in the headset setup.",
                       "##fovsmear", &v, 0.0f, 15.0f, "%.1f\xC2\xB0", inner, active)) {
             c.fovSmear = std::round(v * 2) / 2;
             ch = true;
