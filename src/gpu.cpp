@@ -318,6 +318,14 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     if (eye < 0 || eye > 1 || r.w <= 0 || r.h <= 0) return;
     ID3D11RenderTargetView* rtv = rtvFor(dst, fmt, 0);
     if (!rtv) return;
+    const D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.w), (UINT)(r.y + r.h), 1};
+    if (p[0] <= 0) {  // no smear: black around, the picture copied into it, and nothing else
+        const float black[4] = {0, 0, 0, 1};
+        m_context->ClearRenderTargetView(rtv, black);
+        m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
+        timerMark();
+        return;
+    }
     // The picture's four edge strips, each with all its mipmaps for the blur.
     D3D11_TEXTURE2D_DESC sd;
     src->GetDesc(&sd);
@@ -356,7 +364,6 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
         logf("smear: %s eye's picture %dx%d goes at %d,%d of a %dx%d frame; edge strips %d px blurred", eye ? "right" : "left",
              r.w, r.h, x0, y0, dstW, dstH, strip);
     }
-    D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.w), (UINT)(r.y + r.h), 1};
     m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
     timerMark();  // the copy alone, for the log
     const UINT L = r.x, T = r.y, R = r.x + r.w, B = r.y + r.h, S = (UINT)strip;
