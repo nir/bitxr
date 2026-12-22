@@ -231,6 +231,9 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
     if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
     else strcpy_s(s, "Off");
     line(268, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
+    if (st.smearMs >= 0) snprintf(s, sizeof(s), "On, %.2f ms p50", st.smearMs);
+    else strcpy_s(s, "Off");
+    line(300, "Edge smear", st.smearMs >= 0 ? kGood : kSoft, s);
     put(soft, kSoft, kW - 28, height - 22, TA_RIGHT, "BitXR " BITXR_VERSION);
     if (t.memory) {
         constexpr int kX = 100;
@@ -255,15 +258,15 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
             snprintf(s, sizeof(s), "%s %.0f MB/s", what, std::min(w.mbs, 999.0));
             put(soft, faded(kWarn), x + widthOf(soft, " - "), y, TA_LEFT, s);
         };
-        put(mid, kInk, 28, 316, TA_LEFT, "DCS Memory Use");
+        put(mid, kInk, 28, 348, TA_LEFT, "DCS Memory Use");
         // In RAM / everything it asked for. A gap is normal: no colour.
-        warn(pair(348, "RAM", mem.appInRam, mem.appTotal, false), 348, "Swapping", swap);
+        warn(pair(380, "RAM", mem.appInRam, mem.appTotal, false), 380, "Swapping", swap);
         // In use / what Windows wants it to stay under.
-        warn(pair(380, "GPU", mem.gpuUse, mem.gpuBudget, true), 380, "Evicting", evict);
-        put(mid, kInk, 28, 428, TA_LEFT, "System Physical Memory");
-        pair(460, "RAM", mem.ramUsed, mem.ramTotal, true);
+        warn(pair(412, "GPU", mem.gpuUse, mem.gpuBudget, true), 412, "Evicting", evict);
+        put(mid, kInk, 28, 460, TA_LEFT, "System Physical Memory");
+        pair(492, "RAM", mem.ramUsed, mem.ramTotal, true);
         // The card is nearly always almost full, as unused memory stays on it: no colour.
-        pair(492, "GPU", mem.gpuUsed, mem.gpuTotal, false);
+        pair(524, "GPU", mem.gpuUsed, mem.gpuTotal, false);
     }
     SelectObject(dc, oldFont);
     for (HFONT o : {big, mid, soft}) DeleteObject(o);

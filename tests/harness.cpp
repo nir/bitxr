@@ -2630,14 +2630,14 @@ int main(int argc, char** argv) {
             int bright = 0, board = 0;
             for (uint32_t v : px) bright += (v >> 24) == 255, board += (v >> 24) == 204;
             printf("panel: %dx%d, %d opaque text pixels, %d board pixels\n", pw, ph, bright, board);
-            CHECK(bright > 2000 && board > pw * 336 / 2, "panel: its picture is empty");
+            CHECK(bright > 2000 && board > pw * 368 / 2, "panel: its picture is empty");
             CHECK((px[0] >> 24) == 0, "panel: its corner isn't clear");
             writeBmp(outDir + "\\panel.bmp", px, pw, 0, 0, pw, ph);
         }
         // The memory lines: the same swapchain, more of it shown, and the top edge stays.
         if (g_lastQuads.size() == 1) {
             const XrCompositionLayerQuad was = g_lastQuads[0];
-            CHECK(was.subImage.imageRect.extent.height == 336, "panel: %d rows shown, not 336", was.subImage.imageRect.extent.height);
+            CHECK(was.subImage.imageRect.extent.height == 368, "panel: %d rows shown, not 368", was.subImage.imageRect.extent.height);
             iniVrs = false;
             SetEnvironmentVariableA("BITXR_FAKE_SWAP", "888");
             SetEnvironmentVariableA("BITXR_FAKE_EVICT", "234");
@@ -2649,8 +2649,8 @@ int main(int argc, char** argv) {
             CHECK(g_lastQuads.size() == 1, "panel: gone with the memory lines");
             if (g_lastQuads.size() == 1) {
                 const XrCompositionLayerQuad& q = g_lastQuads[0];
-                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 530,
-                      "panel: %d rows shown with the memory lines, not 530", q.subImage.imageRect.extent.height);
+                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 562,
+                      "panel: %d rows shown with the memory lines, not 562", q.subImage.imageRect.extent.height);
                 auto top = [](const XrCompositionLayerQuad& p) {
                     return std::asin(p.pose.position.y / 1.2f) + p.size.height / 2 / 1.2f;
                 };
@@ -2666,13 +2666,13 @@ int main(int argc, char** argv) {
                     writeBmp(outDir + "\\" + bmp, px, pw, 0, 0, pw, ph);
                     return red;
                 };
-                const int full = warning("panel_memory.bmp", 348), evicting = warning("panel_memory.bmp", 380);
+                const int full = warning("panel_memory.bmp", 380), evicting = warning("panel_memory.bmp", 412);
                 SetEnvironmentVariableA("BITXR_FAKE_SWAP", "0");
                 SetEnvironmentVariableA("BITXR_FAKE_EVICT", "0");
                 run(8000);
-                const int fading = warning("panel_fading.bmp", 348);
+                const int fading = warning("panel_fading.bmp", 380);
                 run(4500);
-                const int gone = warning("panel_swap_over.bmp", 348), evictGone = warning("panel_swap_over.bmp", 380);
+                const int gone = warning("panel_swap_over.bmp", 380), evictGone = warning("panel_swap_over.bmp", 412);
                 printf("panel: swapping %d, fading %d, gone %d; evicting %d, gone %d\n", full, fading, gone, evicting, evictGone);
                 CHECK(evicting > 240 && evictGone < 40, "panel: evicting doesn't show and go");
                 CHECK(full > 240 && fading < full - 40 && fading > gone + 20 && gone < 40, "panel: swapping doesn't show and fade");
@@ -2682,7 +2682,7 @@ int main(int argc, char** argv) {
             iniVrs = true;
             writeIni(0, 0, false, "[panel]\nshow=1\n");
             run(2500);
-            CHECK(g_lastQuads.size() == 1 && g_lastQuads[0].subImage.imageRect.extent.height == 336,
+            CHECK(g_lastQuads.size() == 1 && g_lastQuads[0].subImage.imageRect.extent.height == 368,
                   "panel: still tall without the memory lines");
         }
         // Switching settings or moving the panel must not make it blink: the

@@ -122,6 +122,10 @@ struct Session {
     // [fov] smear: its GPU time, logged every 10 seconds.
     double smearMs = 0, smearMax = 0;  // summed over eyes; the most for one eye
     double smearCopyMs = 0;            // of that, copying DCS's picture into the frame
+    // For the stats panel: each frame's time (both eyes), the last 200 frames.
+    std::deque<float> smearHist;
+    double smearPair = 0;
+    int smearPairN = 0;
     uint64_t smearFrames = 0;
     LARGE_INTEGER smearStart{};
 };
@@ -836,6 +840,13 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     if (!g.runFovSet) return false;
     // Its cost: the GPU time of each eye's work, read back a few frames later.
     for (double ms, copy; (ms = s.gpu.timerRead(&copy)) >= 0;) {
+        s.smearPair += ms;
+        if (++s.smearPairN == 2) {  // both eyes of one frame
+            s.smearHist.push_back((float)s.smearPair);
+            if (s.smearHist.size() > 200) s.smearHist.pop_front();
+            s.smearPair = 0;
+            s.smearPairN = 0;
+        }
         s.smearMs += ms;
         s.smearMax = std::max(s.smearMax, ms);
         if (copy >= 0) s.smearCopyMs += copy;
@@ -1013,6 +1024,15 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                     st.stepDown = Vrs::get().stepDown();
                     st.perfForce = g.cfg.fxPerfForce;
                     st.ssaoSkipped = Vrs::get().ssaoSkipped();
+                    if (g.fovOn && g.cfg.fovSmear > 0 && !s.smearHist.empty()) {
+                        std::vector<float> h(s.smearHist.begin(), s.smearHist.end());
+                        std::nth_element(h.begin(), h.begin() + h.size() / 2, h.end());
+                        st.smearMs = h[h.size() / 2];
+                    } else if (!(g.fovOn && g.cfg.fovSmear > 0)) {
+                        s.smearHist.clear();
+                        s.smearPair = 0;
+                        s.smearPairN = 0;
+                    }
                     p.onStatus(st);
                 }
                 // Not on a frame without layers (nothing is shown then).
