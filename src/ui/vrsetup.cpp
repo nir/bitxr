@@ -156,7 +156,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float degPx = max(fwidth(ad.x), fwidth(ad.y));  // one pixel, in degrees
     float s0 = -blurs.x * degPx;                     // where the blur starts (degrees from the edge)
     float span = max(smear - s0, 1e-4);
-    // Beyond the edges DCS would get: black. Just inside them: a thin yellow frame.
+    // Beyond the edges DCS would get: black.
     float2 px = fwidth(t);
     float inX = min(t.x - edges.x, edges.y - t.x) / px.x, inY = min(edges.z - t.y, t.y - edges.w) / px.y;
     float inside = min(inX, inY);
@@ -187,8 +187,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float3 m = chartAt(sin(rm) / cos(rm), gx * blur, gy * blur);  // (the cbuffer's "tan" hides tan())
         return float4(m * (1 - smoothstep(0, 1, k)), 1);
     }
-    if (smear <= 0) c = lerp(c, float3(0.62, 0.52, 0.10), 1 - smoothstep(2.5, 3.5, inside));
-    else if (inside < blurs.x + 1) {
+    if (smear > 0 && inside < blurs.x + 1) {
         // The blur starts blurs.x pixels inside the edge, so the picture runs into its mirror blurred.
         float blur = 1 + 128 * lerp(blurs.y, blurs.z, saturate((-inside * degPx - s0) / span));
         c = lerp(chartAt(t, gx * blur, gy * blur), c, smoothstep(blurs.x - 0.5, blurs.x + 0.5, inside));
