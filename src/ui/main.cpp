@@ -1974,43 +1974,40 @@ void pageView(App& a, float width) {
         writeIni(a);
     }
     const bool setup = vrsetup::running();
-    softText("Narrows the view DCS draws to what you can actually see through the lenses, edge by edge for each "
-             "eye. DCS then draws a smaller picture, so the GPU has less work; beyond the edges the headset shows "
-             "black. DCS takes the view when it starts, so set it here with DCS closed.");
+    softText("Cut the view down to what you can see through your lenses. DCS then draws less, for more fps and less "
+             "GPU load. It's an alternative to FOV tangents in Virtual Desktop and similar tools, so leave those at 100% "
+             "if you want to set the FOV here.");
     ImGui::Dummy(ImVec2(0, S(6)));
+    float headset[2][4];
+    const bool known = fov::readHeadsetView(headset);
     {
-        const char* label = setup ? "Close the headset setup" : "Open setup in the headset";
+        // The headset setup: laid out like a switch row, with its button where the switch would be.
+        const char* label = setup ? "Close setup" : "Open setup";
+        const std::string st = vrsetup::status();
+        std::string note = "Adjust the view while looking through your lenses.";
+        if (a.dcs && !setup) note = "Close DCS to change the field of view.";
+        else if (setup && st == "The setup is showing in the headset.") note = "Use the panel floating in front of you, then press Done.";
+        else if (!st.empty() && st != "Closed." && st != "Done.") note = st;
+        else if (!known) note = "Open this once to unlock the sliders.";
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        if (button("vrsetup", label, p, layerOn && (setup || !a.dcs), !setup)) {
+        ImGui::BeginGroup();
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted("Headset setup");
+        ImGui::PopFont();
+        ImGui::PushTextWrapPos(p.x + inner - buttonWidth(label) - S(24) - ImGui::GetWindowPos().x);
+        softText(note.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        const ImVec2 end = ImGui::GetCursorScreenPos();
+        if (button("vrsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)), layerOn && (setup || !a.dcs), !setup)) {
             if (setup) vrsetup::stop();
             else vrsetup::start();
         }
-        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(44)));
-        const std::string st = vrsetup::status();
-        if (a.dcs && !setup)
-            softText("Close DCS first: the setup needs the headset to itself.");
-        else if (setup)
-            softText((st + "\nThe panel floating in front of you has the same sliders and switches: point a controller at them and "
-                           "pull the trigger. Turn on Yellow edge line and narrow the view until the line sits just at the edge of "
-                           "what you can see, then press Done.")
-                          .c_str());
-        else
-            softText(((st.empty() || st == "Closed." ? std::string() : st + "\n") +
-                      "Shows a calm, plain scene in the headset with the edges of each eye's view and a panel to set them. Set Virtual "
-                      "Desktop's FOV tangents to 100% first, so the setup sees all the headset can show.")
-                         .c_str());
-        ImGui::Dummy(ImVec2(0, S(6)));
-    }
-    float headset[2][4];
-    const bool known = fov::readHeadsetView(headset);
-    if (!known) {
-        softText("Open the headset setup once: BitXR needs to see the headset's own view before the sliders work.");
-        ImGui::Dummy(ImVec2(0, S(4)));
+        ImGui::SetCursorScreenPos(ImVec2(end.x, std::max(end.y, p.y + S(44))));
+        ImGui::Dummy(ImVec2(0, 0));
     }
     const bool active = layerOn && known && (c.fovOn || setup);
     bool ch = false;
-    // DCS takes the switch and the sliders only when it starts.
-    if (a.dcs) softText("The Turn on switch, the five view sliders and Yellow edge line can only be changed while DCS isn't running.");
     ImGui::Dummy(ImVec2(0, S(4)));
     {
         // Five sliders for both eyes; the app writes the edges they give (fov.h).
@@ -2020,11 +2017,11 @@ void pageView(App& a, float width) {
             const char *name, *help;
         };
         const Row rows[5] = {
-            {"Horizontal field of view", "Horizontal field of view: how wide you see, in degrees, from the left eye's outer edge to the right eye's. It is the number headsets advertise. The lower it is, the less DCS draws."},
-            {"Binocular overlap", "Binocular overlap: how wide the middle part that both eyes see is, in degrees. The lower it is, the less of your view has depth, and the less DCS draws."},
-            {"Vertical field of view", "Vertical field of view: how far you see from the top to the bottom, in degrees."},
-            {"Vertical offset", "Vertical offset: moves the view up (plus) or down (minus) without changing its height. 0 is the headset's own centre."},
-            {"Horizontal offset", "Horizontal offset: moves both eyes' views right (plus) or left (minus). For a headset that sits unevenly on your face."}};
+            {"Horizontal field of view", "Horizontal field of view: how wide you see, from far left to far right. This is the number headsets advertise."},
+            {"Binocular overlap", "Binocular overlap: the middle part both eyes see. Less overlap means less depth towards the sides."},
+            {"Vertical field of view", "Vertical field of view: how far you see from top to bottom."},
+            {"Vertical offset", "Vertical offset: moves the view up or down. 0 is your headset's own centre."},
+            {"Horizontal offset", "Horizontal offset: moves the view left or right, if your headset sits unevenly."}};
         for (int k = 0; k < 5; k++) {
             float lo, hi, step;
             fov::range(k, s, m, lo, hi, step);
@@ -2038,21 +2035,41 @@ void pageView(App& a, float width) {
                 ch = true;
             }
         }
+        // What you get, and Reset.
+        ImGui::Dummy(ImVec2(0, S(2)));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const char* label = "Reset";
+        bool any = false;
+        for (auto& eye : c.fovEdge)
+            for (float v : eye) any = any || v > 0;
         if (known) {
-            // What the headset's limits leave of it.
             const float ll = fov::edge(c, headset, 0, 0), lr = fov::edge(c, headset, 0, 1), rl = fov::edge(c, headset, 1, 0);
             const float rr = fov::edge(c, headset, 1, 1), up = fov::edge(c, headset, 0, 2), dn = fov::edge(c, headset, 0, 3);
+            const fov::Shape now = fov::shape(c, headset);
+            const bool cut = std::fabs(ll + rr - now.h) > 0.1f || std::fabs(up + dn - now.v) > 0.1f ||
+                             std::fabs(lr + rl - std::min(now.overlap, now.h)) > 0.1f;
             char got[200];
-            snprintf(got, sizeof(got), "You get %.1f\xC2\xB0 wide, %.1f\xC2\xB0 high and %.1f\xC2\xB0 of overlap. An edge stops where the headset's own view ends.",
-                     ll + rr, up + dn, lr + rl);
+            snprintf(got, sizeof(got), "You get %.1f\xC2\xB0 \xC3\x97 %.1f\xC2\xB0, with %.1f\xC2\xB0 seen by both eyes.%s", ll + rr,
+                     up + dn, lr + rl, cut ? " Limited by your headset." : "");
+            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(9)));
+            ImGui::PushTextWrapPos(p.x + inner - buttonWidth(label) - S(24) - ImGui::GetWindowPos().x);
             softText(got);
+            ImGui::PopTextWrapPos();
         }
+        if (button("fovreset", label, ImVec2(p.x + inner - buttonWidth(label), p.y), active && !a.dcs && any, true)) {
+            for (auto& eye : c.fovEdge)
+                for (float& v : eye) v = 0;
+            c.fovH = c.fovOverlap = c.fovV = c.fovOffH = c.fovOffV = 0;
+            writeIni(a);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(42)));
+        ImGui::Dummy(ImVec2(0, 0));
     }
     {
         // An experiment: in the headset setup and in DCS.
         ImGui::Dummy(ImVec2(0, S(4)));
         if (switchRow("##fovline", "Yellow edge line",
-                      "For the headset setup only: a bright yellow line around the edges of each eye's view, to check how far out you can see. It doesn't show in DCS.",
+                      "Marks the edges in the headset setup so they're easy to see.",
                       c.fovLine, inner, active && !a.dcs)) {
             c.fovLine = !c.fovLine;
             ch = true;
@@ -2060,7 +2077,7 @@ void pageView(App& a, float width) {
         ImGui::Dummy(ImVec2(0, S(4)));
         bool soft = c.fovSmear > 0;
         if (switchRow("##fovsoft", "Soft edges",
-                      "Fades the edge of the picture into black instead of cutting it off sharply. It takes effect while flying.",
+                      "Fades the edges into black instead of cutting them off sharply.",
                       soft, inner, active)) {
             c.fovSmear = soft ? 0.0f : 2.5f;
             ch = true;
@@ -2108,21 +2125,6 @@ void pageView(App& a, float width) {
 #endif
     }
     if (ch) a.pending = true;
-    {
-        const char* label = "Reset to the headset's";
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        bool any = false;
-        for (auto& eye : c.fovEdge)
-            for (float v : eye) any = any || v > 0;
-        if (button("fovreset", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(4)), active && any, true)) {
-            for (auto& eye : c.fovEdge)
-                for (float& v : eye) v = 0;
-            c.fovH = c.fovOverlap = c.fovV = c.fovOffH = c.fovOffV = 0;
-            writeIni(a);
-        }
-        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(4) + S(38)));
-        ImGui::Dummy(ImVec2(0, 0));
-    }
     endCard(card);
     layerNotice(a);
     if (layerOn && c.fovOn && a.dcs && a.log.fresh && a.log.attached && !a.log.fovTaken) {
@@ -2167,9 +2169,9 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(6)));
     navItem(a, "Home", Page::kHome, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Geometry", Page::kFoveation, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Field of view", Page::kView, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Geometry", Page::kFoveation, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Effects", Page::kEffects, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
