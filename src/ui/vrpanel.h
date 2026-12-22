@@ -81,7 +81,7 @@ inline void draw(const State& st, std::vector<uint32_t>& out) {
     auto makeFont = [](int h) {
         return CreateFontW(-h, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
     };
-    HFONT big = makeFont(58), mid = makeFont(40), tiny = makeFont(30);
+    HFONT big = makeFont(58), mid = makeFont(32), tiny = makeFont(30);
     HGDIOBJ oldFont = SelectObject(dc, mid);
     SetBkMode(dc, TRANSPARENT);
     const COLORREF kBack = RGB(24, 24, 24), kText = RGB(228, 224, 204), kMuted = RGB(160, 158, 146), kRail = RGB(70, 70, 70),
