@@ -387,17 +387,10 @@ std::string installLayer() {
     if (!replaceFile(dir + L"\\bitxr.dll", dll) || !replaceFile(manifest, json))
         return "Couldn't write the layer files. Close any VR apps and try again.";
 
-    // The settings file: for now every install replaces it with the example's new defaults (an old file
-    // keeps old defaults written out), keeping the old one as bitxr.ini.bak.
-    // Push-to-talk's own file is left alone, and a few settings are carried over (carrySettings).
+    // The settings file: written from the example only when there is none; an existing one is kept as it is.
     const std::wstring iniPath = configPath();
-    if (!ini.empty() && makeDirs(parentDir(iniPath))) {
-        if (GetFileAttributesW(iniPath.c_str()) != INVALID_FILE_ATTRIBUTES)
-            CopyFileW(iniPath.c_str(), (iniPath + L".bak").c_str(), FALSE);
-        const bool had = GetFileAttributesW(iniPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (!ini.empty() && GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES && makeDirs(parentDir(iniPath)))
         writeFile(iniPath, ini);
-        if (had) carrySettings(iniPath + L".bak", iniPath);
-    }
 
     // This app, so the Start menu and Apps & features have one to start.
     std::string self;
