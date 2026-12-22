@@ -682,7 +682,7 @@ void writeIni(App& a) {
         for (int k = 0; k < 4; k++)
             if (std::fabs(c.fovEdge[e][k] - disk.fovEdge[e][k]) > 1e-4f) {
                 const std::string key = std::string(e ? "right_eye_" : "left_eye_") + fov::kEdgeName[k];
-                writeKey(L"fov", std::wstring(key.begin(), key.end()).c_str(), fmt("%.0f", c.fovEdge[e][k]));
+                writeKey(L"fov", std::wstring(key.begin(), key.end()).c_str(), fmt("%g", c.fovEdge[e][k]));
             }
     if (c.panelShow != disk.panelShow) writeKey(L"panel", L"show", c.panelShow ? "1" : "0");
     if (c.panelMemory != disk.panelMemory) writeKey(L"panel", L"memory", c.panelMemory ? "1" : "0");
@@ -2005,13 +2005,14 @@ void pageView(App& a, float width) {
         ImGui::TextUnformatted(e ? "Right eye" : "Left eye");
         ImGui::PopFont();
         for (int k = 0; k < 4; k++) {
-            const float top = known ? std::floor(headset[e][k]) : 80.0f;
-            float v = known ? std::round(fov::edge(c, headset, e, k)) : 80.0f;
+            // Quarter degrees.
+            const float top = known ? std::floor(headset[e][k] * 4) / 4 : 80.0f;
+            float v = known ? std::round(fov::edge(c, headset, e, k) * 4) / 4 : 80.0f;
             v = std::min(v, top);
             char id[16];
             snprintf(id, sizeof(id), "##fov%d%d", e, k);
-            if (sliderRow(a, names[k], helps[k], id, &v, 10.0f, top, "%.0f\xC2\xB0", inner, active)) {
-                v = std::round(v);
+            if (sliderRow(a, names[k], helps[k], id, &v, 10.0f, top, "%.2f\xC2\xB0", inner, active)) {
+                v = std::round(v * 4) / 4;
                 c.fovEdge[e][k] = v >= top ? 0.0f : v;  // all the way: the headset's own edge
                 ch = true;
             }

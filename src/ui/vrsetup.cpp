@@ -654,7 +654,7 @@ void run() {
                 };
                 const float pw = 100 * (tn(0, false) + tn(1, false)) / (tn(0, true) + tn(1, true));
                 const float ph = 100 * (tn(2, false) + tn(3, false)) / (tn(2, true) + tn(3, true));
-                snprintf(line, sizeof(line), "%.0f\xC2\xB0 \xC3\x97 %.0f\xC2\xB0\n%.0f%% \xC3\x97 %.0f%%",
+                snprintf(line, sizeof(line), "%.1f\xC2\xB0 \xC3\x97 %.1f\xC2\xB0\n%.0f%% \xC3\x97 %.0f%%",
                          fov::edge(edges, headset, e, 0) + fov::edge(edges, headset, e, 1),
                          fov::edge(edges, headset, e, 2) + fov::edge(edges, headset, e, 3), pw, ph);
                 if (shown[e] == line) continue;

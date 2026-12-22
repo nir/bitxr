@@ -1047,7 +1047,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     g.headsetKnown = g.fovOn && fov::readHeadsetView(g.headset);
     if (g.fovOn)
         for (int i = 0; i < 2; i++)
-            logf("fov: %s eye's edges for DCS: left %.0f, right %.0f, up %.0f, down %.0f degrees (0 = the headset's)",
+            logf("fov: %s eye's edges for DCS: left %.2f, right %.2f, up %.2f, down %.2f degrees (0 = the headset's)",
                  i ? "right" : "left", g.cfg.fovEdge[i][0], g.cfg.fovEdge[i][1], g.cfg.fovEdge[i][2], g.cfg.fovEdge[i][3]);
 
     bool ok = true;

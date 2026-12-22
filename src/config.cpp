@@ -276,7 +276,7 @@ Config loadConfig() {
     cfg.vrsNear = std::clamp(cfg.vrsNear, 0.2f, 100.0f);
 
     logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
-    logf("config: fov on=%d left eye %.0f/%.0f/%.0f/%.0f right eye %.0f/%.0f/%.0f/%.0f (left/right/up/down, 0 = headset's)",
+    logf("config: fov on=%d left eye %.2f/%.2f/%.2f/%.2f right eye %.2f/%.2f/%.2f/%.2f (left/right/up/down, 0 = headset's)",
          cfg.fovOn, cfg.fovEdge[0][0], cfg.fovEdge[0][1], cfg.fovEdge[0][2], cfg.fovEdge[0][3], cfg.fovEdge[1][0],
          cfg.fovEdge[1][1], cfg.fovEdge[1][2], cfg.fovEdge[1][3]);
     logf("config: vrs=%d inner=%.1fdeg outer=%.1fdeg mid_rate=%s far_rate=%s require_depth=%d array_targets=%d debug=%d debug_alpha=%.2f "
