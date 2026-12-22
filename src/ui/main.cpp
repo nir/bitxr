@@ -2001,28 +2001,30 @@ void pageView(App& a, float width) {
     }
     const bool active = layerOn && known && (c.fovOn || setup);
     bool ch = false;
-    static const char* names[4] = {"Left edge", "Right edge", "Top edge", "Bottom edge"};
-    static const char* helps[4] = {"Left edge: how far the view reaches to the left of straight ahead, in degrees.",
-                                   "Right edge: how far the view reaches to the right of straight ahead, in degrees.",
-                                   "Top edge: how far the view reaches up from straight ahead, in degrees.",
-                                   "Bottom edge: how far the view reaches down from straight ahead, in degrees."};
-    for (int e = 0; e < 2; e++) {
-        ImGui::Dummy(ImVec2(0, S(4)));
-        ImGui::PushFont(g_bodyBold);
-        ImGui::TextUnformatted(e ? "Right eye" : "Left eye");
-        ImGui::PopFont();
-        for (int k = 0; k < 4; k++) {
-            // Quarter degrees.
-            const float top = known ? std::floor(headset[e][k] * 4) / 4 : 80.0f;
-            float v = known ? std::round(fov::edge(c, headset, e, k) * 4) / 4 : 80.0f;
-            v = std::min(v, top);
-            char id[16];
-            snprintf(id, sizeof(id), "##fov%d%d", e, k);
-            if (sliderRow(a, names[k], helps[k], id, &v, 10.0f, top, "%.2f\xC2\xB0", inner, active)) {
-                v = std::round(v * 4) / 4;
-                c.fovEdge[e][k] = v >= top ? 0.0f : v;  // all the way: the headset's own edge
-                ch = true;
-            }
+    // Four edges for both eyes, mirrored: the outer edge is the left eye's left and the right
+    // eye's right; the inner edge is on the nose side. Each slider sets both eyes' edge.
+    static const char* names[4] = {"Outer edge", "Inner edge", "Top edge", "Bottom edge"};
+    static const char* helps[4] = {
+        "Outer edge: how far each eye's view reaches away from the nose (left for the left eye, right for the right eye), in degrees from straight ahead.",
+        "Inner edge: how far each eye's view reaches towards the nose, in degrees from straight ahead.",
+        "Top edge: how far the view reaches up from straight ahead, in degrees.",
+        "Bottom edge: how far the view reaches down from straight ahead, in degrees."};
+    // Slider k sets left eye edge kL[k] and right eye edge kR[k] (left, right, up, down).
+    static const int kL[4] = {0, 1, 2, 3}, kR[4] = {1, 0, 2, 3};
+    ImGui::Dummy(ImVec2(0, S(4)));
+    for (int k = 0; k < 4; k++) {
+        // Quarter degrees, up to the smaller of the two eyes' own edges.
+        const float top = known ? std::floor(std::min(headset[0][kL[k]], headset[1][kR[k]]) * 4) / 4 : 80.0f;
+        float v = known ? std::round(fov::edge(c, headset, 0, kL[k]) * 4) / 4 : 80.0f;
+        v = std::min(v, top);
+        char id[16];
+        snprintf(id, sizeof(id), "##fov%d", k);
+        if (sliderRow(a, names[k], helps[k], id, &v, 10.0f, top, "%.2f\xC2\xB0", inner, active)) {
+            v = std::round(v * 4) / 4;
+            const float stored = v >= top ? 0.0f : v;  // all the way: the headset's own edge
+            c.fovEdge[0][kL[k]] = stored;
+            c.fovEdge[1][kR[k]] = stored;
+            ch = true;
         }
     }
     {
