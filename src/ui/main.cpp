@@ -1985,7 +1985,7 @@ void pageView(App& a, float width) {
         // The headset setup: laid out like a switch row, with its button where the switch would be.
         const char* label = setup ? "Close setup" : "Open setup";
         const std::string st = vrsetup::status();
-        std::string note = "Adjust the view while looking through your lenses.";
+        std::string note = "Adjust the field of view while looking through your lenses.";
         if (a.dcs && !setup) note = "While DCS runs, only the two offsets can be changed.";
         else if (setup && st == "The setup is showing in the headset.") note = "Use the panel floating in front of you, then press Done.";
         else if (!st.empty() && st != "Closed." && st != "Done.") note = st;
