@@ -106,7 +106,7 @@ private:
     } m_timers[kTimers];
     int m_timerNext = 0, m_timerRead = 0;
     bool m_timerOpen = false;
-    ComPtr<ID3D11BlendState> m_blendAlpha;
+    ComPtr<ID3D11BlendState> m_blendAlpha, m_blendFade;
     ComPtr<ID3D11RasterizerState> m_raster;
     ComPtr<ID3D11Buffer> m_params;
 

@@ -691,7 +691,7 @@ void writeIni(App& a) {
         for (int i = 0; i < 5; i++)
             if (std::fabs(now[i] - was[i]) > 1e-4f) writeKey(L"fov", keys[i], fmt("%g", now[i]));
     }
-    if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"smear_deg", fmt("%g", c.fovSmear));
+    if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"fade_deg", fmt("%g", c.fovSmear));
     if (std::fabs(c.fovSmearBlur - disk.fovSmearBlur) > 1e-4f) writeKey(L"fov", L"smear_blur", fmt("%g", c.fovSmearBlur));
     if (c.fovSmearColour != disk.fovSmearColour) writeKey(L"fov", L"smear_colour", c.fovSmearColour ? "1" : "0");
     if (c.fovLine != disk.fovLine) writeKey(L"fov", L"edge_line", c.fovLine ? "1" : "0");
@@ -2085,11 +2085,10 @@ void pageView(App& a, float width) {
             ch = true;
         }
         ImGui::Dummy(ImVec2(0, S(4)));
-        bool soft = c.fovSmear > 0;
-        if (switchRow("##fovsoft", "Soft edges",
-                      "Fades the edges into black instead of cutting them off sharply.",
-                      soft, inner, active)) {
-            c.fovSmear = soft ? 0.0f : 2.5f;
+        float fade = c.fovSmear;
+        if (sliderRow(a, "Soft edges", "Fades the picture to black over this many degrees inside its edges. 0 is off. Can be changed while flying.",
+                      "##fovsoft", &fade, 0.0f, 5.0f, "%.1f\xC2\xB0", inner, active)) {
+            c.fovSmear = std::round(fade * 2) / 2;
             ch = true;
         }
 #if 0  // The settings the soft edges were tuned with. Config reads fixed values in their place.

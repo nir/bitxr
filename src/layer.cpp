@@ -917,9 +917,10 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             const float dt[4] = {std::tan(df.angleLeft), std::tan(df.angleRight), std::tan(df.angleUp), std::tan(df.angleDown)};
             if (dt[1] - dt[0] <= 0 || dt[2] - dt[3] <= 0) continue;
             const double px = r.extent.width / double(dt[1] - dt[0]), py = r.extent.height / double(dt[2] - dt[3]);
-            // TEST (branch stencil2): the frame is DCS's picture plus 2 degrees of black on the
-            // inner (nose) edge only, within the headset's own view; no soft edges.
-            const float inner = 2.0f * 3.14159265f / 180.0f;
+            // TEST (branch stencil2): the frame is DCS's picture plus 3.5 degrees of black on the
+            // inner (nose) edge only, within the headset's own view. Soft edges ([fov] fade_deg): the
+            // picture itself fades to black over that many degrees inside each of its edges.
+            const float inner = 3.5f * 3.14159265f / 180.0f;
             const float want[4] = {v == 1 ? std::tan(std::max(df.angleLeft - inner, rf.angleLeft)) : dt[0],
                                    v == 0 ? std::tan(std::min(df.angleRight + inner, rf.angleRight)) : dt[1], dt[2], dt[3]};
             const int x0 = (int)std::lround(px * (dt[0] - want[0])), y0 = (int)std::lround(py * (want[2] - dt[2]));
@@ -933,7 +934,14 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             if (XR_FAILED(g.next.AcquireSwapchainImage(sc.smear, &ai, &idx)) || idx >= sc.smearImages.size()) continue;
             XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
             g.next.WaitSwapchainImage(sc.smear, &wi);
-            const int band[4] = {};  // TEST: no soft edges
+            int band[4] = {};  // the fade's width inside each edge, pixels
+            if (g.cfg.fovSmear > 0) {
+                const double deg = g.cfg.fovSmear * 3.14159265358979 / 180.0;
+                for (int e = 0; e < 4; e++) {
+                    const double t = std::fabs(dt[e]);
+                    band[e] = (int)std::lround((e < 2 ? px : py) * (t - std::tan(std::atan(t) - deg)));
+                }
+            }
             {
                 Vrs::Bypass bypass;
                 Vrs::get().disableOn(s.gpu.context());

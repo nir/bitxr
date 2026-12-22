@@ -156,26 +156,13 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float inside = min(inX, inY);
     // The yellow edge line: one pixel inside the edges and two outside.
     if (pointer.w > 0.5 && inside > -2 && inside < 1) return float4(1, 1, 0, 1);
-    if (inside < 0) {
-        if (smear <= 0) return float4(0, 0, 0, 1);
-        // The soft edges, as DCS gets them (smear_ps.hlsl): the last strip inside the edge, as
-        // wide as the soft edge, shifted outwards past it, blurred and fading to black.
-        float2 lo = float2(edges.x, edges.w), hi = float2(edges.y, edges.z);
-        float2 q = clamp(t, lo, hi);  // the nearest point of the picture
-        float2 at = float2(t.x < lo.x ? lo.x : hi.x, t.y < lo.y ? lo.y : hi.y);  // the edges on that side
-        float2 a = atan(abs(at)) + radians(smear);
-        float2 width = max(sin(a) / cos(a) - abs(at), 1e-5);  // (the cbuffer's "tan" hides tan())
-        float2 k2 = (t - q) * sign(t - q) / width;
-        float k = max(k2.x, k2.y);
-        if (k >= 1) return float4(0, 0, 0, 1);
-        if (k2.y >= k2.x) q.y = t.y - sign(t.y - q.y) * width.y;
-        else q.x = t.x - sign(t.x - q.x) * width.x;
-        // Blurred over an area of about 32 pixels each way, as DCS's soft copies are.
-        float3 soft = 0;
-        for (int j = 0; j < 4; j++)
-            for (int i = 0; i < 4; i++)
-                soft += chartAt(clamp(q + (float2(i, j) - 1.5) * 8 * px, lo, hi), gx * 10, gy * 10);
-        return float4(soft / 16 * (1 - smoothstep(0, 1, saturate(k))), 1);
+    if (inside < 0) return float4(0, 0, 0, 1);
+    // The soft edges, as DCS gets them (smear_ps.hlsl): the picture fades to black inside its edges.
+    if (smear > 0) {
+        float4 to = float4(atan(t.x) - atan(edges.x), atan(edges.y) - atan(t.x), atan(edges.z) - atan(t.y),
+                           atan(t.y) - atan(edges.w));
+        float4 k = smoothstep(0, 1, saturate(to / radians(smear)));
+        c *= min(min(k.x, k.y), min(k.z, k.w));
     }
     // The panel, floating in the room for both eyes. p is where this pixel's line of sight
     // crosses its plane, in metres.
