@@ -901,22 +901,17 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             if (XR_FAILED(g.next.AcquireSwapchainImage(sc.smear, &ai, &idx)) || idx >= sc.smearImages.size()) continue;
             XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
             g.next.WaitSwapchainImage(sc.smear, &wi);
-            const float p[4] = {g.cfg.fovSmear, g.cfg.fovSmearInside, g.cfg.fovSmearBlur / 100, g.cfg.fovSmearBlurEnd / 100};
-            // How far in from each edge the smear reads the picture: the mirrored band (the smear's
-            // degrees in pixels at that edge), the blur's pixels inside, and the blur's reach.
-            int strip = 0;
-            {
-                const double k = 3.14159265358979 / 180.0, sm = g.cfg.fovSmear * k;
-                double band = 0;
+            // The soft edges' width past each edge: the smear's degrees in pixels there, as far
+            // as the frame has room.
+            int band[4] = {};
+            if (g.cfg.fovSmear > 0) {
+                const double deg = g.cfg.fovSmear * 3.14159265358979 / 180.0;
+                const int room[4] = {x0, x1, y0, y1};
                 for (int e = 0; e < 4; e++) {
-                    const double a = std::atan(std::fabs(dt[e]));
-                    const double d = (e < 2 ? px : py) * (std::tan(std::max(a - sm, 0.0)) - std::tan(a));
-                    band = std::max(band, std::fabs(d));
+                    const double t = std::fabs(dt[e]);
+                    const double w = (e < 2 ? px : py) * (std::tan(std::atan(t) + deg) - t);
+                    band[e] = std::min((int)std::lround(w), room[e]);
                 }
-                double reach = 1 + 128.0 * std::max(p[2], p[3]);
-                if (g.cfg.fovSmearColour) reach = std::max(reach, 48.0);
-                // Narrow: only the band and a small margin; the blur then averages just that strip.
-                strip = (int)std::ceil(band + p[1] + (g.cfg.fovSmearNarrow ? 16.0 : 1.5 * reach)) + 2;
             }
             {
                 Vrs::Bypass bypass;
@@ -925,7 +920,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
                 s.gpu.begin();
                 s.gpu.smear(sc.images[sc.lastReleased], (DXGI_FORMAT)sc.info.format,
                             {r.offset.x, r.offset.y, r.extent.width, r.extent.height}, sc.smearImages[idx], (int)fw,
-                            (int)fh, x0, y0, rt, p, v, g.cfg.fovSmearColour, strip);
+                            (int)fh, x0, y0, band, v);
                 s.gpu.end();
                 s.gpu.timerEnd();
                 Vrs::get().invalidate(s.gpu.context());

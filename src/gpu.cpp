@@ -9,6 +9,7 @@
 #include "overlay_ps.h"
 #include "downscale_h_ps.h"
 #include "downscale_v_ps.h"
+#include "smear_line_ps.h"
 #include "smear_ps.h"
 
 namespace bitxr {
@@ -46,6 +47,8 @@ bool Gpu::init(ID3D11Device* device) {
     rd.DepthClipEnable = TRUE;
     if (SUCCEEDED(hr)) hr = m_device->CreateRasterizerState(&rd, &m_raster);
     if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(g_smear_ps, sizeof(g_smear_ps), nullptr, &m_smearPs);
+    if (SUCCEEDED(hr))
+        hr = m_device->CreatePixelShader(g_smear_line_ps, sizeof(g_smear_line_ps), nullptr, &m_smearLinePs);
     if (SUCCEEDED(hr)) {
         D3D11_RASTERIZER_DESC sr = rd;
         sr.ScissorEnable = TRUE;
@@ -314,101 +317,108 @@ ID3D11RenderTargetView* Gpu::rtvFor(ID3D11Texture2D* tex, DXGI_FORMAT fmt, UINT 
 }
 
 void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Texture2D* dst, int dstW, int dstH,
-                int x0, int y0, const float full[4], const float p[4], int eye, bool colour, int strip) {
+                int x0, int y0, const int band[4], int eye) {
     if (eye < 0 || eye > 1 || r.w <= 0 || r.h <= 0) return;
     ID3D11RenderTargetView* rtv = rtvFor(dst, fmt, 0);
     if (!rtv) return;
+    const float black[4] = {0, 0, 0, 1};
+    m_context->ClearRenderTargetView(rtv, black);
     const D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.w), (UINT)(r.y + r.h), 1};
-    if (p[0] <= 0) {  // no smear: black around, the picture copied into it, and nothing else
-        const float black[4] = {0, 0, 0, 1};
-        m_context->ClearRenderTargetView(rtv, black);
-        m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
-        timerMark();
-        return;
-    }
-    // The picture's four edge strips, each with all its mipmaps for the blur.
+    m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
+    timerMark();  // the clear and the copy alone, for the log
+    if (band[0] <= 0 && band[1] <= 0 && band[2] <= 0 && band[3] <= 0) return;  // no soft edges
+
+    constexpr int kLine = 128;  // the blurred lines' length
     D3D11_TEXTURE2D_DESC sd;
     src->GetDesc(&sd);
-    strip = std::clamp(strip, 2, std::min(r.w, r.h) / 2);
-    if (!m_blur[eye][0] || m_blurW[eye] != r.w || m_blurH[eye] != r.h || m_blurStrip[eye] != strip ||
-        m_blurTexFmt[eye] != sd.Format || m_blurFmt[eye] != fmt) {
-        for (int i = 0; i < 4; i++) m_blur[eye][i].Reset(), m_blurSrv[eye][i].Reset();
+    if (!m_edge[eye][0] || m_edgeW[eye] != r.w || m_edgeH[eye] != r.h || m_edgeTexFmt[eye] != sd.Format ||
+        m_edgeFmt[eye] != fmt) {
         HRESULT hr = S_OK;
-        for (int i = 0; i < 4 && SUCCEEDED(hr); i++) {
+        for (int i = 0; i < 4; i++) {
+            m_edge[eye][i].Reset(), m_edgeSrv[eye][i].Reset();
+            m_line[eye][i].Reset(), m_lineSrv[eye][i].Reset(), m_lineRtv[eye][i].Reset();
             D3D11_TEXTURE2D_DESC d = {};
-            d.Width = i < 2 ? r.w : strip;
-            d.Height = i < 2 ? strip : r.h;
-            d.MipLevels = 0;
+            d.Width = i < 2 ? r.w : 1;
+            d.Height = i < 2 ? 1 : r.h;
+            d.MipLevels = 1;
             d.ArraySize = 1;
             d.Format = sd.Format;
             d.SampleDesc.Count = 1;
             d.Usage = D3D11_USAGE_DEFAULT;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SHADER_RESOURCE_VIEW_DESC v = {};
+            v.Format = fmt;
+            v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            v.Texture2D.MipLevels = 1;
+            if (SUCCEEDED(hr)) hr = m_device->CreateTexture2D(&d, nullptr, &m_edge[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_edge[eye][i].Get(), &v, &m_edgeSrv[eye][i]);
+            d.Width = kLine, d.Height = 1, d.Format = fmt;
             d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-            d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-            hr = m_device->CreateTexture2D(&d, nullptr, &m_blur[eye][i]);
-            if (SUCCEEDED(hr)) {
-                D3D11_SHADER_RESOURCE_VIEW_DESC v = {};
-                v.Format = fmt;
-                v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-                v.Texture2D.MipLevels = (UINT)-1;
-                hr = m_device->CreateShaderResourceView(m_blur[eye][i].Get(), &v, &m_blurSrv[eye][i]);
-            }
+            if (SUCCEEDED(hr)) hr = m_device->CreateTexture2D(&d, nullptr, &m_line[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(m_line[eye][i].Get(), &v, &m_lineSrv[eye][i]);
+            if (SUCCEEDED(hr)) hr = m_device->CreateRenderTargetView(m_line[eye][i].Get(), nullptr, &m_lineRtv[eye][i]);
         }
         if (FAILED(hr)) {
-            logf("smear: the edge strips (%d px) failed 0x%08x", strip, hr);
-            for (int i = 0; i < 4; i++) m_blur[eye][i].Reset(), m_blurSrv[eye][i].Reset();
+            logf("smear: the soft edges' textures failed 0x%08x", hr);
+            for (int i = 0; i < 4; i++) m_edge[eye][i].Reset();
             return;
         }
-        m_blurW[eye] = r.w, m_blurH[eye] = r.h, m_blurStrip[eye] = strip;
-        m_blurTexFmt[eye] = sd.Format, m_blurFmt[eye] = fmt;
-        logf("smear: %s eye's picture %dx%d goes at %d,%d of a %dx%d frame; edge strips %d px blurred", eye ? "right" : "left",
-             r.w, r.h, x0, y0, dstW, dstH, strip);
+        m_edgeW[eye] = r.w, m_edgeH[eye] = r.h;
+        m_edgeTexFmt[eye] = sd.Format, m_edgeFmt[eye] = fmt;
+        logf("smear: %s eye's picture %dx%d goes at %d,%d of a %dx%d frame; soft edges %d/%d/%d/%d px",
+             eye ? "right" : "left", r.w, r.h, x0, y0, dstW, dstH, band[0], band[1], band[2], band[3]);
     }
-    m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
-    timerMark();  // the copy alone, for the log
-    const UINT L = r.x, T = r.y, R = r.x + r.w, B = r.y + r.h, S = (UINT)strip;
-    const D3D11_BOX strips[4] = {{L, T, 0, R, T + S, 1}, {L, B - S, 0, R, B, 1}, {L, T, 0, L + S, B, 1}, {R - S, T, 0, R, B, 1}};
-    for (int i = 0; i < 4; i++) {
-        m_context->CopySubresourceRegion(m_blur[eye][i].Get(), 0, 0, 0, 0, src, 0, &strips[i]);
-        m_context->GenerateMips(m_blurSrv[eye][i].Get());
-    }
-
-    struct {
-        float full[4], rect[4], size[4], smear[4];
-    } c = {{full[0], full[1], full[2], full[3]},
-           {(float)x0, (float)y0, (float)(x0 + r.w), (float)(y0 + r.h)},
-           {(float)dstW, (float)dstH, colour ? 1.0f : 0.0f, (float)strip},
-           {p[0], p[1], p[2], p[3]}};
-    D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(m_context->Map(m_smearParams.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    memcpy(m.pData, &c, sizeof(c));
-    m_context->Unmap(m_smearParams.Get(), 0);
-
-    D3D11_VIEWPORT vp = {0, 0, (float)dstW, (float)dstH, 0, 1};
-    m_context->RSSetViewports(1, &vp);
-    m_context->RSSetState(m_scissor.Get());
-    m_context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-    m_context->OMSetRenderTargets(1, &rtv, nullptr);
-    m_context->PSSetShader(m_smearPs.Get(), nullptr, 0);
+    const UINT L = r.x, T = r.y, R = r.x + r.w, B = r.y + r.h;
+    const D3D11_BOX rows[4] = {{L, T, 0, R, T + 1, 1}, {L, B - 1, 0, R, B, 1}, {L, T, 0, L + 1, B, 1}, {R - 1, T, 0, R, B, 1}};
+    auto constants = [&](const float (&c)[8]) {
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(m_context->Map(m_smearParams.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
+        memcpy(m.pData, c, sizeof(c));
+        m_context->Unmap(m_smearParams.Get(), 0);
+        return true;
+    };
     ID3D11Buffer* cbs[] = {m_smearParams.Get()};
     m_context->PSSetConstantBuffers(1, 1, cbs);
-    ID3D11ShaderResourceView* srvs[] = {m_blurSrv[eye][0].Get(), m_blurSrv[eye][1].Get(), m_blurSrv[eye][2].Get(),
-                                        m_blurSrv[eye][3].Get()};
-    m_context->PSSetShaderResources(0, 4, srvs);
     ID3D11SamplerState* ss[] = {m_linear.Get()};
     m_context->PSSetSamplers(0, 1, ss);
-    // Everything but the picture's inside, less the blur's pixels inside its edges.
-    const int in = (int)std::ceil(p[1]) + 1;
-    const int ix0 = std::min(x0 + in, x0 + r.w / 2), iy0 = std::min(y0 + in, y0 + r.h / 2);
-    const int ix1 = std::max(x0 + r.w - in, ix0), iy1 = std::max(y0 + r.h - in, iy0);
-    D3D11_RECT bands[4] = {{0, 0, dstW, iy0}, {0, iy1, dstW, dstH}, {0, iy0, ix0, iy1}, {ix1, iy0, dstW, iy1}};
-    for (auto& b : bands) {
-        if (b.right <= b.left || b.bottom <= b.top) continue;
-        m_context->RSSetScissorRects(1, &b);
+    m_context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    // The blurred lines.
+    const D3D11_VIEWPORT line = {0, 0, (float)kLine, 1, 0, 1};
+    m_context->RSSetViewports(1, &line);
+    m_context->RSSetState(m_raster.Get());
+    m_context->PSSetShader(m_smearLinePs.Get(), nullptr, 0);
+    for (int i = 0; i < 4; i++) {
+        m_context->CopySubresourceRegion(m_edge[eye][i].Get(), 0, 0, 0, 0, src, 0, &rows[i]);
+        const float c[8] = {(float)kLine, i < 2 ? 0.0f : 1.0f};
+        if (!constants(c)) return;
+        ID3D11RenderTargetView* to = m_lineRtv[eye][i].Get();
+        m_context->OMSetRenderTargets(1, &to, nullptr);
+        m_context->PSSetShaderResources(0, 1, m_edgeSrv[eye][i].GetAddressOf());
         m_context->Draw(3, 0);
     }
-    ID3D11ShaderResourceView* none[] = {nullptr, nullptr, nullptr, nullptr};
-    m_context->PSSetShaderResources(0, 4, none);
+    // The band around the picture.
+    const float c[8] = {(float)x0, (float)y0, (float)(x0 + r.w), (float)(y0 + r.h),
+                        (float)band[0], (float)band[1], (float)band[2], (float)band[3]};
+    if (!constants(c)) return;
+    m_context->OMSetRenderTargets(1, &rtv, nullptr);
+    const D3D11_VIEWPORT vp = {0, 0, (float)dstW, (float)dstH, 0, 1};
+    m_context->RSSetViewports(1, &vp);
+    m_context->RSSetState(m_scissor.Get());
+    m_context->PSSetShader(m_smearPs.Get(), nullptr, 0);
+    ID3D11ShaderResourceView* srvs[8];
+    for (int i = 0; i < 4; i++) srvs[i] = m_edgeSrv[eye][i].Get(), srvs[4 + i] = m_lineSrv[eye][i].Get();
+    m_context->PSSetShaderResources(0, 8, srvs);
+    const int ix1 = x0 + r.w, iy1 = y0 + r.h;
+    const int ox0 = std::max(x0 - band[0], 0), oy0 = std::max(y0 - band[2], 0);
+    const int ox1 = std::min(ix1 + band[1], dstW), oy1 = std::min(iy1 + band[3], dstH);
+    const D3D11_RECT sides[4] = {{ox0, oy0, ox1, y0}, {ox0, iy1, ox1, oy1}, {ox0, y0, x0, iy1}, {ix1, y0, ox1, iy1}};
+    for (auto& s : sides) {
+        if (s.right <= s.left || s.bottom <= s.top) continue;
+        m_context->RSSetScissorRects(1, &s);
+        m_context->Draw(3, 0);
+    }
+    ID3D11ShaderResourceView* none[8] = {};
+    m_context->PSSetShaderResources(0, 8, none);
     m_context->OMSetRenderTargets(0, nullptr, nullptr);
     m_context->RSSetState(m_raster.Get());
 }

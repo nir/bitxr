@@ -1,88 +1,44 @@
-// [fov] smear_deg: DCS's picture sits in the middle of a frame covering the headset's whole
-// view. Past its edges the picture is mirrored back across each edge (in degrees, side by
-// side), blurred through its mipmaps and fading to black over smear_deg degrees. The blur
-// starts smear_inside_px pixels inside the edge and grows evenly from smear_blur to
-// smear_blur_end, as in the headset setup. Drawn only over the border, by scissor rects.
-// Only four strips along the picture's edges are blurred (as wide as the smear and the
-// blur reach), not the whole picture.
+// [fov] soft edges: DCS's picture sits in a larger black frame, and past each of its edges the
+// colour at that edge is stretched outwards, fading to black across a narrow band. Only the
+// band is drawn (scissor rects), from two tiny strips per edge: the edge's own row of pixels,
+// and a heavily blurred line of it (smear_line_ps.hlsl) that takes over across the first third.
 cbuffer Smear : register(b1)
 {
-    float4 full;   // the frame's view as tangents: left, right, up, down
-    float4 rect;   // DCS's picture in the frame: x0, y0, x1, y1 (pixels)
-    float4 size;   // the frame's width, height; 1 for colour only; the strips' width (pixels)
-    float4 smear;  // degrees, pixels inside, blur at the start, blur at the end (0..1)
+    float4 rect;  // DCS's picture in the frame: x0, y0, x1, y1 (pixels)
+    float4 band;  // the band's width past each edge: left, right, top, bottom (pixels)
 };
-// The picture's edge strips, with mipmaps: top and bottom (its width x size.w), left and right
-// (size.w x its height).
+// The edges' rows of pixels: top and bottom (its width x 1), left and right (1 x its height).
 Texture2D<float4> top : register(t0);
 Texture2D<float4> bottom : register(t1);
 Texture2D<float4> left : register(t2);
 Texture2D<float4> right : register(t3);
+// The same, blurred, each a line along u.
+Texture2D<float4> topSoft : register(t4);
+Texture2D<float4> bottomSoft : register(t5);
+Texture2D<float4> leftSoft : register(t6);
+Texture2D<float4> rightSoft : register(t7);
 SamplerState lin : register(s0);
-
-// The picture at uv (0..1 over it) from the strip along its nearest edge.
-float3 picAt(float2 uv, float lod)
-{
-    float2 wh = rect.zw - rect.xy;
-    float2 p = saturate(uv) * wh;
-    float s = size.w;
-    float dy = min(p.y, wh.y - p.y), dx = min(p.x, wh.x - p.x);
-    if (dy <= dx) {
-        if (p.y < wh.y * 0.5) return top.SampleLevel(lin, float2(uv.x, p.y / s), lod).rgb;
-        return bottom.SampleLevel(lin, float2(uv.x, (p.y - (wh.y - s)) / s), lod).rgb;
-    }
-    if (p.x < wh.x * 0.5) return left.SampleLevel(lin, float2(p.x / s, uv.y), lod).rgb;
-    return right.SampleLevel(lin, float2((p.x - (wh.x - s)) / s, uv.y), lod).rgb;
-}
-
-float2 tanAt(float2 q)
-{
-    float2 uv = q / size.xy;
-    return float2(lerp(full.x, full.y, uv.x), lerp(full.z, full.w, uv.y));
-}
-
-float2 pixAt(float2 t)
-{
-    return float2((t.x - full.x) / (full.y - full.x), (full.z - t.y) / (full.z - full.w)) * size.xy;
-}
 
 float4 main(float4 pos : SV_Position) : SV_Target
 {
     float2 q = pos.xy;
-    float2 t = tanAt(q);
-    float2 ad = degrees(atan(t));
-    float2 tl = tanAt(rect.xy), br = tanAt(rect.zw);
-    float4 ed = degrees(atan(float4(tl.x, br.x, tl.y, br.y)));  // the picture's edges: left, right, up, down
-    float degPx = degrees((full.y - full.x) / size.x / (1 + t.x * t.x));  // one pixel, in degrees
-    float inside = min(min(q.x - rect.x, rect.z - q.x), min(q.y - rect.y, rect.w - q.y));
-    float s0 = -smear.y * degPx;  // where the blur starts (degrees from the edge)
-    float span = max(smear.x - s0, 1e-4);
-    float2 am = ad;
-    if (ad.x > ed.y) am.x = 2 * ed.y - ad.x;
-    if (ad.x < ed.x) am.x = 2 * ed.x - ad.x;
-    if (ad.y > ed.z) am.y = 2 * ed.z - ad.y;
-    if (ad.y < ed.w) am.y = 2 * ed.w - ad.y;
-    float past = max(abs(am.x - ad.x), abs(am.y - ad.y)) * 0.5;  // degrees past the edge
-    float s;
-    if (inside >= 0) {
-        if (inside >= smear.y + 0.5) discard;
-        s = -inside * degPx;
+    float2 uv = saturate((q - rect.xy) / (rect.zw - rect.xy));  // the nearest point of the picture
+    bool before = q.x < rect.x, above = q.y < rect.y;
+    // How far across the band, past a side edge and past the top or bottom: 0 at the edge, 1 at the end.
+    float kx = max(rect.x - q.x, q.x - rect.z) / max(before ? band.x : band.y, 1e-3);
+    float ky = max(rect.y - q.y, q.y - rect.w) / max(above ? band.z : band.w, 1e-3);
+    float k = max(kx, ky);
+    if (k >= 1) return float4(0, 0, 0, 1);
+    float2 h = float2(uv.x, 0.5), v = float2(0.5, uv.y);
+    float3 sharp, soft;
+    if (ky >= kx) {
+        sharp = above ? top.SampleLevel(lin, h, 0).rgb : bottom.SampleLevel(lin, h, 0).rgb;
+        soft = above ? topSoft.SampleLevel(lin, h, 0).rgb : bottomSoft.SampleLevel(lin, h, 0).rgb;
     } else {
-        if (past >= smear.x) return float4(0, 0, 0, 1);
-        s = past;
+        sharp = before ? left.SampleLevel(lin, v, 0).rgb : right.SampleLevel(lin, v, 0).rgb;
+        float2 a = float2(uv.y, 0.5);
+        soft = before ? leftSoft.SampleLevel(lin, a, 0).rgb : rightSoft.SampleLevel(lin, a, 0).rgb;
     }
-    float lod = log2(1 + 128 * lerp(smear.z, smear.w, saturate((s - s0) / span)));
-    if (size.z > 0.5 && inside < 0) {
-        // Colour only: the nearest point on the edge, ever more blurred over the first third
-        // of the smear (from where the picture's own blur left off), so it joins without a seam.
-        am = clamp(ad, float2(ed.x, ed.w), float2(ed.y, ed.z));
-        lod = lerp(lod, max(lod, log2(48.0)), saturate(past / (smear.x / 3)));
-    }
-    float2 uv = (pixAt(tan(radians(am))) - rect.xy) / (rect.zw - rect.xy);
-    float3 c = picAt(uv, lod);
-    if (inside >= 0) {
-        float3 sharp = picAt(uv, 0);
-        return float4(lerp(c, sharp, smoothstep(smear.y - 0.5, smear.y + 0.5, inside)), 1);
-    }
-    return float4(c * (1 - smoothstep(0, 1, past / smear.x)), 1);
+    float3 c = lerp(sharp, soft, saturate(k * 3));
+    return float4(c * (1 - smoothstep(0, 1, saturate(k))), 1);
 }
