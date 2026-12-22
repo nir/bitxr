@@ -882,9 +882,8 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             const float dt[4] = {std::tan(df.angleLeft), std::tan(df.angleRight), std::tan(df.angleUp), std::tan(df.angleDown)};
             if (dt[1] - dt[0] <= 0 || dt[2] - dt[3] <= 0) continue;
             const double px = r.extent.width / double(dt[1] - dt[0]), py = r.extent.height / double(dt[2] - dt[3]);
-            // The frame: DCS's view widened by the smear on each side, within the headset's own.
-            // TEST: and by 10 more degrees of black, past what the headset treats as the border.
-            const float sm = (g.cfg.fovSmear + 10) * 3.14159265f / 180.0f;
+            // The frame: DCS's view widened by fov::kFrameDeg on each side, within the headset's own.
+            const float sm = fov::kFrameDeg * 3.14159265f / 180.0f;
             const float want[4] = {std::tan(std::max(df.angleLeft - sm, rf.angleLeft)), std::tan(std::min(df.angleRight + sm, rf.angleRight)),
                                    std::tan(std::min(df.angleUp + sm, rf.angleUp)), std::tan(std::max(df.angleDown - sm, rf.angleDown))};
             const int x0 = (int)std::lround(px * (dt[0] - want[0])), y0 = (int)std::lround(py * (want[2] - dt[2]));

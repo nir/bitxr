@@ -911,10 +911,9 @@ void run() {
                 }
                 ctx->OMSetRenderTargets(0, nullptr, nullptr);
                 x.xrReleaseSwapchainImage(chains[e], nullptr);
-                // The headset gets only the part inside the edges plus the smear band, as it does
+                // The headset gets only the part inside the edges plus fov::kFrameDeg, as it does
                 // from DCS, with that part's own field of view; past it, it shows black.
-                // TEST: and 10 more degrees of black, past what the headset treats as the border.
-                const float sm = (edges.fovSmear + 10) * 3.14159265f / 180.0f;
+                const float sm = fov::kFrameDeg * 3.14159265f / 180.0f;
                 const float wantL = std::tan(std::max(std::atan(p.edges[0]) - sm, f.angleLeft));
                 const float wantR = std::tan(std::min(std::atan(p.edges[1]) + sm, f.angleRight));
                 const float wantU = std::tan(std::min(std::atan(p.edges[2]) + sm, f.angleUp));

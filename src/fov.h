@@ -13,6 +13,11 @@ namespace bitxr::fov {
 
 constexpr const char* kEdgeName[4] = {"left", "right", "up", "down"};
 
+// How far past DCS's edges the picture handed to the headset reaches, degrees: the soft edges
+// (2.5) and as much black again, because the headset damages the border of a picture that
+// doesn't fill its view.
+constexpr float kFrameDeg = 5.0f;
+
 // The headset's own view (the runtime's, as BitXR last saw it), degrees: [eye][edge].
 bool readHeadsetView(float deg[2][4]);
 void writeHeadsetView(const float deg[2][4]);  // only if it changed
