@@ -2052,9 +2052,15 @@ void pageView(App& a, float width) {
             auto tn = [](float d) { return std::tan(d * 3.14159265f / 180.0f); };
             const float w = (tn(ll) + tn(lr)) / (tn(headset[0][0]) + tn(headset[0][1]));
             const float h = (tn(up) + tn(dn)) / (tn(headset[0][2]) + tn(headset[0][3]));
-            char got[200];
-            snprintf(got, sizeof(got), "DCS draws %.0f%% of the width and %.0f%% of the height: %.0f%% of the pixels.%s", 100 * w,
-                     100 * h, 100 * w * h, cut ? " Limited by your headset." : "");
+            char got[300];
+            const float saved = 100 * (1 - w * h);
+            if (saved >= 0.5f)
+                snprintf(got, sizeof(got), "Using these settings, DCS draws %.0f%% fewer pixels than with your headset's full view. "
+                         "In Virtual Desktop's terms, that's FOV tangents of %.0f%% \xC3\x97 %.0f%%.%s",
+                         saved, 100 * w, 100 * h, cut ? " Limited by your headset." : "");
+            else
+                snprintf(got, sizeof(got), "Using these settings, DCS still draws your headset's full view, so no pixels are saved yet.%s",
+                         cut ? " Limited by your headset." : "");
             ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(9)));
             ImGui::PushTextWrapPos(p.x + inner - buttonWidth(label) - S(24) - ImGui::GetWindowPos().x);
             softText(got);
