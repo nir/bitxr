@@ -319,22 +319,17 @@ ID3D11RenderTargetView* Gpu::rtvFor(ID3D11Texture2D* tex, DXGI_FORMAT fmt, UINT 
     return rtv.Get();
 }
 
-void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Texture2D* dst, int dstW, int dstH,
-                int x0, int y0, const int band[4], int eye) {
-    if (eye < 0 || eye > 1 || r.w <= 0 || r.h <= 0) return;
-    ID3D11RenderTargetView* rtv = rtvFor(dst, fmt, 0);
-    if (!rtv) return;
-    const float black[4] = {0, 0, 0, 1};
-    m_context->ClearRenderTargetView(rtv, black);
-    const D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.w), (UINT)(r.y + r.h), 1};
-    m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
-    timerMark();  // the clear and the copy alone, for the log
-    if (band[0] <= 0 && band[1] <= 0 && band[2] <= 0 && band[3] <= 0) return;  // no soft edges
+void Gpu::fade(ID3D11Texture2D* tex, DXGI_FORMAT fmt, int texW, int texH, const Rect& pic, const int band[4]) {
+    if (band[0] <= 0 && band[1] <= 0 && band[2] <= 0 && band[3] <= 0) return;
+    fade(rtvFor(tex, fmt, 0), texW, texH, pic, band);
+}
 
+void Gpu::fade(ID3D11RenderTargetView* rtv, int dstW, int dstH, const Rect& r, const int band[4]) {
     // Soft edges: multiply the picture's own pixels down to black towards each edge
     // (smear_ps.hlsl). band: left, right, top, bottom.
     D3D11_MAPPED_SUBRESOURCE m;
-    if (!m_blendFade || FAILED(m_context->Map(m_smearParams.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    const int x0 = r.x, y0 = r.y;
+    if (!rtv || !m_blendFade || FAILED(m_context->Map(m_smearParams.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
     const float c[12] = {(float)x0, (float)y0, (float)(x0 + r.w), (float)(y0 + r.h),
                          (float)band[0], (float)band[1], (float)band[2], (float)band[3]};
     memcpy(m.pData, c, sizeof(c));
@@ -361,6 +356,21 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
     m_context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
     m_context->OMSetRenderTargets(0, nullptr, nullptr);
     m_context->RSSetState(m_raster.Get());
+}
+
+void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Texture2D* dst, int dstW, int dstH,
+                int x0, int y0, const int band[4], int eye) {
+    if (eye < 0 || eye > 1 || r.w <= 0 || r.h <= 0) return;
+    ID3D11RenderTargetView* rtv = rtvFor(dst, fmt, 0);
+    if (!rtv) return;
+    const float black[4] = {0, 0, 0, 1};
+    m_context->ClearRenderTargetView(rtv, black);
+    const D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.w), (UINT)(r.y + r.h), 1};
+    m_context->CopySubresourceRegion(dst, 0, x0, y0, 0, src, 0, &box);
+    timerMark();  // the clear and the copy alone, for the log
+    if (band[0] <= 0 && band[1] <= 0 && band[2] <= 0 && band[3] <= 0) return;  // no soft edges
+
+    fade(rtv, dstW, dstH, {x0, y0, r.w, r.h}, band);
 }
 
 void Gpu::timerBegin() {

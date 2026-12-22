@@ -46,6 +46,10 @@ public:
     void smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& srcRect, ID3D11Texture2D* dst, int dstW, int dstH,
                int x0, int y0, const int band[4], int eye);
 
+    // [fov] soft edges drawn onto a picture where it is: pic (its place in tex, texW x texH)
+    // fades to black over band pixels inside its left, right, top and bottom edges.
+    void fade(ID3D11Texture2D* tex, DXGI_FORMAT fmt, int texW, int texH, const Rect& pic, const int band[4]);
+
     // GPU time of the work between timerBegin() and timerEnd(), read a few frames later without
     // waiting: timerRead() returns the ms of the oldest finished measurement, or -1 if none is ready.
     // timerMark() inside it notes a point (smear: after the copy); 'mark' gets the ms up to it.
@@ -69,6 +73,7 @@ private:
         float border;  // 1 = only the borders where the rate changes, as blue lines; 2 = orange; 3 = grey
     };
     ID3D11RenderTargetView* rtvFor(ID3D11Texture2D* tex, DXGI_FORMAT fmt, UINT slice);
+    void fade(ID3D11RenderTargetView* rtv, int dstW, int dstH, const Rect& pic, const int band[4]);
     void setParams(const Params& p);
 
     ComPtr<ID3D11Device1> m_device;

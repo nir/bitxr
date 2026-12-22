@@ -102,6 +102,12 @@ struct Swapchain {
     std::vector<ID3D11Texture2D*> smearImages;
     uint32_t smearW = 0, smearH = 0;
     bool smearFailed = false;
+
+    // Soft edges without the larger frame: drawn onto DCS's own picture as it releases it, where
+    // the last frame showed it.
+    bool fadeInPlace = false;
+    XrRect2Di fadeRect{};
+    int fadeBand[4] = {};
 };
 
 struct Session {
@@ -483,6 +489,20 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
             sc.acquired.pop_front();
             sc.lastReleased = (int)index;
             auto sit = g.sessions.find(sc.session);
+            if (g.fovOn && sc.fadeInPlace && g.cfg.fovSmear > 0 && !g.cfg.fovNoseFix && !g.cfg.downsample &&
+                index < sc.images.size() && sit != g.sessions.end() && sit->second->ok) {
+                Session& s = *sit->second;
+                const XrRect2Di& r = sc.fadeRect;
+                Vrs::Bypass bypass;
+                Vrs::get().disableOn(s.gpu.context());
+                s.gpu.timerBegin();
+                s.gpu.begin();
+                s.gpu.fade(sc.images[index], (DXGI_FORMAT)sc.info.format, (int)sc.info.width, (int)sc.info.height,
+                           {r.offset.x, r.offset.y, r.extent.width, r.extent.height}, sc.fadeBand);
+                s.gpu.end();
+                s.gpu.timerEnd();
+                Vrs::get().invalidate(s.gpu.context());
+            }
             if (((g.cfg.vrs && (g.cfg.vrsDebug || g.cfg.vrsCycle)) || g.cfg.ssaoShowBorder) && sit != g.sessions.end() && sit->second->ok)
                 drawOverlay(*sit->second, sc, index);
         }
@@ -899,7 +919,7 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     out.projs.reserve(in->layerCount);
     out.views.reserve(in->layerCount);
     out.layers.assign(in->layers, in->layers + in->layerCount);
-    bool any = false;
+    bool any = false, inPlace = false;
     for (uint32_t l = 0; l < in->layerCount; l++) {
         if (in->layers[l]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
         auto* proj = reinterpret_cast<const XrCompositionLayerProjection*>(in->layers[l]);
@@ -927,14 +947,6 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
             const int x1 = (int)std::lround(px * (want[1] - dt[1])), y1 = (int)std::lround(py * (dt[3] - want[3]));
             const uint32_t fw = (uint32_t)(r.extent.width + x0 + x1), fh = (uint32_t)(r.extent.height + y0 + y1);
             if (x0 < 0 || y0 < 0 || x0 + r.extent.width > (int)fw || y0 + r.extent.height > (int)fh) continue;
-            // Nothing to add and nothing to fade: DCS's picture goes on untouched.
-            if (g.cfg.fovSmear <= 0 && fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;
-            if (!ensureSmear(s, sc, fw, fh)) continue;
-            uint32_t idx = 0;
-            XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            if (XR_FAILED(g.next.AcquireSwapchainImage(sc.smear, &ai, &idx)) || idx >= sc.smearImages.size()) continue;
-            XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
-            g.next.WaitSwapchainImage(sc.smear, &wi);
             int band[4] = {};  // the fade's width inside each edge, pixels
             if (g.cfg.fovSmear > 0) {
                 const double deg = g.cfg.fovSmear * 3.14159265358979 / 180.0;
@@ -943,6 +955,24 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
                     band[e] = (int)std::lround((e < 2 ? px : py) * (t - std::tan(std::atan(t) - deg)));
                 }
             }
+            // No nose strip: the soft edges go straight onto DCS's picture, with no copy (see
+            // hook_xrReleaseSwapchainImage).
+            sc.fadeInPlace = !g.cfg.fovNoseFix && g.cfg.fovSmear > 0 && sc.info.sampleCount == 1 &&
+                             (sc.info.usageFlags & XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT);
+            if (sc.fadeInPlace) {
+                sc.fadeRect = r;
+                std::copy(band, band + 4, sc.fadeBand);
+                inPlace = true;
+                continue;
+            }
+            // Nothing to add and nothing to fade: DCS's picture goes on untouched.
+            if (g.cfg.fovSmear <= 0 && fw <= (uint32_t)r.extent.width + 2 && fh <= (uint32_t)r.extent.height + 2) continue;
+            if (!ensureSmear(s, sc, fw, fh)) continue;
+            uint32_t idx = 0;
+            XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            if (XR_FAILED(g.next.AcquireSwapchainImage(sc.smear, &ai, &idx)) || idx >= sc.smearImages.size()) continue;
+            XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
+            g.next.WaitSwapchainImage(sc.smear, &wi);
             {
                 Vrs::Bypass bypass;
                 Vrs::get().disableOn(s.gpu.context());
@@ -978,8 +1008,8 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
         out.layers[l] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&out.projs.back());
         any = true;
     }
+    if (any || inPlace) s.smearFrames++;
     if (!any) return false;
-    s.smearFrames++;
     out.info = *in;
     out.info.layers = out.layers.data();
     return true;
