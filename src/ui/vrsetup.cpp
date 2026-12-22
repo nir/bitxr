@@ -154,7 +154,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     if (inside < 0) {
         if (smear <= 0) return float4(0, 0, 0, 1);
         // The edge smear: the picture mirrored across each edge (in degrees, side by side),
-        // blurring more the further out (through the chart's smoother mipmaps, so the
+        // evenly blurred from the edge out (through the chart's smoother mipmaps, so the
         // fine lines can't shimmer), fading to black over the smear's degrees.
         float2 ad = degrees(atan(t));
         float4 ed = degrees(atan(edges));  // left, right, up, down (left and down negative)
@@ -166,7 +166,7 @@ float4 main(float4 pos : SV_Position) : SV_Target {
         float k = max(abs(am.x - ad.x), abs(am.y - ad.y)) * 0.5 / smear;  // 0 at the edge, 1 at the end
         if (k >= 1) return float4(0, 0, 0, 1);
         float2 rm = radians(am);
-        float blur = 1 + 128 * view.w * k;
+        float blur = 1 + 128 * view.w;  // the same from the first pixel out
         float3 m = chartAt(sin(rm) / cos(rm), gx * blur, gy * blur);  // (the cbuffer's "tan" hides tan())
         return float4(m * (1 - smoothstep(0, 1, k)), 1);
     }

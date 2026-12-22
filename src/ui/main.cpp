@@ -2030,7 +2030,7 @@ void pageView(App& a, float width) {
             ch = true;
         }
         float b = c.fovSmearBlur;
-        if (sliderRow(a, "Smear blur", "Smear blur: how much the mirrored picture past the edge blurs on its way out. At 0 it stays sharp.",
+        if (sliderRow(a, "Smear blur", "Smear blur: how blurred the mirrored picture past the edge is, the same from the edge outwards. At 0 it stays sharp.",
                       "##fovsmearblur", &b, 0.0f, 100.0f, "%.0f%%", inner, active && c.fovSmear > 0)) {
             c.fovSmearBlur = std::round(b);
             ch = true;
