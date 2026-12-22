@@ -155,6 +155,10 @@ struct State {
     // eye's edges widened evenly on both sides so both eyes' pictures are the same size.
     bool fovTanSet = false;
     float fovTan[2][4] = {};
+    // The offsets fovTan was set with, and fovTan moved by what the two offset sliders have
+    // changed since: they stay live in flight. Same width and height, so same picture size.
+    float fovOffH = 0, fovOffV = 0;
+    float fovLive[2][4] = {};
     // The headset's own view in the latest xrLocateViews, before DCS's edges replace it.
     bool runFovSet = false;
     XrFovf runFov[2] = {};
@@ -193,6 +197,23 @@ const T* findInChain(const void* next, XrStructureType type) {
 float edgeTan(int e, float deg) {
     const float t = std::tan(deg * 3.14159265f / 180.0f);
     return e == 0 || e == 3 ? -t : t;
+}
+
+// [fov]: fovTan slid sideways and up or down to where the offset sliders are now, within the
+// headset's own view. g.mutex held.
+void slideFov() {
+    const fov::Shape s = fov::shape(g.cfg, g.headset);
+    const float k = 3.14159265f / 180.0f;
+    const float off[2] = {(s.offH - g.fovOffH) * k, (s.offV - g.fovOffV) * k};
+    for (int i = 0; i < 2; i++)
+        for (int a = 0; a < 2; a++) {
+            const int lo = a ? 3 : 0, hi = a ? 2 : 1;  // left and right, then down and up
+            const float low = g.fovTan[i][lo], high = g.fovTan[i][hi], mid = (low + high) / 2;
+            float d = std::tan(std::atan(mid) + off[a]) - mid;
+            d = std::min(d, std::max(0.0f, edgeTan(hi, g.headset[i][hi]) - high));
+            d = std::max(d, std::min(0.0f, edgeTan(lo, g.headset[i][lo]) - low));
+            g.fovLive[i][lo] = low + d, g.fovLive[i][hi] = high + d;
+        }
 }
 
 // Remembers the recommended size (the downsampling target is a fraction of it). With
@@ -236,6 +257,9 @@ XrResult XRAPI_CALL hook_xrEnumerateViewConfigurationViews(XrInstance instance, 
                 views[i].recommendedImageRectWidth = W;
                 views[i].recommendedImageRectHeight = H;
             }
+            const fov::Shape at = fov::shape(g.cfg, g.headset);
+            g.fovOffH = at.offH, g.fovOffV = at.offV;
+            memcpy(g.fovLive, g.fovTan, sizeof(g.fovTan));
             g.fovTanSet = true;
         }
         for (uint32_t i = 0; i < *count && i < capacity && i < 2; i++) {
@@ -477,6 +501,7 @@ void applyLiveConfig(const Config& n) {
     std::vector<std::string> apps = c.apps;
     c = n;
     c.apps = apps;
+    if (g.fovTanSet) slideFov();
     Vrs::get().configure(c);
     StatsPanel::get().configure(c);
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
@@ -583,13 +608,18 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
             logf("fov: the headset's view: left eye %.1f/%.1f/%.1f/%.1f, right eye %.1f/%.1f/%.1f/%.1f degrees", seen[0][0],
                  seen[0][1], seen[0][2], seen[0][3], seen[1][0], seen[1][1], seen[1][2], seen[1][3]);
         }
+        float live[2][4];
+        {
+            std::lock_guard lock(g.mutex);
+            memcpy(live, g.fovLive, sizeof(live));
+        }
         for (int i = 0; i < 2; i++) {
             XrFovf& f = views[i].fov;
             if (g.fovTanSet) {  // as the picture size was set, within the headset's own view
-                f.angleLeft = std::max(f.angleLeft, std::atan(g.fovTan[i][0]));
-                f.angleRight = std::min(f.angleRight, std::atan(g.fovTan[i][1]));
-                f.angleUp = std::min(f.angleUp, std::atan(g.fovTan[i][2]));
-                f.angleDown = std::max(f.angleDown, std::atan(g.fovTan[i][3]));
+                f.angleLeft = std::max(f.angleLeft, std::atan(live[i][0]));
+                f.angleRight = std::min(f.angleRight, std::atan(live[i][1]));
+                f.angleUp = std::min(f.angleUp, std::atan(live[i][2]));
+                f.angleDown = std::max(f.angleDown, std::atan(live[i][3]));
                 continue;
             }
             const float k = 3.14159265f / 180.0f;
@@ -803,7 +833,11 @@ bool downsampleFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out, bo
 
 // Creates (or re-creates at a new size) the swapchain for one eye's smear. g.mutex held.
 bool ensureSmear(Session& s, Swapchain& sc, uint32_t w, uint32_t h) {
-    if (sc.smear != XR_NULL_HANDLE && sc.smearW == w && sc.smearH == h) return true;
+    // As the offsets slide the view, the frame changes by some pixels: a swapchain a little
+    // larger than the frame does, and a new one gets room to spare.
+    if (sc.smear != XR_NULL_HANDLE && sc.smearW >= w && sc.smearH >= h && sc.smearW - w <= 192 && sc.smearH - h <= 192)
+        return true;
+    const bool again = sc.smear != XR_NULL_HANDLE;
     destroySmear(&s, sc);
     if (sc.smearFailed) return false;
     XrSwapchainCreateInfo ci = sc.info;
@@ -814,6 +848,7 @@ bool ensureSmear(Session& s, Swapchain& sc, uint32_t w, uint32_t h) {
     ci.height = h;
     ci.mipCount = 1;
     ci.arraySize = 1;
+    if (again) w += 64, h += 64, ci.width = w, ci.height = h;
     XrResult res = g.next.CreateSwapchain(sc.session, &ci, &sc.smear);
     if (XR_FAILED(res)) {
         logf("smear: creating a %ux%u swapchain failed (%d); DCS's picture is sent as it is", w, h, res);

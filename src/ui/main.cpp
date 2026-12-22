@@ -1985,7 +1985,7 @@ void pageView(App& a, float width) {
         const char* label = setup ? "Close setup" : "Open setup";
         const std::string st = vrsetup::status();
         std::string note = "Adjust the view while looking through your lenses.";
-        if (a.dcs && !setup) note = "Close DCS to change the field of view.";
+        if (a.dcs && !setup) note = "While DCS runs, only the two offsets can be changed.";
         else if (setup && st == "The setup is showing in the headset.") note = "Use the panel floating in front of you, then press Done.";
         else if (!st.empty() && st != "Closed." && st != "Done.") note = st;
         else if (!known) note = "Open this once to unlock the sliders.";
@@ -2020,8 +2020,8 @@ void pageView(App& a, float width) {
             {"Horizontal field of view", "Horizontal field of view: how wide you see, from far left to far right. This is the number headsets advertise."},
             {"Binocular overlap", "Binocular overlap: the middle part both eyes see. Less overlap means less depth towards the sides."},
             {"Vertical field of view", "Vertical field of view: how far you see from top to bottom."},
-            {"Vertical offset", "Vertical offset: moves the view up or down. 0 is your headset's own centre."},
-            {"Horizontal offset", "Horizontal offset: moves the view left or right, if your headset sits unevenly."}};
+            {"Vertical offset", "Vertical offset: moves the view up or down, also while flying. 0 is your headset's own centre."},
+            {"Horizontal offset", "Horizontal offset: moves the view left or right, also while flying, if your headset sits unevenly."}};
         for (int k = 0; k < 5; k++) {
             float lo, hi, step;
             fov::range(k, s, m, lo, hi, step);
@@ -2029,7 +2029,7 @@ void pageView(App& a, float width) {
             char id[16];
             snprintf(id, sizeof(id), "##fov%d", k);
             if (sliderRow(a, rows[k].name, rows[k].help, id, &v, lo, hi, step < 0.5f ? "%.2f\xC2\xB0" : "%.1f\xC2\xB0", inner,
-                          active && !a.dcs)) {
+                          active && (!a.dcs || k >= 3))) {  // the offsets stay live in flight
                 fov::field(s, k) = v >= hi - 0.25f && k < 3 ? hi : std::round(v / step) * step;
                 fov::store(c, s, headset);
                 ch = true;
