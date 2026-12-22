@@ -684,6 +684,13 @@ void writeIni(App& a) {
                 const std::string key = std::string(e ? "right_eye_" : "left_eye_") + fov::kEdgeName[k];
                 writeKey(L"fov", std::wstring(key.begin(), key.end()).c_str(), fmt("%g", c.fovEdge[e][k]));
             }
+    {
+        const float now[5] = {c.fovH, c.fovOverlap, c.fovV, c.fovOffH, c.fovOffV};
+        const float was[5] = {disk.fovH, disk.fovOverlap, disk.fovV, disk.fovOffH, disk.fovOffV};
+        static const wchar_t* keys[5] = {L"horizontal", L"overlap", L"vertical", L"offset_horizontal", L"offset_vertical"};
+        for (int i = 0; i < 5; i++)
+            if (std::fabs(now[i] - was[i]) > 1e-4f) writeKey(L"fov", keys[i], fmt("%g", now[i]));
+    }
     if (std::fabs(c.fovSmear - disk.fovSmear) > 1e-4f) writeKey(L"fov", L"smear_deg", fmt("%g", c.fovSmear));
     if (std::fabs(c.fovSmearBlur - disk.fovSmearBlur) > 1e-4f) writeKey(L"fov", L"smear_blur", fmt("%g", c.fovSmearBlur));
     if (c.fovSmearColour != disk.fovSmearColour) writeKey(L"fov", L"smear_colour", c.fovSmearColour ? "1" : "0");
@@ -2002,32 +2009,49 @@ void pageView(App& a, float width) {
     }
     const bool active = layerOn && known && (c.fovOn || setup);
     bool ch = false;
-    // Four edges for both eyes, mirrored: the outer edge is the left eye's left and the right
-    // eye's right; the inner edge is on the nose side. Each slider sets both eyes' edge.
-    static const char* names[4] = {"Outer edge", "Inner edge", "Top edge", "Bottom edge"};
-    static const char* helps[4] = {
-        "Outer edge: how far each eye's view reaches away from the nose (left for the left eye, right for the right eye), in degrees from straight ahead.",
-        "Inner edge: how far each eye's view reaches towards the nose, in degrees from straight ahead.",
-        "Top edge: how far the view reaches up from straight ahead, in degrees.",
-        "Bottom edge: how far the view reaches down from straight ahead, in degrees."};
-    // Slider k sets left eye edge kL[k] and right eye edge kR[k] (left, right, up, down).
-    static const int kL[4] = {0, 1, 2, 3}, kR[4] = {1, 0, 2, 3};
-    // DCS takes the switch and the edges only when it starts.
-    if (a.dcs) softText("The switch above and the four edge sliders can only be changed while DCS isn't running.");
+    // DCS takes the switch and the sliders only when it starts.
+    if (a.dcs) softText("The switch above and the five view sliders can only be changed while DCS isn't running.");
     ImGui::Dummy(ImVec2(0, S(4)));
-    for (int k = 0; k < 4; k++) {
-        // Quarter degrees, up to the smaller of the two eyes' own edges.
-        const float top = known ? std::floor(std::min(headset[0][kL[k]], headset[1][kR[k]]) * 4) / 4 : 80.0f;
-        float v = known ? std::round(fov::edge(c, headset, 0, kL[k]) * 4) / 4 : 80.0f;
-        v = std::min(v, top);
-        char id[16];
-        snprintf(id, sizeof(id), "##fov%d", k);
-        if (sliderRow(a, names[k], helps[k], id, &v, 10.0f, top, "%.2f\xC2\xB0", inner, active && !a.dcs)) {
-            v = std::round(v * 4) / 4;
-            const float stored = v >= top ? 0.0f : v;  // all the way: the headset's own edge
-            c.fovEdge[0][kL[k]] = stored;
-            c.fovEdge[1][kR[k]] = stored;
-            ch = true;
+    {
+        // Five sliders for both eyes; the app writes the edges they give (fov.h).
+        const fov::Shape m = known ? fov::full(headset) : fov::Shape{108, 80, 99, 0, 0};
+        fov::Shape s = known ? fov::shape(c, headset) : m;
+        struct Row {
+            const char *name, *help;
+            float* v;
+            float lo, hi, step;
+        };
+        const Row rows[5] = {
+            {"Horizontal field of view", "Horizontal field of view: how wide you see, in degrees, from the left eye's outer edge to the right eye's. It is the number headsets advertise. The lower it is, the less DCS draws.", &s.h, 20, m.h, 0.5f},
+            {"Binocular overlap", "Binocular overlap: how wide the middle part that both eyes see is, in degrees. The lower it is, the less of your view has depth, and the less DCS draws.", &s.overlap, 20, m.overlap, 0.5f},
+            {"Vertical field of view", "Vertical field of view: how far you see from the top to the bottom, in degrees.", &s.v, 20, m.v, 0.5f},
+            {"Vertical offset", "Vertical offset: moves the view up (plus) or down (minus) without changing its height. 0 is the headset's own centre.", &s.offV, -10, 10, 0.25f},
+            {"Horizontal offset", "Horizontal offset: moves both eyes' views right (plus) or left (minus). For a headset that sits unevenly on your face.", &s.offH, -10, 10, 0.25f}};
+        for (int k = 0; k < 5; k++) {
+            const Row& r = rows[k];
+            float v = std::clamp(*r.v, r.lo, r.hi);
+            char id[16];
+            snprintf(id, sizeof(id), "##fov%d", k);
+            if (sliderRow(a, r.name, r.help, id, &v, r.lo, r.hi, r.step < 0.5f ? "%.2f\xC2\xB0" : "%.1f\xC2\xB0", inner,
+                          active && !a.dcs)) {
+                *r.v = v >= r.hi - 0.25f && k < 3 ? r.hi : std::round(v / r.step) * r.step;
+                c.fovH = s.h >= m.h - 0.01f ? 0 : s.h;
+                c.fovOverlap = s.overlap >= m.overlap - 0.01f ? 0 : s.overlap;
+                c.fovV = s.v >= m.v - 0.01f ? 0 : s.v;
+                c.fovOffH = s.offH;
+                c.fovOffV = s.offV;
+                fov::edgesFrom({c.fovH, c.fovOverlap, c.fovV, c.fovOffH, c.fovOffV}, headset, c.fovEdge);
+                ch = true;
+            }
+        }
+        if (known) {
+            // What the headset's limits leave of it.
+            const float ll = fov::edge(c, headset, 0, 0), lr = fov::edge(c, headset, 0, 1), rl = fov::edge(c, headset, 1, 0);
+            const float rr = fov::edge(c, headset, 1, 1), up = fov::edge(c, headset, 0, 2), dn = fov::edge(c, headset, 0, 3);
+            char got[200];
+            snprintf(got, sizeof(got), "You get %.1f\xC2\xB0 wide, %.1f\xC2\xB0 high and %.1f\xC2\xB0 of overlap. An edge stops where the headset's own view ends.",
+                     ll + rr, up + dn, lr + rl);
+            softText(got);
         }
     }
     {
@@ -2083,6 +2107,7 @@ void pageView(App& a, float width) {
         if (button("fovreset", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(4)), active && any, true)) {
             for (auto& eye : c.fovEdge)
                 for (float& v : eye) v = 0;
+            c.fovH = c.fovOverlap = c.fovV = c.fovOffH = c.fovOffV = 0;
             writeIni(a);
         }
         ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + S(4) + S(38)));

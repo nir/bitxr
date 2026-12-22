@@ -35,6 +35,9 @@ struct Config {
     // straight ahead; 0 is the headset's own edge. Read when DCS starts.
     bool fovOn = false;
     float fovEdge[2][4] = {};
+    // The app's five sliders, from which it writes the edges above (fov.h, Shape). The sizes are
+    // in total degrees, 0: the headset's own. fovH below 0: not set, so read them off the edges.
+    float fovH = -1, fovOverlap = 0, fovV = 0, fovOffH = 0, fovOffV = 0;
     bool fovSmearNarrow = false;    // DCS: blur only the mirrored band plus a little, not the blur's whole reach
     bool fovSmearColour = false;    // the smear: only the edge's colour stretched outwards, not a mirror
     float fovSmearInside = 4.0f;    // pixels: the smear's blur starts this far inside the edge

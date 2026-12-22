@@ -4,6 +4,9 @@
 // the headset's own, on DCS's request at its start, and a picture size to match; the
 // headset shows black beyond them. Set in the app's headset setup (src/ui/vrsetup.cpp).
 
+#include <algorithm>
+#include <cmath>
+
 #include "config.h"
 
 namespace bitxr::fov {
@@ -18,6 +21,52 @@ void writeHeadsetView(const float deg[2][4]);  // only if it changed
 inline float edge(const Config& c, const float headset[2][4], int eye, int e) {
     const float v = c.fovEdge[eye][e];
     return v > 0 && v < headset[eye][e] ? v : headset[eye][e];
+}
+
+
+// The view as the app's sliders give it, the same for both eyes, mirrored. h: from the left
+// eye's outer edge to the right eye's. overlap: what both eyes see (the two inner edges). v: top
+// to bottom. offH: both eyes' views moved right (+) or left. offV: moved up (+) or down from the
+// headset's own centre, which need not be straight ahead.
+struct Shape {
+    float h, overlap, v, offH, offV;
+};
+
+// The largest sizes the headset allows.
+inline Shape full(const float hs[2][4]) {
+    return {hs[0][0] + hs[1][1], hs[0][1] + hs[1][0], std::min(hs[0][2], hs[1][2]) + std::min(hs[0][3], hs[1][3]), 0, 0};
+}
+
+// The headset's own centre, degrees above straight ahead (negative: below).
+inline float centreV(const float hs[2][4]) { return (std::min(hs[0][2], hs[1][2]) - std::min(hs[0][3], hs[1][3])) / 2; }
+
+// The edges a shape gives, each stopped at the headset's own on its side; 0: the headset's.
+inline void edgesFrom(const Shape& s, const float hs[2][4], float out[2][4]) {
+    const Shape m = full(hs);
+    const float h = (s.h > 0 ? s.h : m.h) / 2, o = (s.overlap > 0 ? s.overlap : m.overlap) / 2;
+    const float v = (s.v > 0 ? s.v : m.v) / 2, mid = centreV(hs) + s.offV;
+    const float want[2][4] = {{h - s.offH, o + s.offH, v + mid, v - mid}, {o - s.offH, h + s.offH, v + mid, v - mid}};
+    for (int e = 0; e < 2; e++)
+        for (int k = 0; k < 4; k++) out[e][k] = want[e][k] >= hs[e][k] - 0.01f ? 0.0f : std::max(want[e][k], 1.0f);
+}
+
+// The sliders' values: the stored ones while they still give the stored edges, else (an ini from
+// before them, or edited by hand) read off the edges. Sizes come back filled in, never 0.
+inline Shape shape(const Config& c, const float hs[2][4]) {
+    const Shape m = full(hs);
+    if (c.fovH >= 0) {
+        const Shape s = {c.fovH > 0 ? c.fovH : m.h, c.fovOverlap > 0 ? c.fovOverlap : m.overlap,
+                         c.fovV > 0 ? c.fovV : m.v, c.fovOffH, c.fovOffV};
+        float out[2][4];
+        edgesFrom({c.fovH, c.fovOverlap, c.fovV, c.fovOffH, c.fovOffV}, hs, out);
+        bool same = true;
+        for (int e = 0; e < 2; e++)
+            for (int k = 0; k < 4; k++) same = same && std::fabs(out[e][k] - c.fovEdge[e][k]) < 0.01f;
+        if (same) return s;
+    }
+    const float ll = edge(c, hs, 0, 0), lr = edge(c, hs, 0, 1), rl = edge(c, hs, 1, 0), rr = edge(c, hs, 1, 1);
+    const float up = edge(c, hs, 0, 2), down = edge(c, hs, 0, 3);
+    return {ll + rr, lr + rl, up + down, (rr - ll) / 2, (up - down) / 2 - centreV(hs)};
 }
 
 }  // namespace bitxr::fov

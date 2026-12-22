@@ -205,6 +205,14 @@ Config loadConfig() {
                                                 {L"right_eye_left", L"right_eye_right", L"right_eye_up", L"right_eye_down"}};
             cfg.fovEdge[e][k] = std::clamp((float)atof(readString(file, keys[e][k], "0", L"fov").c_str()), 0.0f, 89.0f);
         }
+    auto deg = [&](const wchar_t* key, const char* def, float lo, float hi) {
+        return std::clamp((float)atof(readString(file, key, def, L"fov").c_str()), lo, hi);
+    };
+    cfg.fovH = deg(L"horizontal", "-1", -1.0f, 178.0f);
+    cfg.fovOverlap = deg(L"overlap", "0", 0.0f, 178.0f);
+    cfg.fovV = deg(L"vertical", "0", 0.0f, 178.0f);
+    cfg.fovOffH = deg(L"offset_horizontal", "0", -45.0f, 45.0f);
+    cfg.fovOffV = deg(L"offset_vertical", "0", -45.0f, 45.0f);
     cfg.fovSmearNarrow = readString(file, L"smear_narrow", "0", L"fov") != "0";
     cfg.fovSmearColour = readString(file, L"smear_colour", "0", L"fov") != "0";
     cfg.fovSmearInside = std::clamp((float)atof(readString(file, L"smear_inside_px", "4", L"fov").c_str()), 0.0f, 32.0f);
