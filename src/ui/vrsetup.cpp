@@ -96,8 +96,10 @@ std::wstring runtimeLibrary(std::string& why) {
     return w;
 }
 
-// The scene: a soft sky over darker ground, with faint lines every 15 degrees, so
-// the eye has something steady to rest on. Dim on purpose: comfortable to look at.
+// The scene: a resolution chart fixed in front of each eye, so a corner of it always sits
+// on the same part of the lens. Star patterns of thin spokes in the middle, in each corner
+// and halfway along each side; under each, groups of lines 1, 2, 3 and 4 pixels wide of
+// the picture DCS draws, upright and lying; a grid every 10 degrees over a mild checkerboard.
 const char* kScenePs = R"(
 cbuffer P : register(b0) {
     float4 tan;       // the headset's own view: left, right, up, down
@@ -110,6 +112,8 @@ cbuffer P : register(b0) {
 };
 Texture2D<float> text : register(t0);  // this eye's label: its width and height in degrees
 SamplerState lin : register(s0);
+static const float3 kBlack = float3(0.008, 0.008, 0.008);
+static const float3 kWhite = float3(0.50, 0.50, 0.50);
 float segDist(float2 p, float2 a, float2 b) {
     float2 pa = p - a, ba = b - a;
     return length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba)));
@@ -117,21 +121,48 @@ float segDist(float2 p, float2 a, float2 b) {
 float gridLine(float v, float step) {
     float d = abs(frac(v / step + 0.5) - 0.5) * step;
     float w = max(fwidth(v), 1e-4);
-    return 1 - smoothstep(w * 0.75, w * 1.75, d);
+    return 1 - smoothstep(w * 0.5, w * 1.25, d);
+}
+// A star pattern around c (degrees), radius r: 1 white, 0 black, -1 outside it. Near the
+// middle the spokes get finer than a pixel and turn grey; how far out that grey reaches
+// shows how sharp the view is there.
+float star(float2 a, float2 c, float r) {
+    float2 q = a - c;
+    if (length(q) > r) return -1;
+    float s = sin(atan2(q.y, q.x) * 36);
+    return saturate(0.5 + s / max(fwidth(s), 1e-4) * 0.5);
+}
+// Under a star: two rows of four patches. The top row has upright lines, the bottom row
+// lying ones, 1 to 4 pixels wide from left to right. 1 white, 0 black, -1 outside them.
+float lines(float2 a, float2 c, float r, float2 pix) {
+    const float size = 2.5, gap = 0.5;
+    float2 q = float2(a.x - (c.x - 2 * size - 1.5 * gap), (c.y - r - 0.8) - a.y);
+    if (q.x < 0 || q.y < 0 || q.x > 4 * size + 3 * gap || q.y > 2 * size + gap) return -1;
+    float col = floor(q.x / (size + gap)), row = floor(q.y / (size + gap));
+    if (q.x - col * (size + gap) > size || q.y - row * (size + gap) > size) return -1;
+    uint w = uint(col) + 1;
+    uint p = row < 0.5 ? uint(pix.x) : uint(pix.y);
+    return float((p / w) & 1u);
 }
 float4 main(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy / view.xy;
     float2 t = float2(lerp(tan.x, tan.y, uv.x), lerp(tan.z, tan.w, uv.y));
-    float3 d = normalize(float3(t, -1));
-    float3 w = float3(dot(row0.xyz, d), dot(row1.xyz, d), dot(row2.xyz, d));
-    float el = degrees(asin(clamp(w.y, -1, 1)));
-    float az = degrees(atan2(w.x, -w.z));
-    float3 sky = lerp(float3(0.085, 0.11, 0.15), float3(0.045, 0.065, 0.10), saturate(el / 70));
-    float3 ground = lerp(float3(0.055, 0.06, 0.055), float3(0.03, 0.033, 0.03), saturate(-el / 60));
-    float3 c = el >= 0 ? sky : ground;
-    float g = max(gridLine(el, 15), gridLine(az, 15) * (1 - smoothstep(70, 85, abs(el))));
-    c += g * 0.018;
-    c += (1 - smoothstep(0, max(fwidth(el), 1e-4) * 2, abs(el))) * 0.05;  // the horizon
+    float2 a = degrees(atan(t));
+    float3 c = ((int(floor(a.x / 10)) + int(floor(a.y / 10))) & 1) ? float3(0.15, 0.15, 0.15) : float3(0.19, 0.19, 0.19);
+    c = lerp(c, kBlack, max(gridLine(a.x, 10), gridLine(a.y, 10)) * 0.6);
+    float4 deg = degrees(atan(abs(tan)));  // the headset's own edges, in degrees
+    [unroll] for (int i = -1; i <= 1; i++) {
+        [unroll] for (int j = -1; j <= 1; j++) {
+            float2 sc = float2(i < 0 ? -0.7 * deg.x : i > 0 ? 0.7 * deg.y : 0, j > 0 ? 0.7 * deg.z : j < 0 ? -0.7 * deg.w : 0);
+            const float r = 5;
+            float v = star(a, sc, r);
+            if (v >= 0) c = lerp(kBlack, kWhite, v);
+            float ring = abs(length(a - sc) - r);
+            c = lerp(c, kBlack, 1 - smoothstep(fwidth(a.x) * 0.5, fwidth(a.x) * 1.5, ring));
+            float l = lines(a, sc, r, floor(pos.xy));
+            if (l >= 0) c = lerp(kBlack, kWhite, l);
+        }
+    }
     // Beyond the edges DCS would get: black. Just inside them: a thin yellow frame.
     float2 px = fwidth(t);
     float inX = min(t.x - edges.x, edges.y - t.x) / px.x, inY = min(edges.z - t.y, t.y - edges.w) / px.y;
@@ -141,7 +172,10 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     // The label: this eye's width and height in degrees.
     {
         float2 q = (t - label.xy) / label.zw;
-        if (all(abs(q) < 1)) c = lerp(c, float3(0.70, 0.66, 0.45), text.SampleLevel(lin, q * float2(0.5, -0.5) + 0.5, 0));
+        if (all(abs(q) < 1)) {
+            c = lerp(c, float3(0.01, 0.01, 0.01), 0.85);  // a dark backing, so it reads over the chart
+            c = lerp(c, float3(0.70, 0.66, 0.45), text.SampleLevel(lin, q * float2(0.5, -0.5) + 0.5, 0));
+        }
     }
     if (pointer.w > 0.5) {
         // The Done button: a green disc with a tick.
