@@ -96,10 +96,9 @@ std::wstring runtimeLibrary(std::string& why) {
     return w;
 }
 
-// The scene: a resolution chart fixed in front of each eye, so a corner of it always sits
-// on the same part of the lens. Star patterns of thin spokes in the middle, in each corner
-// and halfway along each side; under each, groups of lines 1, 2, 3 and 4 pixels wide of
-// the picture DCS draws, upright and lying; a grid every 10 degrees over a mild checkerboard.
+// The scene: a resolution chart on a cylinder around you, fixed in the room, so you can look
+// at any part of it through any part of the lens. The chart is a texture (see makeChart),
+// sampled with mipmaps and the strongest anisotropic filtering, so it stays crisp at an angle.
 const char* kScenePs = R"(
 cbuffer P : register(b0) {
     float4 tan;       // the headset's own view: left, right, up, down
@@ -111,58 +110,32 @@ cbuffer P : register(b0) {
     float4 label;     // the label's centre (tangents x, y), half its width and height (tangents)
 };
 Texture2D<float> text : register(t0);  // this eye's label: its width and height in degrees
+Texture2D<float> chart : register(t1);  // one tile of the chart, repeated around the cylinder
 SamplerState lin : register(s0);
+SamplerState aniso : register(s1);
 static const float3 kBlack = float3(0.008, 0.008, 0.008);
 static const float3 kWhite = float3(0.50, 0.50, 0.50);
 float segDist(float2 p, float2 a, float2 b) {
     float2 pa = p - a, ba = b - a;
     return length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba)));
 }
-float gridLine(float v, float step) {
-    float d = abs(frac(v / step + 0.5) - 0.5) * step;
-    float w = max(fwidth(v), 1e-4);
-    return 1 - smoothstep(w * 0.5, w * 1.25, d);
-}
-// A star pattern around c (degrees), radius r: 1 white, 0 black, -1 outside it. Near the
-// middle the spokes get finer than a pixel and turn grey; how far out that grey reaches
-// shows how sharp the view is there.
-float star(float2 a, float2 c, float r) {
-    float2 q = a - c;
-    if (length(q) > r) return -1;
-    float s = sin(atan2(q.y, q.x) * 36);
-    return saturate(0.5 + s / max(fwidth(s), 1e-4) * 0.5);
-}
-// Under a star: two rows of four patches. The top row has upright lines, the bottom row
-// lying ones, 1 to 4 pixels wide from left to right. 1 white, 0 black, -1 outside them.
-float lines(float2 a, float2 c, float r, float2 pix) {
-    const float size = 2.5, gap = 0.5;
-    float2 q = float2(a.x - (c.x - 2 * size - 1.5 * gap), (c.y - r - 0.8) - a.y);
-    if (q.x < 0 || q.y < 0 || q.x > 4 * size + 3 * gap || q.y > 2 * size + gap) return -1;
-    float col = floor(q.x / (size + gap)), row = floor(q.y / (size + gap));
-    if (q.x - col * (size + gap) > size || q.y - row * (size + gap) > size) return -1;
-    uint w = uint(col) + 1;
-    uint p = row < 0.5 ? uint(pix.x) : uint(pix.y);
-    return float((p / w) & 1u);
-}
 float4 main(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy / view.xy;
     float2 t = float2(lerp(tan.x, tan.y, uv.x), lerp(tan.z, tan.w, uv.y));
-    float2 a = degrees(atan(t));
-    float3 c = ((int(floor(a.x / 10)) + int(floor(a.y / 10))) & 1) ? float3(0.15, 0.15, 0.15) : float3(0.19, 0.19, 0.19);
-    c = lerp(c, kBlack, max(gridLine(a.x, 10), gridLine(a.y, 10)) * 0.6);
-    float4 deg = degrees(atan(abs(tan)));  // the headset's own edges, in degrees
-    [unroll] for (int i = -1; i <= 1; i++) {
-        [unroll] for (int j = -1; j <= 1; j++) {
-            float2 sc = float2(i < 0 ? -0.7 * deg.x : i > 0 ? 0.7 * deg.y : 0, j > 0 ? 0.7 * deg.z : j < 0 ? -0.7 * deg.w : 0);
-            const float r = 5;
-            float v = star(a, sc, r);
-            if (v >= 0) c = lerp(kBlack, kWhite, v);
-            float ring = abs(length(a - sc) - r);
-            c = lerp(c, kBlack, 1 - smoothstep(fwidth(a.x) * 0.5, fwidth(a.x) * 1.5, ring));
-            float l = lines(a, sc, r, floor(pos.xy));
-            if (l >= 0) c = lerp(kBlack, kWhite, l);
-        }
-    }
+    float3 d = normalize(float3(t, -1));
+    float3 w = float3(dot(row0.xyz, d), dot(row1.xyz, d), dot(row2.xyz, d));
+    float h = max(length(w.xz), 1e-4);
+    float el = degrees(atan2(w.y, h));
+    // 12 square tiles around, each 30 degrees wide; upwards the cylinder's height over its radius.
+    float turn = atan2(w.x, -w.z) / 6.2831853;
+    float2 cu = float2(turn * 12, -(w.y / h) / 0.5235988);
+    float2 gx = ddx(cu), gy = ddy(cu);
+    float2 cu2 = float2(frac(turn + 0.5) * 12, cu.y);  // the same, its seam behind you
+    float2 gx2 = ddx(cu2), gy2 = ddy(cu2);
+    if (abs(gx2.x) < abs(gx.x)) gx.x = gx2.x;
+    if (abs(gy2.x) < abs(gy.x)) gy.x = gy2.x;
+    float3 c = lerp(kBlack, kWhite, chart.SampleGrad(aniso, cu, gx, gy));
+    c = lerp(c, float3(0.06, 0.06, 0.06), smoothstep(68, 72, abs(el)));  // above and below it: plain grey
     // Beyond the edges DCS would get: black. Just inside them: a thin yellow frame.
     float2 px = fwidth(t);
     float inX = min(t.x - edges.x, edges.y - t.x) / px.x, inY = min(edges.z - t.y, t.y - edges.w) / px.y;
@@ -195,6 +168,52 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     return float4(c, 1);
 }
 )";
+// One square tile of the chart, n x n, one byte per pixel; 128 is mid grey. Along with
+// a mild checkerboard: a large star pattern in the middle, one in each corner, and line
+// groups that close in on each other on the four sides. Each pixel averages 2 x 2 samples.
+void makeChart(int n, std::vector<uint8_t>& out) {
+    auto at = [](float x, float y) -> float {
+        auto star = [&](float cx, float cy, float r, int spokes) -> float {
+            float dx = x - cx, dy = y - cy, d = std::sqrt(dx * dx + dy * dy);
+            if (d > r) return -1;
+            if (d > r - 0.004f) return 0;  // its rim
+            return std::sin(std::atan2(dy, dx) * spokes) > 0 ? 1.0f : 0.0f;
+        };
+        // Lines that fan out from a point: x (or y) spacing shrinks from 0.03 to 0.003 of a tile.
+        auto fan = [](float along, float across, float a0, float a1, bool fineAtEnd) -> float {
+            float s = (along - a0) / (a1 - a0);
+            if (!fineAtEnd) s = 1 - s;
+            float p = 0.03f * (1 - s) + 0.003f * s;
+            float f = (across - 0.5f) / p;
+            return f - std::floor(f) < 0.5f ? 1.0f : 0.0f;
+        };
+        float v = star(0.5f, 0.5f, 0.2f, 72);
+        if (v >= 0) return v;
+        for (float cx : {0.145f, 0.855f})
+            for (float cy : {0.145f, 0.855f})
+                if ((v = star(cx, cy, 0.13f, 48)) >= 0) return v;
+        if (x > 0.32f && x < 0.68f) {
+            if (y > 0.02f && y < 0.27f) return fan(y, x, 0.02f, 0.27f, false);
+            if (y > 0.73f && y < 0.98f) return fan(y, x, 0.73f, 0.98f, true);
+        }
+        if (y > 0.32f && y < 0.68f) {
+            if (x > 0.02f && x < 0.27f) return fan(x, y, 0.02f, 0.27f, false);
+            if (x > 0.73f && x < 0.98f) return fan(x, y, 0.73f, 0.98f, true);
+        }
+        if (x < 0.003f || y < 0.003f || x > 0.997f || y > 0.997f) return 0;  // the tile's edge
+        int cx = int(std::floor(x * 64)), cy = int(std::floor(y * 64));
+        return ((cx + cy) & 1) ? 0.62f : 0.38f;
+    };
+    out.resize(size_t(n) * n);
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++) {
+            float sum = 0;
+            for (int k = 0; k < 4; k++) sum += at((i + 0.25f + 0.5f * (k & 1)) / n, (j + 0.25f + 0.5f * (k >> 1)) / n);
+            out[size_t(j) * n + i] = uint8_t(std::lround(std::clamp(sum / 4, 0.0f, 1.0f) * 255));
+        }
+}
+constexpr int kChartN = 2048;
+
 const char* kVs = R"(
 float4 main(uint id : SV_VertexID) : SV_Position {
     float2 uv = float2((id << 1) & 2, id & 2);
@@ -432,6 +451,27 @@ void run() {
                               D3D11_TEXTURE_ADDRESS_CLAMP};
         sd.MaxLOD = D3D11_FLOAT32_MAX;
         dev->CreateSamplerState(&sd, &sampler);
+    }
+    // The chart: one tile with all its mipmaps, sampled with the strongest anisotropic filtering.
+    ComPtr<ID3D11Texture2D> chartTex;
+    ComPtr<ID3D11ShaderResourceView> chartSrv;
+    ComPtr<ID3D11SamplerState> anisoSampler;
+    {
+        std::vector<uint8_t> px;
+        makeChart(kChartN, px);
+        D3D11_TEXTURE2D_DESC td{kChartN, kChartN, 0, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                                D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, D3D11_RESOURCE_MISC_GENERATE_MIPS};
+        dev->CreateTexture2D(&td, nullptr, &chartTex);
+        if (chartTex) {
+            ctx->UpdateSubresource(chartTex.Get(), 0, nullptr, px.data(), kChartN, 0);
+            dev->CreateShaderResourceView(chartTex.Get(), nullptr, &chartSrv);
+            if (chartSrv) ctx->GenerateMips(chartSrv.Get());
+        }
+        D3D11_SAMPLER_DESC sd{D3D11_FILTER_ANISOTROPIC, D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE_ADDRESS_WRAP,
+                              D3D11_TEXTURE_ADDRESS_WRAP};
+        sd.MaxAnisotropy = D3D11_MAX_MAXANISOTROPY;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        dev->CreateSamplerState(&sd, &anisoSampler);
     }
 
     XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};
@@ -741,9 +781,10 @@ void run() {
                 ctx->VSSetShader(vs.Get(), nullptr, 0);
                 ctx->PSSetShader(ps.Get(), nullptr, 0);
                 ctx->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
-                ID3D11ShaderResourceView* srvs[1] = {textSrv[e].Get()};
-                ctx->PSSetShaderResources(0, 1, srvs);
-                ctx->PSSetSamplers(0, 1, sampler.GetAddressOf());
+                ID3D11ShaderResourceView* srvs[2] = {textSrv[e].Get(), chartSrv.Get()};
+                ctx->PSSetShaderResources(0, 2, srvs);
+                ID3D11SamplerState* samplers[2] = {sampler.Get(), anisoSampler.Get()};
+                ctx->PSSetSamplers(0, 2, samplers);
                 ctx->Draw(3, 0);
                 ctx->OMSetRenderTargets(0, nullptr, nullptr);
                 x.xrReleaseSwapchainImage(chains[e], nullptr);
