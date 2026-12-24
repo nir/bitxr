@@ -18,20 +18,26 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     env:
-      BITXR_MSVC: "14.51"  # the C++ tools to build with; the machine comes with a newer version only
+      BITXR_VSDIR: C:\BuildTools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install the C++ tools ${{ env.BITXR_MSVC }}
+      # The same compiler and CMake as on the developer's PC: the machine comes with newer ones.
+      # The address is from Microsoft's list of fixed versions; its last folder is the file's SHA-256.
+      # https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history
+      - name: Install Visual Studio Build Tools 18.10.0
         shell: pwsh
         run: |
-          $dir = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
-          $vs = & "$dir\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $p = Start-Process "$dir\setup.exe" -Wait -PassThru -ArgumentList "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.VC.$env:BITXR_MSVC.x86.x64 --quiet --norestart --nocache"
+          $sha = "e21cd5dc076844266c9a9bc23eb3573fcca92a14ed5da088dc1a62f796b03171"
+          $exe = "$env:RUNNER_TEMP\vs_BuildTools.exe"
+          Invoke-WebRequest "https://download.visualstudio.microsoft.com/download/pr/af2bf19c-59e9-48c4-bac6-019f173389ac/$sha/vs_BuildTools.exe" -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $sha) { throw "vs_BuildTools.exe: wrong SHA-256" }
+          $p = Start-Process $exe -Wait -PassThru -ArgumentList "--installPath $env:BITXR_VSDIR --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.VC.CMake.Project --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --quiet --wait --norestart --nocache"
           if ($p.ExitCode -notin 0, 3010) { throw "Visual Studio installer: exit code $($p.ExitCode)" }
-          Get-ChildItem "$vs\VC\Tools\MSVC" | Select-Object -ExpandProperty Name
+          $tools = (Get-ChildItem "$env:BITXR_VSDIR\VC\Tools\MSVC").Name
+          if ($tools -ne "14.51.36231") { throw "Expected C++ tools 14.51.36231, found $tools" }
 
       - name: Build the MSI
         shell: cmd
