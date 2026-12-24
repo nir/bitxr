@@ -39,6 +39,20 @@ jobs:
           $tools = (Get-ChildItem "$env:BITXR_VSDIR\VC\Tools\MSVC").Name
           if ($tools -ne "14.51.36231") { throw "Expected C++ tools 14.51.36231, found $tools" }
 
+      # The machine's Windows SDK is a later update, with another build of the C library that
+      # is linked in. This is the PC's, from Microsoft's package of that SDK version.
+      - name: Use the C library of Windows SDK 10.0.26100.8249
+        shell: pwsh
+        run: |
+          $sha = "ea2ffa5d9b1ebc3fa76f34c364471750db8951b341dbccbc1bef628ef1a20e39"
+          $zip = "$env:RUNNER_TEMP\sdk.zip"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp.x64/10.0.26100.8249/microsoft.windows.sdk.cpp.x64.10.0.26100.8249.nupkg" -OutFile $zip
+          Expand-Archive $zip "$env:RUNNER_TEMP\sdk"
+          $lib = @(Get-ChildItem "$env:RUNNER_TEMP\sdk" -Recurse -Filter libucrt.lib)
+          if ($lib.Count -ne 1) { throw "Expected one libucrt.lib, found $($lib.Count)" }
+          if ((Get-FileHash $lib[0] -Algorithm SHA256).Hash -ne $sha) { throw "libucrt.lib: wrong SHA-256" }
+          Copy-Item $lib[0] "${env:ProgramFiles(x86)}\Windows Kits\10\Lib\10.0.26100.0\ucrt\x64\libucrt.lib" -Force
+
       - name: Build the MSI
         shell: cmd
         run: build.bat msi
