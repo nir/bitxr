@@ -37,26 +37,28 @@ Nothing else to download: no runtimes, no redistributables.
 
 ## Install
 
-[![Hybrid Analysis: clean](https://img.shields.io/badge/Hybrid%20Analysis-clean-brightgreen)](https://hybrid-analysis.com/sample/bc1247aa9b6167a29821267a8d0ec4925cf2bcd8a513ce1ed1c355b1d9ff25a5)
+[![VirusTotal: clean](https://img.shields.io/badge/VirusTotal-clean-brightgreen)](https://www.virustotal.com/gui/file/6394f740b6895105f5217db843efc91f9a8bee460f73231d11495212c4de7d92)
 
-1. Download `BitXR-0.6.8.msi` from the
+1. Download `BitXR-0.7.5.msi` from the
    [Releases page](https://github.com/nir/bitxr/releases).
 2. Run it and click **Install**. If Windows shows "Windows protected your PC",
    click **More info**, then **Run anyway**.
 3. Start DCS and fly.
 
-No admin rights are needed. BitXR installs into your user folder and adds
-itself to the Start menu, so you can open the settings again any time.
+BitXR installs for all users, so Windows asks for administrator permission. It
+adds itself to the Start menu, so you can open the settings again any time.
 
-To update, run the newer MSI. To remove BitXR, use Windows' **Apps &
-features**. Close DCS first in both cases.
+To update, close DCS and BitXR, then run the newer MSI. If your version is older
+than 0.7.5, uninstall it first. Your settings are kept. To remove BitXR, close
+DCS and use **Apps > Installed apps** in Windows Settings.
 
 ## The settings app
 
 BitXR works out of the box with its defaults. The BitXR app in the Start menu
-lets you turn the layer on or off, resize the full detail area, and soften
-SSAO and water, with every change applied right away, even in flight. Each
-setting explains itself in the app.
+lets you turn the layer on or off, resize the full detail area, soften SSAO and
+water, and trim the field of view to what you can see through your lenses. Most
+changes apply right away, even in flight. Each setting explains itself in the
+app.
 
 ## Tips
 
