@@ -1024,19 +1024,18 @@ void pageTips(App&, float width) {
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted("Turn off aircraft lights you don't need");
     ImGui::PopFont();
-    softText("Cockpit flood lights, navigation lights, recognition lights and landing lights are surprisingly heavy on the "
-             "graphics card, even in daylight, when you can hardly see them. Each one you turn on adds to the GPU load. In a test in the P-51, "
-             "the cockpit flood lights alone took about 8%.");
+    softText("Aircraft lights put a surprisingly heavy load on the graphics card, even in daylight, when you can barely see "
+             "them. This includes cockpit flood lights, navigation lights, recognition lights and landing lights, and every "
+             "light you switch on adds to the load. In the P-51, the cockpit flood lights alone used about 8% of the GPU.");
     ImGui::Dummy(ImVec2(0, S(4)));
-    softText("The lights of other aircraft close to you count too. On the runway, a single Bf 109 parked alongside with its "
-             "navigation lights on took about 4%.");
+    softText("The lights of nearby aircraft count too. A single Bf 109 parked alongside with its navigation lights on used "
+             "about 4%.");
     ImGui::Dummy(ImVec2(0, S(4)));
-    softText("To see what the lights around you cost, turn on the overlay on the Overlay page and look at \"Aircraft lights "
-             "GPU load\" while you switch yours on and off. If it stays above 0% with all of yours off, the rest comes from "
-             "aircraft near you.");
+    softText("To check this yourself, turn on the overlay and watch \"Aircraft lights GPU load\" as you switch your lights on "
+             "and off.");
     ImGui::Dummy(ImVec2(0, S(4)));
-    softText("\"Aircraft lights GPU load\" was only tested with a subset of WWII warbirds. In other aircraft it may stay at 0% "
-             "even when the lights do cost something. If you see that, please report it on GitHub.");
+    softText("This reading has only been tested with a subset of WWII warbirds. In other aircraft, it may show 0% even when "
+             "the lights are using the GPU. If you see that, please tell us on GitHub.");
     endCard(c);
 }
 
