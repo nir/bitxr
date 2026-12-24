@@ -1971,9 +1971,8 @@ void pageKeys(App& a, float width) {
     layerNotice(a);
 }
 
-void navItem(App& a, const char* label, Page page, float width) {
+void navItem(App& a, const char* label, Page page, float width, float h) {
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = S(40);
     ImGui::PushID(label);
     bool clicked = ImGui::InvisibleButton("nav", ImVec2(width, h));
     bool hover = ImGui::IsItemHovered();
@@ -2151,25 +2150,26 @@ void drawFrame(App& a) {
     ImGui::BeginGroup();
     sectionLabel("BITXR");
     ImGui::Dummy(ImVec2(0, S(6)));
-    navItem(a, "Home", Page::kHome, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Field of view", Page::kView, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Geometry", Page::kFoveation, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Effects", Page::kEffects, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Pacing", Page::kPacing, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Push-to-talk", Page::kPtt, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Overlay", Page::kOverlay, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Keyboard", Page::kKeys, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "Tips", Page::kTips, navW - S(36));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    navItem(a, "About", Page::kAbout, navW - S(36));
+    constexpr struct {
+        const char* label;
+        Page page;
+    } kMenu[] = {{"Home", Page::kHome},
+                 {"Field of view", Page::kView},
+                 {"Geometry", Page::kFoveation},
+                 {"Effects", Page::kEffects},
+                 {"Pacing", Page::kPacing},
+                 {"Push-to-talk", Page::kPtt},
+                 {"Overlay", Page::kOverlay},
+                 {"Keyboard", Page::kKeys},
+                 {"Tips", Page::kTips},
+                 {"About", Page::kAbout}};
+    // Closer together when the window is short, so the menu ends above the version.
+    const ImVec2 menu = ImGui::GetCursorPos();
+    const float pitch = std::clamp((io.DisplaySize.y - S(52) - menu.y) / (float)std::size(kMenu), S(24), S(44));
+    for (int i = 0; i < (int)std::size(kMenu); i++) {
+        ImGui::SetCursorPos(ImVec2(menu.x, menu.y + pitch * i));
+        navItem(a, kMenu[i].label, kMenu[i].page, navW - S(36), pitch - S(4));
+    }
     ImGui::EndGroup();
     {
         ImGui::SetCursorPos(ImVec2(S(18), io.DisplaySize.y - S(40)));
@@ -2294,7 +2294,7 @@ LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_GETMINMAXINFO: {
             auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
             mm->ptMinTrackSize.x = (LONG)S(860);
-            mm->ptMinTrackSize.y = (LONG)S(660);  // the menu and the version below it
+            mm->ptMinTrackSize.y = (LONG)S(600);
             return 0;
         }
         case WM_DESTROY:
