@@ -1104,9 +1104,9 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                     st.stepDown = Vrs::get().stepDown();
                     st.perfForce = g.cfg.fxPerfForce;
                     st.ssaoSkipped = Vrs::get().ssaoSkipped();
-                    // The step that prepares the lights is about two thirds of what they cost (0.65 of 1.04 ms, traced).
+                    // The step that prepares the lights is about 1 / 1.6 of what they cost (0.65 of 1.04 ms, traced), less with many on.
                     if (const double ms = Vrs::get().lightsMs(); ms >= 0 && g.displayPeriodMs > 0)
-                        st.floodLights = ms * 1.5 / g.displayPeriodMs * 100;
+                        st.floodLights = ms * 1.6 / g.displayPeriodMs * 100;
                     if (g.fovOn && g.cfg.fovSmear > 0 && !s.smearHist.empty()) {
                         std::vector<float> h(s.smearHist.begin(), s.smearHist.end());
                         std::nth_element(h.begin(), h.begin() + h.size() / 2, h.end());
