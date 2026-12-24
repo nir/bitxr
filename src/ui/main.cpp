@@ -1049,15 +1049,9 @@ void pageAbout(App&, float width) {
     endCard(c);
 }
 
-// With the OpenXR layer not installed or disabled, the Geometry and Effects switches do nothing in DCS:
-// they are greyed out, and this box floats over the middle of the page to say what to do.
+// A box that floats over the middle of a greyed-out page, to say what to do.
 // It is drawn only (no item), so it takes no clicks.
-void layerNotice(const App& a) {
-    if (a.reg.found && a.reg.enabled) return;
-    const char* title = a.reg.found ? "The BitXR OpenXR layer is disabled" : "The BitXR OpenXR layer isn't installed";
-    const char* line = a.reg.found   ? "Enable it on Home to use these settings."
-                       : kMsiBuild   ? "Run the BitXR MSI installer to use these settings."
-                                     : "Install it on Home to use these settings.";
+void noticeBox(const char* title, const char* line) {
     ImGui::PushFont(g_bodyBold);
     ImVec2 ts = ImGui::CalcTextSize(title);
     ImGui::PopFont();
@@ -1074,6 +1068,16 @@ void layerNotice(const App& a) {
     dl->AddText(ImVec2(p0.x + (size.x - ts.x) * 0.5f, p0.y + pady), kInk, title);
     ImGui::PopFont();
     dl->AddText(ImVec2(p0.x + (size.x - ls.x) * 0.5f, p0.y + pady + ts.y + gap), kInkSoft, line);
+}
+
+// With the OpenXR layer not installed or disabled, the Geometry and Effects switches do nothing in DCS,
+// so they are greyed out.
+void layerNotice(const App& a) {
+    if (a.reg.found && a.reg.enabled) return;
+    noticeBox(a.reg.found ? "The BitXR OpenXR layer is disabled" : "The BitXR OpenXR layer isn't installed",
+              a.reg.found   ? "Enable it on Home to use these settings."
+              : kMsiBuild   ? "Run the BitXR MSI installer to use these settings."
+                            : "Install it on Home to use these settings.");
 }
 
 // One compact row: label on the left, slider on the right. Its help shows in
@@ -1990,10 +1994,10 @@ void pageView(App& a, float width) {
     const bool known = fov::readHeadsetView(headset);
     {
         // The headset setup: laid out like a switch row, with its button where the switch would be.
-        const char* label = setup ? "Close setup" : "Open setup";
+        const char* label = setup ? "Click to close VR setup" : "Click to set up in VR";
         const std::string st = vrsetup::status();
         std::string note = "Adjust the field of view while looking through your lenses.";
-        if (a.dcs && !setup) note = "While DCS runs, only the two offsets can be changed.";
+        if (a.dcs && !setup && c.fovOn) note = "While DCS is running, you can change the offsets, soft edges and the nose-edge fix. Close DCS to change the rest.";
         else if (setup && st == "The setup is showing in the headset.") note = "Use the panel floating in front of you, then press Done.";
         else if (!st.empty() && st != "Closed." && st != "Done.") note = st;
         else if (!known) note = "Open this once to unlock the sliders.";
@@ -2104,27 +2108,10 @@ void pageView(App& a, float width) {
     if (ch) a.pending = true;
     endCard(card);
     layerNotice(a);
-    if (layerOn && c.fovOn && a.dcs && a.log.fresh && a.log.attached && !a.log.fovTaken) {
-        // The same box as layerNotice's, for a different reason.
-        const char* title = "The new field of view starts the next time DCS starts";
-        const char* line = "DCS takes its view only when it starts.";
-        ImGui::PushFont(g_bodyBold);
-        ImVec2 ts = ImGui::CalcTextSize(title);
-        ImGui::PopFont();
-        ImVec2 ls = ImGui::CalcTextSize(line);
-        const float padx = S(28), pady = S(20), gap = S(6);
-        ImVec2 size(std::max(ts.x, ls.x) + 2 * padx, ts.y + gap + ls.y + 2 * pady);
-        ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-        ImVec2 p0(wp.x + (ws.x - size.x) * 0.5f, wp.y + (ws.y - size.y) * 0.45f), p1(p0.x + size.x, p0.y + size.y);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(ImVec2(p0.x + S(1), p0.y + S(3)), ImVec2(p1.x + S(1), p1.y + S(3)), shadow(), S(kCardR));
-        dl->AddRectFilled(p0, p1, kCard, S(kCardR));
-        dl->AddRect(p0, p1, kOrange, S(kCardR), 0, S(1.5f));
-        ImGui::PushFont(g_bodyBold);
-        dl->AddText(ImVec2(p0.x + (size.x - ts.x) * 0.5f, p0.y + pady), kInk, title);
-        ImGui::PopFont();
-        dl->AddText(ImVec2(p0.x + (size.x - ls.x) * 0.5f, p0.y + pady + ts.y + gap), kInkSoft, line);
-    }
+    if (layerOn && !c.fovOn && !setup)
+        noticeBox("Field of view is off", a.dcs ? "Close DCS to turn it on." : "Turn it on at the top of this page to use these settings.");
+    else if (layerOn && c.fovOn && a.dcs && a.log.fresh && a.log.attached && !a.log.fovTaken)
+        noticeBox("The new field of view starts the next time DCS starts", "DCS takes its view only when it starts.");
 }
 
 void drawFrame(App& a) {
