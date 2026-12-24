@@ -1018,7 +1018,7 @@ void pageTips(App&, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Tips");
     ImGui::PopFont();
-    softText("Ways to get more fps in DCS that BitXR can't do for you.");
+    softText("Ways to get more fps in DCS.");
     divider(width - 2 * padX());
     ImGui::Dummy(ImVec2(0, S(2)));
     ImGui::PushFont(g_bodyBold);
@@ -1026,7 +1026,7 @@ void pageTips(App&, float width) {
     ImGui::PopFont();
     softText("Cockpit flood lights, recognition lights and landing lights are surprisingly heavy on the graphics card, even "
              "in daylight, when you can hardly see them. Each one you turn on adds to the GPU load. In a test in the P-51, "
-             "the cockpit flood lights alone took about 7%.");
+             "the cockpit flood lights alone took about 8%.");
     ImGui::Dummy(ImVec2(0, S(4)));
     softText("To see what yours cost, turn on the overlay on the Overlay page and look at \"Aircraft lights GPU load\" "
              "while you switch them on and off.");
