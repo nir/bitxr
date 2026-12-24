@@ -39,19 +39,36 @@ jobs:
           $tools = (Get-ChildItem "$env:BITXR_VSDIR\VC\Tools\MSVC").Name
           if ($tools -ne "14.51.36231") { throw "Expected C++ tools 14.51.36231, found $tools" }
 
-      # The machine's Windows SDK is a later update, with another build of the C library that
-      # is linked in. This is the PC's, from Microsoft's package of that SDK version.
-      - name: Use the C library of Windows SDK 10.0.26100.8249
+      # The machine's Windows SDK is a later update, with other libraries and headers. These are
+      # the PC's, from Microsoft's packages of that SDK version; the SHA-256s are the PC's files.
+      - name: Use the headers and libraries of Windows SDK 10.0.26100.8249
         shell: pwsh
         run: |
-          $sha = "ea2ffa5d9b1ebc3fa76f34c364471750db8951b341dbccbc1bef628ef1a20e39"
-          $zip = "$env:RUNNER_TEMP\sdk.zip"
-          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp.x64/10.0.26100.8249/microsoft.windows.sdk.cpp.x64.10.0.26100.8249.nupkg" -OutFile $zip
-          Expand-Archive $zip "$env:RUNNER_TEMP\sdk"
-          $lib = @(Get-ChildItem "$env:RUNNER_TEMP\sdk" -Recurse -Filter libucrt.lib)
-          if ($lib.Count -ne 1) { throw "Expected one libucrt.lib, found $($lib.Count)" }
-          if ((Get-FileHash $lib[0] -Algorithm SHA256).Hash -ne $sha) { throw "libucrt.lib: wrong SHA-256" }
-          Copy-Item $lib[0] "${env:ProgramFiles(x86)}\Windows Kits\10\Lib\10.0.26100.0\ucrt\x64\libucrt.lib" -Force
+          $ver = "10.0.26100.8249"
+          foreach ($id in "microsoft.windows.sdk.cpp", "microsoft.windows.sdk.cpp.x64") {
+            Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$id/$ver/$id.$ver.nupkg" -OutFile "$env:RUNNER_TEMP\$id.zip"
+            Expand-Archive "$env:RUNNER_TEMP\$id.zip" "$env:RUNNER_TEMP\$id"
+          }
+          function One($id, $name, $dir) {
+            $f = @(Get-ChildItem "$env:RUNNER_TEMP\$id" -Recurse -Filter $name | Where-Object { $_.DirectoryName -like "*\$dir" })
+            if ($f.Count -ne 1) { throw "Expected one $dir\$name, found $($f.Count)" }
+            $f[0].Directory
+          }
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $inc = (One "microsoft.windows.sdk.cpp" "winnt.h" "um").Parent.FullName
+          $um = (One "microsoft.windows.sdk.cpp.x64" "kernel32.lib" "um\x64").FullName
+          $ucrt = (One "microsoft.windows.sdk.cpp.x64" "libucrt.lib" "ucrt\x64").FullName
+          Copy-Item "$inc\*" "$kit\Include\10.0.26100.0" -Recurse -Force
+          Copy-Item "$um\*" "$kit\Lib\10.0.26100.0\um\x64" -Recurse -Force
+          Copy-Item "$ucrt\*" "$kit\Lib\10.0.26100.0\ucrt\x64" -Recurse -Force
+          $want = @{
+            "Lib\10.0.26100.0\ucrt\x64\libucrt.lib" = "ea2ffa5d9b1ebc3fa76f34c364471750db8951b341dbccbc1bef628ef1a20e39"
+            "Lib\10.0.26100.0\um\x64\kernel32.lib" = "341c7d56125a03b458e4d5093e4c79b33123ccfdfd610fe236937b8e6f3134bb"
+            "Include\10.0.26100.0\um\winnt.h" = "bc603675b330e624fd6f3de9ed3497ed6101e4c56e12cf819a9ef7c41f1c78d8"
+          }
+          foreach ($f in $want.Keys) {
+            if ((Get-FileHash "$kit\$f" -Algorithm SHA256).Hash -ne $want[$f]) { throw "${f}: not the PC's" }
+          }
 
       - name: Build the MSI
         shell: cmd
