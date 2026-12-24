@@ -1,8 +1,7 @@
 # Installs the BitXR OpenXR layer for the current user.
 #
-# Copies build\bitxr.dll + bitxr.json to %LOCALAPPDATA%\BitXR\layer, seeds
-# %LOCALAPPDATA%\BitXR\bitxr.ini from the example if it does not exist, and
-# registers the manifest as an implicit API layer under HKCU (no admin needed).
+# Copies build\bitxr.dll + bitxr.json and bitxr.ini.example to
+# %LOCALAPPDATA%\BitXR\layer, and registers the manifest as an implicit API layer under HKCU (no admin needed).
 # Run uninstall.ps1 to remove the registration.
 
 $ErrorActionPreference = 'Stop'
@@ -18,11 +17,9 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item (Join-Path $build 'bitxr.dll') $dest -Force
 Copy-Item (Join-Path $build 'bitxr.json') $dest -Force
 
+# BitXR makes or updates bitxr.ini from it when it starts.
+Copy-Item (Join-Path $root 'bitxr.ini.example') $dest -Force
 $ini = Join-Path $env:LOCALAPPDATA 'BitXR\bitxr.ini'
-if (-not (Test-Path $ini)) {
-    Copy-Item (Join-Path $root 'bitxr.ini.example') $ini
-    Write-Host "Created $ini"
-}
 
 $manifest = Join-Path $dest 'bitxr.json'
 $key = 'HKCU:\Software\Khronos\OpenXR\1\ApiLayers\Implicit'

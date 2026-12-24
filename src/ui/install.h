@@ -6,6 +6,7 @@ namespace bitxr {
 // The settings app carries the layer (DLL, manifest, example ini) as resources
 // and installs it per user, without admin rights:
 //   %LOCALAPPDATA%\BitXR\layer\bitxr.dll, bitxr.json   the layer
+//   %LOCALAPPDATA%\BitXR\layer\bitxr.ini.example       every setting, explained
 //   %LOCALAPPDATA%\BitXR\BitXR.exe                       this app
 //   HKCU OpenXR implicit layer value, Start menu shortcut, Apps & features entry.
 // The MSI variant (BITXR_MSI builds) installs the same files with the BitXR MSI
@@ -25,6 +26,9 @@ struct LayerReg {
 
 std::wstring regKeyPath();
 LayerReg readLayerReg();
+// Brings the user's bitxr.ini up to date with the installed layer's example
+// (ini_merge.h), and adds what it did to the log. Nothing if no layer is installed.
+void updateSettings(const LayerReg& r);
 // Turns the layer's registry value on or off. In HKLM that takes admin rights:
 // the app starts itself as administrator for it (--set-layer 0|1), after Windows
 // asked the user.

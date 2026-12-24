@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "config.h"
+#include "ini_merge.h"
 #include "log.h"
 #include "payload.h"
 
@@ -377,6 +378,23 @@ bool dcsRunning() {
     return found;
 }
 
+void updateSettings(const LayerReg& r) {
+    if (!r.found) return;
+    const std::vector<std::string> lines = updateIni(parentDir(r.valueName));
+    if (lines.empty()) return;
+    // The layer starts a new log with DCS. Until then, these lines are at the end of the last one.
+    wchar_t over[MAX_PATH];
+    const std::wstring path =
+        GetEnvironmentVariableW(L"BITXR_LOG", over, MAX_PATH) > 0 ? std::wstring(over) : dataDir() + L"\\bitxr.log";
+    FILE* f = _wfsopen(path.c_str(), L"a", _SH_DENYWR);
+    if (!f) return;  // DCS is writing it
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    for (const std::string& l : lines)
+        fprintf(f, "%02d:%02d:%02d.%03d %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, l.c_str());
+    fclose(f);
+}
+
 InstallState checkInstall(const LayerReg& r) {
     InstallState s;
 #ifndef BITXR_MSI
@@ -402,7 +420,8 @@ InstallState checkInstall(const LayerReg& r) {
     if (theirs > ours) return s;  // never offer to go back to an older version
     std::string have;
     s.updateAvailable = !samePath(r.valueName, layerDir() + L"\\bitxr.json") ||  // registered from elsewhere
-                        !readFile(dllPath, have) || have != dll || !readFile(r.valueName, have) || have != json;
+                        !readFile(dllPath, have) || have != dll || !readFile(r.valueName, have) || have != json ||
+                        !readFile(parentDir(r.valueName) + L"\\bitxr.ini.example", have) || have != payload(kPayloadIni);
     s.newer = s.updateAvailable && theirs >= 0 && theirs < ours;
     HKEY k;
     bool entry = RegOpenKeyExW(HKEY_CURRENT_USER, uninstallKey().c_str(), 0, KEY_READ, &k) == ERROR_SUCCESS;
@@ -418,7 +437,7 @@ std::string installLayer() {
         return "BitXR was installed with the BitXR MSI installer. Uninstall it in Windows Settings, Apps, first.";
     if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
     const std::string dll = payload(kPayloadDll), json = payload(kPayloadManifest), ini = payload(kPayloadIni);
-    if (dll.empty() || json.empty()) return "This build of the app doesn't include the layer.";
+    if (dll.empty() || json.empty() || ini.empty()) return "This build of the app doesn't include the layer.";
     const LayerReg before = readLayerReg();
     const bool enable = !before.found || before.enabled;
 
@@ -426,13 +445,9 @@ std::string installLayer() {
     if (!makeDirs(dir)) return "Couldn't create the BitXR folder.";
     deleteLeftovers(dir);
     deleteLeftovers(installDir());
-    if (!replaceFile(dir + L"\\bitxr.dll", dll) || !replaceFile(manifest, json))
+    if (!replaceFile(dir + L"\\bitxr.dll", dll) || !replaceFile(manifest, json) ||
+        !replaceFile(dir + L"\\bitxr.ini.example", ini))
         return "Couldn't write the layer files. Close any VR apps and try again.";
-
-    // The settings file: written from the example only when there is none; an existing one is kept as it is.
-    const std::wstring iniPath = configPath();
-    if (!ini.empty() && GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES && makeDirs(parentDir(iniPath)))
-        writeFile(iniPath, ini);
 
     // This app, so the Start menu and Apps & features have one to start.
     std::string self;
@@ -456,6 +471,7 @@ std::string installLayer() {
     readFile(installedExe(), exe);
     createShortcut(startMenuLink(), installedExe());
     writeUninstallEntry(DWORD((dll.size() + exe.size()) / 1024));
+    updateSettings(readLayerReg());
     return {};
 }
 
@@ -474,6 +490,7 @@ std::string uninstallLayer(bool* selfDelete) {
     const std::wstring dir = layerDir();
     removeFile(dir + L"\\bitxr.dll");
     removeFile(dir + L"\\bitxr.json");
+    removeFile(dir + L"\\bitxr.ini.example");
     deleteLeftovers(dir);
     RemoveDirectoryW(dir.c_str());
     deleteLeftovers(installDir());

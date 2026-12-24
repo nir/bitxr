@@ -177,15 +177,14 @@ const char* toString(VrsRing r);
 
 // Reads %LOCALAPPDATA%\bitxr\bitxr.ini; missing keys keep their defaults.
 Config loadConfig();
-// Installs replace bitxr.ini. These few settings go from the old file to the new
-// one: the rings' horizontal offset, the pacing switches, and adaptive_ssao_off=0.
+// The MSIs up to 0.6.8 replaced bitxr.ini. These settings go from the file they set
+// aside to the new one. (Installs leave bitxr.ini alone now; see ini_merge.h.)
 void carrySettings(const std::wstring& from, const std::wstring& to);
 
 bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName);
 
 // Paths of the inis that loadConfig() reads: bitxr.ini, and the push-to-talk
-// settings, which are in a file of their own so that installs, which replace
-// bitxr.ini, leave them alone.
+// settings, which are in a file of their own, never merged (ini_merge.h).
 std::wstring configPath();
 std::wstring pttConfigPath();
 std::wstring keysConfigPath();  // keyboard.ini, for the same reason

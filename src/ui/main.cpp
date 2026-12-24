@@ -843,7 +843,7 @@ void showError(const wchar_t* what, const std::string& err) {
 
 void runInstall(App& a, InstallMode mode) {
     std::string err = installLayer();
-    if (err.empty()) loadFromDisk(a);  // install replaced bitxr.ini
+    if (err.empty()) loadFromDisk(a);  // install may have updated bitxr.ini
     a.reg = readLayerReg();
     a.inst = checkInstall(a.reg);
     if (!err.empty())
@@ -2515,8 +2515,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     App app;
     app.device = g_device.Get();
     app.page = startPage;
-    loadFromDisk(app);
     app.reg = readLayerReg();
+    updateSettings(app.reg);
+    loadFromDisk(app);
     app.inst = checkInstall(app.reg);
     poll(app);
 

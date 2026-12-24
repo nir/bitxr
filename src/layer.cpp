@@ -34,6 +34,7 @@
 
 #include "call_trace.h"
 #include "config.h"
+#include "ini_merge.h"
 #include "fov.h"
 #include "dump.h"
 #include "gpu.h"
@@ -175,6 +176,17 @@ struct State {
 };
 
 State g;
+
+// The folder this DLL is in, which has the example ini too.
+std::wstring layerDir() {
+    HMODULE self = nullptr;
+    wchar_t path[MAX_PATH] = {};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&layerDir), &self);
+    GetModuleFileNameW(self, path, MAX_PATH);
+    std::wstring p = path;
+    return p.substr(0, p.find_last_of(L"\\/"));
+}
 
 std::string exeName() {
     wchar_t path[MAX_PATH] = {};
@@ -1297,6 +1309,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     logInit();
     logf("BitXR %s attached to %s (app \"%s\", engine \"%s\")", BITXR_VERSION, exe.c_str(), app.c_str(),
          info->applicationInfo.engineName);
+    for (const std::string& line : updateIni(layerDir())) logf("%s", line.c_str());
     g.cfg = loadConfig();  // again, now that the log file is open
     g.fovOn = g.cfg.fovOn;
     g.headsetKnown = g.fovOn && fov::readHeadsetView(g.headset);

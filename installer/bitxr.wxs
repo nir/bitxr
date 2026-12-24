@@ -11,10 +11,10 @@
   Installs:
     Program Files\BitXR\BitXR.exe, layer\bitxr.dll and bitxr.json,
     the OpenXR implicit layer value, in HKLM,
-    a BitXR Start menu shortcut and an Apps & features entry,
-    %LOCALAPPDATA%\BitXR\bitxr.ini of the user who installs, only when there is
-    none: an existing one, and the keyboard and push-to-talk settings next to it,
-    stay as they are, on uninstall too.
+    layer\bitxr.ini.example, every setting explained,
+    a BitXR Start menu shortcut and an Apps & features entry.
+  The settings, %LOCALAPPDATA%\BitXR\bitxr.ini, aren't the MSI's: BitXR makes them
+  from the example, or updates them to it, for each user (src/ini_merge.h).
   HKLM\Software\BitXR marks the install, so a self-installing BitXR.exe doesn't
   install a second one.
 
@@ -63,13 +63,6 @@
       Installed OR NOT PERUSERBITXR
     </Condition>
 
-    <!-- The user's settings file, if there is one. -->
-    <Property Id="HAVEINI" Secure="yes">
-      <DirectorySearch Id="IniDir" Path="[LocalAppDataFolder]$(var.InstallFolder)" Depth="0">
-        <FileSearch Id="IniFile" Name="bitxr.ini" />
-      </DirectorySearch>
-    </Property>
-
     <!-- Where a self-installed BitXR is. -->
     <SetProperty Id="OLDLAYERDIR" Value="[LocalAppDataFolder]$(var.InstallFolder)\layer\" Before="CostInitialize" />
     <SetProperty Id="OLDSHORTCUTDIR" Value="[AppDataFolder]Microsoft\Windows\Start Menu\Programs\" Before="CostInitialize" />
@@ -105,6 +98,7 @@
       <Component Id="Layer" Guid="D3AE458D-F19C-423A-B923-994FEC86C3A0">
         <File Id="bitxr.dll" Name="bitxr.dll" Source="$(var.BuildDir)\bitxr.dll" KeyPath="yes" />
         <File Id="bitxr.json" Name="bitxr.json" Source="$(var.BuildDir)\bitxr.json" />
+        <File Id="bitxr.ini.example" Name="bitxr.ini.example" Source="$(var.SourceDir)\bitxr.ini.example" />
         <!-- Registers the OpenXR implicit API layer for the PC (0 = enabled). -->
         <RegistryValue Root="HKLM" Key="$(var.LayerKey)" Name="[LAYERDIR]bitxr.json" Type="integer" Value="0" />
       </Component>
@@ -112,12 +106,6 @@
 
     <!-- What is the user's. Components in a user's folders need a registry key path (ICE38). -->
     <DirectoryRef Id="DATADIR">
-      <!-- The settings file, only when the user has none, and kept on uninstall. -->
-      <Component Id="Ini" Guid="6E0C1B5D-0C0B-4C0E-8B0B-6A6C2F0C9E54" Permanent="yes">
-        <Condition>NOT HAVEINI</Condition>
-        <File Id="bitxr.ini" Name="bitxr.ini" Source="$(var.SourceDir)\bitxr.ini.example" />
-        <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="ini" Type="integer" Value="1" KeyPath="yes" />
-      </Component>
       <!-- Removes a self-installed BitXR, and an old oxring's registration, entry and shortcut. -->
       <Component Id="OldInstall" Guid="EBED9681-3768-4FB1-BAB5-032086362EF3">
         <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="cleanup" Type="integer" Value="1" KeyPath="yes" />
@@ -128,6 +116,7 @@
         <RemoveFile Id="OldExe" Name="BitXR.exe" On="install" />
         <RemoveFile Id="OldDll" Property="OLDLAYERDIR" Name="bitxr.dll" On="install" />
         <RemoveFile Id="OldManifest" Property="OLDLAYERDIR" Name="bitxr.json" On="install" />
+        <RemoveFile Id="OldExample" Property="OLDLAYERDIR" Name="bitxr.ini.example" On="install" />
         <RemoveFolder Id="OldLayerDir" Property="OLDLAYERDIR" On="install" />
         <?ifndef Test ?>
         <RemoveFile Id="OldShortcut" Property="OLDSHORTCUTDIR" Name="BitXR.lnk" On="install" />
@@ -175,7 +164,6 @@
 
     <Feature Id="Main" Title="BitXR" Level="1">
       <ComponentRef Id="App" />
-      <ComponentRef Id="Ini" />
       <ComponentRef Id="Layer" />
       <ComponentRef Id="OldInstall" />
       <?ifndef Test ?>
