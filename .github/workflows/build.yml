@@ -16,11 +16,22 @@ permissions:
 jobs:
   msi:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      BITXR_MSVC: "14.51"  # the C++ tools to build with; the machine comes with a newer version only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Install the C++ tools ${{ env.BITXR_MSVC }}
+        shell: pwsh
+        run: |
+          $dir = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = & "$dir\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $p = Start-Process "$dir\setup.exe" -Wait -PassThru -ArgumentList "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.VC.$env:BITXR_MSVC.x86.x64 --quiet --norestart --nocache"
+          if ($p.ExitCode -notin 0, 3010) { throw "Visual Studio installer: exit code $($p.ExitCode)" }
+          Get-ChildItem "$vs\VC\Tools\MSVC" | Select-Object -ExpandProperty Name
 
       - name: Build the MSI
         shell: cmd
