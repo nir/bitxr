@@ -5,5 +5,11 @@
   <String Id="WelcomeDlgDescription">Soft foveated rendering for DCS World on Meta Quest 3 and other headsets without eye tracking. Up to 20% more FPS without noticeable quality loss. For NVIDIA GPUs.
 
 Click Install to continue. Windows will ask for permission, because BitXR is installed for the whole PC.</String>
+  <!-- After any install that didn't finish, and after "uninstall the older BitXR first". -->
+  <String Id="FatalErrorTitle">{\WixUI_Font_Bigger}BitXR wasn't installed</String>
+  <String Id="FatalErrorDescription1">Nothing was changed on your PC.
+
+If you were asked to uninstall an older BitXR, do that first, then run this installer again.</String>
+  <String Id="FatalErrorDescription2">Click Finish to close this window.</String>
   <String Id="WixUINext">Install</String>
 </WixLocalization>
