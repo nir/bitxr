@@ -1,26 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  BitXR MSI (WiX 3). Per user, no admin rights. Built by `build.bat msi`
+  BitXR MSI (WiX 3). For the whole PC: Windows asks for permission. Built by `build.bat msi`
   (cmake -DBITXR_MSI=ON), which runs:
     candle -arch x64 -dBuildDir=<build folder> -dSourceDir=<repo> -dVersion=<x.y.z>
            -ext WixUIExtension -ext WixUtilExtension installer\bitxr.wxs
     light -ext WixUIExtension -ext WixUtilExtension -cultures:en-us -loc installer\bitxr.wxl ...
   The build folder holds bitxr.dll, bitxr.json and BitXR.exe built with
-  BITXR_MSI=ON (no embedded layer; the app leaves installing to this MSI).
+  BITXR_MSI=ON (it only edits the settings files).
 
-  Installs the same files as the self-installing BitXR.exe, in the same place:
-    %LOCALAPPDATA%\BitXR\BitXR.exe, layer\bitxr.dll and bitxr.json,
-    bitxr.ini (replaced by the new defaults on every install; kept on uninstall),
-  the OpenXR implicit layer value, a BitXR Start menu shortcut, and its own
-  Apps & features entry. HKCU\Software\BitXR marks the install, so the app
-  (either variant) shows "Installed by the BitXR MSI installer" and doesn't
-  install or uninstall itself.
+  Installs:
+    Program Files\BitXR\BitXR.exe, layer\bitxr.dll and bitxr.json,
+    the OpenXR implicit layer value, in HKLM,
+    a BitXR Start menu shortcut and an Apps & features entry,
+    %LOCALAPPDATA%\BitXR\bitxr.ini of the user who installs, only when there is
+    none: an existing one, and the keyboard and push-to-talk settings next to it,
+    stay as they are, on uninstall too.
+  HKLM\Software\BitXR marks the install, so a self-installing BitXR.exe doesn't
+  install a second one.
 
-  Taking over a self-installed BitXR: its files are overwritten (REINSTALLMODE
-  e: same version too), its Apps & features entry is removed, and its shortcut
-  is replaced. An old oxring install's registration, entry and shortcut go too.
+  The layer must not be registered twice, for the user and for the PC, so what
+  an earlier BitXR installed for the user goes:
+  - A self-installed BitXR (or old oxring): its registration, files, shortcut and
+    Apps & features entry (component OldInstall).
+  - A BitXR MSI up to 0.6.8, which was per user. Windows Installer doesn't upgrade
+    from per user to per machine, so custom_action.cpp uninstalls it first. That
+    needs this installer's window; a silent install (/qn) asks to uninstall it.
 
-  -dTest=1: scratch registry keys, %LOCALAPPDATA%\bitxr-msi-test, no
+  -dTest=1: scratch registry keys, folders named bitxr-msi-test, no
   shortcut, hidden from Apps & features.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
@@ -28,24 +34,52 @@
   <?define LayerKey = "Software\bitxr-ui-test\Implicit" ?>
   <?define AppKey = "Software\bitxr-ui-test\msi" ?>
   <?define UninstallKey = "Software\bitxr-ui-test\Uninstall" ?>
-  <!-- A folder of its own, so that a test install or uninstall never touches a real one. -->
+  <!-- Its own, so that a test never finds and uninstalls the real BitXR. -->
+  <?define UpgradeCode = "5B0E7A0B-6B5E-4C0D-9C59-2C7F4B6A1D37" ?>
+  <!-- Folders of its own, so that a test install or uninstall never touches a real one. -->
   <?define InstallFolder = "bitxr-msi-test" ?>
   <?else ?>
   <?define InstallFolder = "BitXR" ?>
   <?define LayerKey = "Software\Khronos\OpenXR\1\ApiLayers\Implicit" ?>
   <?define AppKey = "Software\BitXR" ?>
   <?define UninstallKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall" ?>
+  <?define UpgradeCode = "1749C719-D7D6-46A6-BFEF-B2FD3D308AA5" ?>
   <?endif ?>
 
   <Product Id="*" Name="BitXR" Language="1033" Version="$(var.Version)" Manufacturer="Nir Aides"
-           UpgradeCode="1749C719-D7D6-46A6-BFEF-B2FD3D308AA5">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+           UpgradeCode="$(var.UpgradeCode)">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
              Platform="x64" Description="BitXR: foveated rendering for DCS in VR" Manufacturer="Nir Aides" />
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of BitXR is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <!-- Overwrite files of equal version too: a self-installed BitXR of the same version. -->
+    <!-- Overwrite files of equal version too: another build of the same version. -->
     <Property Id="REINSTALLMODE" Value="emus" />
+
+    <!-- "app" in HKCU: an MSI up to 0.6.8, installed for this user only. -->
+    <Property Id="PERUSERBITXR" Secure="yes">
+      <RegistrySearch Id="PerUserBitXR" Root="HKCU" Key="$(var.AppKey)" Name="app" Type="raw" />
+    </Property>
+    <Condition Message="An earlier BitXR is installed for your Windows user only. Uninstall it first, or run this installer with its window. Your settings stay.">
+      Installed OR NOT PERUSERBITXR OR UILevel &gt;= 5
+    </Condition>
+    <Binary Id="BitXRCA" SourceFile="$(var.BuildDir)\bitxr_ca.dll" />
+    <CustomAction Id="RemovePerUserBitXR" BinaryKey="BitXRCA" DllEntry="RemovePerUserBitXR" Execute="immediate"
+                  Return="check" />
+    <InstallUISequence>
+      <Custom Action="RemovePerUserBitXR" Before="ExecuteAction">NOT Installed</Custom>
+    </InstallUISequence>
+
+    <!-- The user's settings file, if there is one. -->
+    <Property Id="HAVEINI" Secure="yes">
+      <DirectorySearch Id="IniDir" Path="[LocalAppDataFolder]$(var.InstallFolder)" Depth="0">
+        <FileSearch Id="IniFile" Name="bitxr.ini" />
+      </DirectorySearch>
+    </Property>
+
+    <!-- Where a self-installed BitXR is. -->
+    <SetProperty Id="OLDLAYERDIR" Value="[LocalAppDataFolder]$(var.InstallFolder)\layer\" Before="CostInitialize" />
+    <SetProperty Id="OLDSHORTCUTDIR" Value="[AppDataFolder]Microsoft\Windows\Start Menu\Programs\" Before="CostInitialize" />
 
     <Icon Id="bitxr.ico" SourceFile="$(var.SourceDir)\src\ui\bitxr.ico" />
     <Property Id="ARPPRODUCTICON" Value="bitxr.ico" />
@@ -57,53 +91,63 @@
     <?endif ?>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="LocalAppDataFolder">
+      <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLDIR" Name="$(var.InstallFolder)">
           <Directory Id="LAYERDIR" Name="layer" />
         </Directory>
       </Directory>
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="DATADIR" Name="$(var.InstallFolder)" />
+      </Directory>
       <Directory Id="ProgramMenuFolder" />
     </Directory>
 
-    <!-- Per-user components need a registry key path (ICE38). -->
     <DirectoryRef Id="INSTALLDIR">
-      <Component Id="App" Guid="D7BC7266-3F70-4D2D-9506-5A6993E4B5D2">
-        <File Id="BitXR.exe" Name="BitXR.exe" Source="$(var.BuildDir)\BitXR.exe" />
-        <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="app" Type="integer" Value="1" KeyPath="yes" />
-        <!-- A self-installed BitXR's Apps & features entry, and an old oxring one. -->
-        <RemoveRegistryKey Root="HKCU" Key="$(var.UninstallKey)\BitXR" Action="removeOnInstall" />
-        <RemoveRegistryKey Root="HKCU" Key="$(var.UninstallKey)\oxring" Action="removeOnInstall" />
-        <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
-      </Component>
-      <!-- The settings file, kept on uninstall. For now every install replaces it with the new
-           defaults (an old file keeps old defaults written out); the old one goes first, since
-           Windows Installer never overwrites an unversioned file that was changed. It is set aside as
-           bitxr.ini.old, from which BitXR carries a few settings over (config.cpp, carryAfterMsi). -->
-      <Component Id="Ini" Guid="BA6A699F-856E-43DB-B769-782AC358513D" Permanent="yes">
-        <CopyFile Id="OldIni" SourceProperty="INSTALLDIR" SourceName="bitxr.ini" DestinationProperty="INSTALLDIR"
-                  DestinationName="bitxr.ini.old" Delete="yes" />
-        <File Id="bitxr.ini" Name="bitxr.ini" Source="$(var.SourceDir)\bitxr.ini.example" />
-        <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="ini" Type="integer" Value="1" KeyPath="yes" />
+      <Component Id="App" Guid="9CC65367-31EC-40B1-842F-FF2F29D6339F">
+        <File Id="BitXR.exe" Name="BitXR.exe" Source="$(var.BuildDir)\BitXR.exe" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="$(var.AppKey)" Name="app" Type="integer" Value="1" />
+        <!-- A self-installed BitXR for the PC: same files, shortcut and registration; its Apps & features entry goes. -->
+        <RemoveRegistryKey Root="HKLM" Key="$(var.UninstallKey)\BitXR" Action="removeOnInstall" />
       </Component>
     </DirectoryRef>
     <DirectoryRef Id="LAYERDIR">
-      <Component Id="Layer" Guid="C54C5661-1B8A-4A28-915F-5372C78387F3">
-        <File Id="bitxr.dll" Name="bitxr.dll" Source="$(var.BuildDir)\bitxr.dll" />
+      <Component Id="Layer" Guid="D3AE458D-F19C-423A-B923-994FEC86C3A0">
+        <File Id="bitxr.dll" Name="bitxr.dll" Source="$(var.BuildDir)\bitxr.dll" KeyPath="yes" />
         <File Id="bitxr.json" Name="bitxr.json" Source="$(var.BuildDir)\bitxr.json" />
-        <!-- Registers the OpenXR implicit API layer for this user (0 = enabled). -->
-        <RegistryValue Root="HKCU" Key="$(var.LayerKey)" Name="[LAYERDIR]bitxr.json" Type="integer" Value="0" />
-        <!-- An old oxring install's registration. -->
+        <!-- Registers the OpenXR implicit API layer for the PC (0 = enabled). -->
+        <RegistryValue Root="HKLM" Key="$(var.LayerKey)" Name="[LAYERDIR]bitxr.json" Type="integer" Value="0" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- What is the user's. Components in a user's folders need a registry key path (ICE38). -->
+    <DirectoryRef Id="DATADIR">
+      <!-- The settings file, only when the user has none, and kept on uninstall. -->
+      <Component Id="Ini" Guid="6E0C1B5D-0C0B-4C0E-8B0B-6A6C2F0C9E54" Permanent="yes">
+        <Condition>NOT HAVEINI</Condition>
+        <File Id="bitxr.ini" Name="bitxr.ini" Source="$(var.SourceDir)\bitxr.ini.example" />
+        <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="ini" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <!-- Removes a self-installed BitXR, and an old oxring's registration, entry and shortcut. -->
+      <Component Id="OldInstall" Guid="EBED9681-3768-4FB1-BAB5-032086362EF3">
+        <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="cleanup" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveRegistryValue Root="HKCU" Key="$(var.LayerKey)" Name="[OLDLAYERDIR]bitxr.json" />
         <RemoveRegistryValue Root="HKCU" Key="$(var.LayerKey)" Name="[LocalAppDataFolder]oxring\layer\oxring.json" />
-        <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="layer" Type="integer" Value="1" KeyPath="yes" />
-        <RemoveFolder Id="RemoveLayerDir" On="uninstall" />
+        <RemoveRegistryKey Root="HKCU" Key="$(var.UninstallKey)\BitXR" Action="removeOnInstall" />
+        <RemoveRegistryKey Root="HKCU" Key="$(var.UninstallKey)\oxring" Action="removeOnInstall" />
+        <RemoveFile Id="OldExe" Name="BitXR.exe" On="install" />
+        <RemoveFile Id="OldDll" Property="OLDLAYERDIR" Name="bitxr.dll" On="install" />
+        <RemoveFile Id="OldManifest" Property="OLDLAYERDIR" Name="bitxr.json" On="install" />
+        <RemoveFolder Id="OldLayerDir" Property="OLDLAYERDIR" On="install" />
+        <?ifndef Test ?>
+        <RemoveFile Id="OldShortcut" Property="OLDSHORTCUTDIR" Name="BitXR.lnk" On="install" />
+        <RemoveFile Id="OxringShortcut" Property="OLDSHORTCUTDIR" Name="oxring.lnk" On="install" />
+        <?endif ?>
+        <RemoveFolder Id="RemoveDataDir" On="uninstall" />
       </Component>
     </DirectoryRef>
     <?ifndef Test ?>
     <DirectoryRef Id="ProgramMenuFolder">
-      <Component Id="Shortcut" Guid="220C45CF-4AC7-4DD4-AF0A-0FCB0EC47F98">
-        <!-- A self-installed BitXR's shortcut (same name) and an old oxring one. -->
-        <RemoveFile Id="OldShortcut" Name="BitXR.lnk" On="install" />
-        <RemoveFile Id="OxringShortcut" Name="oxring.lnk" On="install" />
+      <Component Id="Shortcut" Guid="6879235A-3A9E-4A88-86C0-49BE1D4242EE">
         <Shortcut Id="StartMenu" Name="BitXR" Description="BitXR settings: foveated rendering for DCS in VR"
                   Target="[INSTALLDIR]BitXR.exe" WorkingDirectory="INSTALLDIR" />
         <RegistryValue Root="HKCU" Key="$(var.AppKey)" Name="shortcut" Type="integer" Value="1" KeyPath="yes" />
@@ -142,6 +186,7 @@
       <ComponentRef Id="App" />
       <ComponentRef Id="Ini" />
       <ComponentRef Id="Layer" />
+      <ComponentRef Id="OldInstall" />
       <?ifndef Test ?>
       <ComponentRef Id="Shortcut" />
       <?endif ?>

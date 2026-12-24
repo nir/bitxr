@@ -4,6 +4,6 @@
   <String Id="WelcomeDlgTitle">{\WixUI_Font_Bigger}Install BitXR</String>
   <String Id="WelcomeDlgDescription">Soft foveated rendering for DCS World on Meta Quest 3 and other headsets without eye tracking. Up to 20% more FPS without noticeable quality loss. For NVIDIA GPUs.
 
-Click Install to continue.</String>
+Click Install to continue. Windows will ask for permission, because BitXR is installed for the whole PC.</String>
   <String Id="WixUINext">Install</String>
 </WixLocalization>
