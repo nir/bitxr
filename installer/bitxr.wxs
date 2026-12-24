@@ -59,7 +59,7 @@
     <Property Id="PERUSERBITXR" Secure="yes">
       <RegistrySearch Id="PerUserBitXR" Root="HKCU" Key="$(var.AppKey)" Name="app" Type="raw" />
     </Property>
-    <Condition Message="An older version of BitXR is installed. Please uninstall it first:&#13;&#10;&#13;&#10;1. Open Windows Settings, Apps, Installed apps.&#13;&#10;2. Find BitXR and choose Uninstall.&#13;&#10;3. Run this installer again.&#13;&#10;&#13;&#10;Your settings will be kept.">
+    <Condition Message="Please uninstall the older BitXR first:&#13;&#10;1. Open Windows Settings, Apps, Installed apps.&#13;&#10;2. Find BitXR and choose Uninstall.&#13;&#10;3. Run this installer again.&#13;&#10;Your settings will be kept.">
       Installed OR NOT PERUSERBITXR
     </Condition>
 
