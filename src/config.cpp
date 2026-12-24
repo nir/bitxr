@@ -292,7 +292,6 @@ Config loadConfig() {
         if (!name.empty()) cfg.pttAircraft[name] = readString(pttFile, line.c_str(), "0", L"ptt.aircraft") != "0";
     }
 
-    cfg.layerOn = readString(file, L"layer", "1") != "0";
     cfg.apps.clear();
     std::string apps = readString(file, L"apps", "DCS");
     size_t start = 0;
@@ -438,7 +437,6 @@ void ConfigWatcher::run() {
 }
 
 bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName) {
-    if (!cfg.layerOn) return false;
     std::string exe = lower(exeName), app = lower(appName);
     for (const auto& pattern : cfg.apps) {
         if (pattern == "*") return true;

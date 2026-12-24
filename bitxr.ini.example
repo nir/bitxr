@@ -1,10 +1,7 @@
 ; BitXR settings: %LOCALAPPDATA%\BitXR\bitxr.ini (the settings app creates it).
-; Everything except layer and apps applies live when you save.
+; Everything except apps applies live when you save.
 
 [bitxr]
-; 0 = BitXR does nothing: DCS runs as if it weren't installed. Read when DCS starts.
-layer=1
-
 ; Comma-separated, case-insensitive substrings matched against the exe name
 ; (e.g. DCS.exe) and the OpenXR application name. Use * for every app.
 apps=DCS

@@ -3,12 +3,12 @@
 // Everything goes through the same files the layer uses:
 //  - bitxr.ini: written in place (only the keys changed here), which the
 //    layer picks up live;
-//  - the layer's registry entry (HKLM implicit API layer): read, and written
-//    only when installing or uninstalling (install.h);
+//  - the layer's registry entry (HKCU or HKLM implicit API layer): only its enabled
+//    flag is flipped, it is never added or removed;
 //  - bitxr.log: read to show whether DCS runs with the layer right now.
 //
 // Test overrides: BITXR_CONFIG (ini path), BITXR_LOG (log path),
-// and install.h's. Command line:
+// BITXR_UI_REGKEY (registry key under HKCU). Command line:
 //   bitxr_ui.exe [--page home|geometry|view|ssao|ptt|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
 
 #include <windows.h>
@@ -614,6 +614,7 @@ struct App {
     double lastWrite = 0;
     LayerReg reg;
     InstallState inst;
+    bool deleteSelf = false;  // uninstalled from the installed copy: its exe goes when the app closes
     bool dcs = false;
     LogState log;
     double lastPoll = -10;
@@ -765,7 +766,7 @@ void poll(App& a) {
         loadFromDisk(a);
     }
     LayerReg reg = readLayerReg();
-    if (reg.found != a.reg.found || reg.valueName != a.reg.valueName || msiInstalled() != a.inst.msi)
+    if (reg.found != a.reg.found || reg.valueName != a.reg.valueName || (msiInstalled() || reg.pc) != a.inst.msi)
         a.inst = checkInstall(reg);
     a.reg = reg;
     a.dcs = dcsRunning();
@@ -842,6 +843,7 @@ void showError(const wchar_t* what, const std::string& err) {
 
 void runInstall(App& a, InstallMode mode) {
     std::string err = installLayer();
+    if (err.empty()) loadFromDisk(a);  // install replaced bitxr.ini
     a.reg = readLayerReg();
     a.inst = checkInstall(a.reg);
     if (!err.empty())
@@ -859,16 +861,14 @@ bool confirmUninstall(HWND owner) {
 
 void runUninstall(App& a) {
     if (!confirmUninstall(GetActiveWindow())) return;
-    bool selfMoved = false;
-    std::string err = uninstallLayer(&selfMoved);
+    bool selfDelete = false;
+    std::string err = uninstallLayer(&selfDelete);
     a.reg = readLayerReg();
     a.inst = checkInstall(a.reg);
     if (!err.empty())
         showError(L"Couldn't uninstall BitXR.", err);
-    else if (selfMoved) {  // this was the installed copy: its file is gone
-        MessageBoxW(GetActiveWindow(), L"BitXR was uninstalled. Your settings file stays.", L"BitXR", MB_ICONINFORMATION);
-        PostQuitMessage(0);
-    }
+    else if (selfDelete)
+        a.deleteSelf = true;  // from the installed copy, the app stays open; its own file goes when it closes, unless BitXR is installed again by then
 }
 #endif
 
@@ -894,7 +894,12 @@ void pageHome(App& a, float width) {
         // The MSI installs, updates and uninstalls; the app only says so.
         char title[96];
         const char* desc;
-        if (!a.reg.found) {
+        if (!kMsiBuild) {
+            const std::string& iv = a.inst.installedVersion;
+            snprintf(title, sizeof(title), iv.empty() ? "Installed by the MSI installer" : "Version %s is installed by the MSI installer", iv.c_str());
+            desc = "To install, update or uninstall BitXR with this app, first uninstall that version in Windows Settings, "
+                   "Apps, Installed apps. Your settings stay.";
+        } else if (!a.reg.found) {
             snprintf(title, sizeof(title), "Not installed");
             desc = "Run the BitXR MSI installer to install the layer and this app.";
         } else {
@@ -910,8 +915,8 @@ void pageHome(App& a, float width) {
         const RowButton install[] = {{"Install", true}};
         const char* desc = !a.inst.canInstall ? "This build of the app doesn't include the layer."
                            : a.dcs            ? "Close DCS first."
-                                              : "Copies BitXR to Program Files, registers it with OpenXR and adds it to "
-                                                "the Start menu. Windows will ask for your permission.";
+                                              : "Copies the layer to your user folder, registers it with OpenXR and adds "
+                                                "BitXR to the Start menu. No admin rights needed.";
         if (buttonRow("##install", "Install the BitXR OpenXR layer", desc, install, 1, a.inst.canInstall && !a.dcs,
                       inner) == 0)
             runInstall(a, kInstall);
@@ -926,11 +931,6 @@ void pageHome(App& a, float width) {
                      "oxring is now called BitXR. Update replaces the installed oxring %s with BitXR %s and keeps "
                      "your settings.",
                      iv.c_str(), BITXR_VERSION);
-        } else if (update && a.reg.perUser) {
-            snprintf(title, sizeof(title), "Update to BitXR %s", BITXR_VERSION);
-            snprintf(desc, sizeof(desc),
-                     "BitXR now installs in Program Files, for the whole PC. Update replaces your current version and keeps "
-                     "your settings. Windows will ask for your permission.");
         } else if (update && a.inst.newer) {
             snprintf(title, sizeof(title), "Install the newer layer");
             snprintf(desc, sizeof(desc),
@@ -994,16 +994,15 @@ void pageHome(App& a, float width) {
         x -= w1 + S(8);
         badge(ImVec2(x, start.y + S(2)), b1, a.reg.enabled ? kPeach : kGrey, a.reg.enabled ? white : kGreyText, w1);
     }
-    if (a.reg.found && !a.reg.perUser) {  // an earlier BitXR's layer doesn't read the setting: update first
+    if (a.reg.found) {
         divider(inner);
         ImGui::Dummy(ImVec2(0, S(2)));
         if (switchRow("##layer", "Enable the BitXR OpenXR layer",
-                      a.reg.regOff ? "Another program turned BitXR off in Windows' list of OpenXR layers. Turn it on there."
-                                   : "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts.",
-                      a.reg.enabled, !a.reg.regOff, inner)) {
-            setLayerEnabled(!a.reg.enabled);
-            a.reg = readLayerReg();
-            a.iniTime = settingsTime();
+                      a.reg.pc ? "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts. "
+                                 "Windows will ask for your permission."
+                               : "DCS loads OpenXR layers when it starts, so this takes effect the next time DCS starts.",
+                      a.reg.enabled, true, inner)) {
+            if (setLayerEnabled(a.reg, !a.reg.enabled)) a.reg = readLayerReg();
         }
     }
     endCard(c);
@@ -2399,21 +2398,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // The layer's switch in HKLM, started as administrator by the app itself (setLayerEnabled).
+    for (int i = 1; i + 1 < argc; i++)
+        if (!wcscmp(argv[i], L"--set-layer")) return setPcLayer(!wcscmp(argv[i + 1], L"1"));
 #ifndef BITXR_MSI
-    // The PC's part of installing, started as administrator by the app itself (install.h).
-    for (int i = 1; i < argc; i++) {
-        if (!wcscmp(argv[i], L"--machine-install")) return machineInstall();
-        if (!wcscmp(argv[i], L"--machine-uninstall")) return machineUninstall();
-    }
     // From Apps & features: --uninstall, with a confirmation, and no window.
     // (The MSI variant is uninstalled by Windows Installer instead.)
     for (int i = 1; i < argc; i++)
         if (!wcscmp(argv[i], L"--uninstall")) {
             if (!confirmUninstall(nullptr)) return 0;
-            bool selfMoved = false;
-            std::string err = uninstallLayer(&selfMoved);
+            bool selfDelete = false;
+            std::string err = uninstallLayer(&selfDelete);
             std::wstring msg = err.empty() ? L"BitXR was uninstalled." : std::wstring(err.begin(), err.end());
             MessageBoxW(nullptr, msg.c_str(), L"BitXR", err.empty() ? MB_ICONINFORMATION : MB_ICONERROR);
+            if (selfDelete) removeSelf();
             return err.empty() ? 0 : 1;
         }
 #endif
@@ -2579,6 +2577,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         g_swap->Present(1, 0);
     }
     if (app.pending) writeIni(app);
+#ifndef BITXR_MSI
+    if (app.deleteSelf && !checkInstall(readLayerReg()).installed) removeSelf();
+#endif
 
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();

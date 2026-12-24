@@ -172,11 +172,6 @@ if(BITXR_MSI)
   set(WIX_HINTS "$ENV{WIX}bin" "C:/Program Files (x86)/WiX Toolset v3.14/bin")
   find_program(WIX_CANDLE candle HINTS ${WIX_HINTS} REQUIRED)
   find_program(WIX_LIGHT light HINTS ${WIX_HINTS} REQUIRED)
-  # The MSI's custom action; static runtime, since it runs from Windows Installer's temp folder.
-  add_library(bitxr_ca SHARED installer/custom_action.cpp installer/custom_action.def)
-  target_compile_definitions(bitxr_ca PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
-  set_target_properties(bitxr_ca PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
-  target_link_libraries(bitxr_ca PRIVATE msi)
   set(MSI_OUT ${CMAKE_CURRENT_BINARY_DIR}/BitXR-${PROJECT_VERSION}.msi)
   set(WXS ${CMAKE_CURRENT_SOURCE_DIR}/installer/bitxr.wxs)
   set(WXL ${CMAKE_CURRENT_SOURCE_DIR}/installer/bitxr.wxl)
@@ -186,7 +181,7 @@ if(BITXR_MSI)
             -ext WixUIExtension -ext WixUtilExtension ${WXS} -o ${CMAKE_CURRENT_BINARY_DIR}/bitxr.wixobj
     COMMAND ${WIX_LIGHT} -nologo -ext WixUIExtension -ext WixUtilExtension -cultures:en-us -loc ${WXL}
             -spdb ${CMAKE_CURRENT_BINARY_DIR}/bitxr.wixobj -o ${MSI_OUT}
-    DEPENDS bitxr bitxr_ui bitxr_ca ${WXS} ${WXL} ${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example
+    DEPENDS bitxr bitxr_ui ${WXS} ${WXL} ${CMAKE_CURRENT_SOURCE_DIR}/bitxr.ini.example
             ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/bitxr.ico ${CMAKE_CURRENT_BINARY_DIR}/bitxr.json
     COMMENT "WiX: BitXR-${PROJECT_VERSION}.msi"
     VERBATIM)

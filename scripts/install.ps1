@@ -1,14 +1,14 @@
-# Installs the BitXR OpenXR layer for the whole PC. Run it as administrator.
+# Installs the BitXR OpenXR layer for the current user.
 #
-# Copies build\bitxr.dll + bitxr.json to Program Files\BitXR\layer, seeds
+# Copies build\bitxr.dll + bitxr.json to %LOCALAPPDATA%\BitXR\layer, seeds
 # %LOCALAPPDATA%\BitXR\bitxr.ini from the example if it does not exist, and
-# registers the manifest as an implicit API layer under HKLM.
+# registers the manifest as an implicit API layer under HKCU (no admin needed).
 # Run uninstall.ps1 to remove the registration.
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build'
-$dest = Join-Path $env:ProgramFiles 'BitXR\layer'
+$dest = Join-Path $env:LOCALAPPDATA 'BitXR\layer'
 
 foreach ($f in 'bitxr.dll', 'bitxr.json') {
     if (-not (Test-Path (Join-Path $build $f))) { throw "Missing $build\$f - run build.bat first." }
@@ -25,7 +25,7 @@ if (-not (Test-Path $ini)) {
 }
 
 $manifest = Join-Path $dest 'bitxr.json'
-$key = 'HKLM:\Software\Khronos\OpenXR\1\ApiLayers\Implicit'
+$key = 'HKCU:\Software\Khronos\OpenXR\1\ApiLayers\Implicit'
 New-Item -Path $key -Force | Out-Null
 New-ItemProperty -Path $key -Name $manifest -PropertyType DWord -Value 0 -Force | Out-Null
 

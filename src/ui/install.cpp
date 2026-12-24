@@ -30,54 +30,24 @@ std::wstring env(const wchar_t* name) {
 bool sandboxed() { return !env(L"BITXR_UI_SANDBOX").empty(); }
 
 #ifndef BITXR_MSI
-// The whole PC's things, or an earlier BitXR's for the user.
-enum Scope { kPc, kUser };
-
-HKEY root(Scope s) { return s == kPc && !sandboxed() && env(L"BITXR_UI_REGKEY").empty() ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER; }
-
-std::wstring uninstallKey(Scope s, const wchar_t* name = L"BitXR") {
-    return std::wstring(!sandboxed() ? L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
-                        : s == kPc   ? L"Software\\bitxr-ui-test\\Uninstall-pc\\"
-                                     : L"Software\\bitxr-ui-test\\Uninstall\\") +
+std::wstring uninstallKey(const wchar_t* name = L"BitXR") {
+    return std::wstring(sandboxed() ? L"Software\\bitxr-ui-test\\Uninstall\\"
+                                    : L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\") +
            name;
 }
-#else
-enum Scope { kPc, kUser };
-HKEY root(Scope s) { return s == kPc && !sandboxed() && env(L"BITXR_UI_REGKEY").empty() ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER; }
+
+std::wstring layerDir() { return installDir() + L"\\layer"; }
 #endif
-
-// The OpenXR implicit layers key, under root(s).
-std::wstring layersKey(Scope s) {
-    const std::wstring k = env(L"BITXR_UI_REGKEY");
-    if (!k.empty()) return s == kPc ? k + L"-pc" : k;
-    return sandboxed() ? s == kPc ? L"Software\\bitxr-ui-test\\Implicit-pc" : L"Software\\bitxr-ui-test\\Implicit"
-                       : L"Software\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit";
-}
-
-// Program Files\BitXR, or where BitXR up to 0.6.8 was: %LOCALAPPDATA%\BitXR,
-// which still has the settings and the log.
-std::wstring installDir(Scope s) {
-    const std::wstring box = env(L"BITXR_UI_SANDBOX");
-    if (s == kUser) return box.empty() ? dataDir() : box;
-    if (!box.empty()) return box + L"\\pc";
-    PWSTR p = nullptr;
-    std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &p))) dir = std::wstring(p) + L"\\BitXR";
-    CoTaskMemFree(p);
-    return dir;
-}
-std::wstring installedExe(Scope s = kPc) { return installDir(s) + L"\\BitXR.exe"; }
+std::wstring installedExe() { return installDir() + L"\\BitXR.exe"; }
 
 std::wstring parentDir(const std::wstring& path);
 
 #ifndef BITXR_MSI
-std::wstring layerDir(Scope s = kPc) { return installDir(s) + L"\\layer"; }
-
-std::wstring startMenuLink(Scope s, const wchar_t* name = L"BitXR") {
-    if (sandboxed()) return installDir(s) + L"\\StartMenu\\" + name + L".lnk";
+std::wstring startMenuLink(const wchar_t* name = L"BitXR") {
+    if (sandboxed()) return installDir() + L"\\StartMenu\\" + name + L".lnk";
     PWSTR p = nullptr;
     std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(s == kPc ? FOLDERID_CommonPrograms : FOLDERID_Programs, 0, nullptr, &p))) dir = p;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &p))) dir = p;
     CoTaskMemFree(p);
     return dir.empty() ? std::wstring() : dir + L"\\" + name + L".lnk";
 }
@@ -89,7 +59,7 @@ std::wstring startMenuLink(Scope s, const wchar_t* name = L"BitXR") {
 std::wstring legacyDir() {
     std::wstring s = env(L"BITXR_UI_LEGACY_DIR");
     if (!s.empty()) return s;
-    if (sandboxed()) return installDir(kUser) + L"\\oxring-legacy";
+    if (sandboxed()) return installDir() + L"\\oxring-legacy";
     return parentDir(dataDir()) + L"\\oxring";
 }
 #endif
@@ -246,7 +216,7 @@ bool createShortcut(const std::wstring& link, const std::wstring& target) {
 
 bool writeUninstallEntry(DWORD sizeKb) {
     HKEY k;
-    if (RegCreateKeyExW(root(kPc), uninstallKey(kPc).c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) !=
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, uninstallKey().c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) !=
         ERROR_SUCCESS)
         return false;
     const std::wstring exe = installedExe();
@@ -258,7 +228,7 @@ bool writeUninstallEntry(DWORD sizeKb) {
         return RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
     };
     bool ok = str(L"DisplayName", L"BitXR") && str(L"DisplayVersion", widen(BITXR_VERSION)) &&
-              str(L"DisplayIcon", exe) && str(L"InstallLocation", installDir(kPc)) &&
+              str(L"DisplayIcon", exe) && str(L"InstallLocation", installDir()) &&
               str(L"UninstallString", L"\"" + exe + L"\" --uninstall") && dword(L"NoModify", 1) &&
               dword(L"NoRepair", 1) && dword(L"EstimatedSize", sizeKb);
     RegCloseKey(k);
@@ -266,9 +236,9 @@ bool writeUninstallEntry(DWORD sizeKb) {
 }
 
 // Deletes every BitXR (and old oxring) manifest value in the OpenXR key except keep.
-bool removeLayerValues(Scope s, const std::wstring& keep) {
+bool removeLayerValues(const std::wstring& keep) {
     HKEY k;
-    LONG r = RegOpenKeyExW(root(s), layersKey(s).c_str(), 0, KEY_READ | KEY_SET_VALUE, &k);
+    LONG r = RegOpenKeyExW(HKEY_CURRENT_USER, regKeyPath().c_str(), 0, KEY_READ | KEY_SET_VALUE, &k);
     if (r == ERROR_FILE_NOT_FOUND) return true;
     if (r != ERROR_SUCCESS) return false;
     std::vector<std::wstring> names;
@@ -289,8 +259,8 @@ bool removeLayerValues(Scope s, const std::wstring& keep) {
 // features entry. Keeps oxring.ini and the log. Files in use (a running old
 // app) are moved aside and go with the next cleanup.
 void removeLegacy() {
-    RegDeleteKeyW(root(kUser), uninstallKey(kUser, L"oxring").c_str());
-    const std::wstring link = startMenuLink(kUser, L"oxring");
+    RegDeleteKeyW(HKEY_CURRENT_USER, uninstallKey(L"oxring").c_str());
+    const std::wstring link = startMenuLink(L"oxring");
     if (!link.empty()) DeleteFileW(link.c_str());
     const std::wstring dir = legacyDir(), layer = dir + L"\\layer";
     if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) return;
@@ -305,46 +275,92 @@ void removeLegacy() {
 
 }  // namespace
 
+std::wstring installDir() {
+    std::wstring s = env(L"BITXR_UI_SANDBOX");
+    return s.empty() ? dataDir() : s;
+}
+
 bool msiInstalled() {
-    // "app", not just the key: an uninstalled MSI may leave the key.
+    // "app", not just the key: uninstalling the MSI keeps bitxr.ini, and with it
+    // the key and its "ini" value.
     const std::wstring key = sandboxed() ? L"Software\\bitxr-ui-test\\msi" : L"Software\\BitXR";
-    for (HKEY r : {root(kPc), root(kUser)})
-        if (RegGetValueW(r, key.c_str(), L"app", RRF_RT_REG_DWORD, nullptr, nullptr, nullptr) == ERROR_SUCCESS)
+    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER})
+        if (!(sandboxed() && root == HKEY_LOCAL_MACHINE) &&
+            RegGetValueW(root, key.c_str(), L"app", RRF_RT_REG_DWORD, nullptr, nullptr, nullptr) == ERROR_SUCCESS)
             return true;
     return false;
 }
 
-LayerReg readLayerReg() {
+std::wstring regKeyPath() {
+    std::wstring k = env(L"BITXR_UI_REGKEY");
+    return k.empty() ? L"Software\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit" : k;
+}
+
+// The OpenXR implicit layers key: the whole PC's, or the user's.
+static LONG openLayersKey(bool pc, REGSAM access, HKEY* k) {
+    const bool test = !env(L"BITXR_UI_REGKEY").empty();
+    return RegOpenKeyExW(pc && !test ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER,
+                         (regKeyPath() + (pc && test ? L"-pc" : L"")).c_str(), 0, access, k);
+}
+
+static LayerReg readLayerReg(bool pc) {
     LayerReg r;
-    for (Scope s : {kPc, kUser}) {
-        HKEY k;
-        if (RegOpenKeyExW(root(s), layersKey(s).c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
-        for (DWORD i = 0;; i++) {
-            wchar_t name[1024];
-            DWORD nameLen = 1024, type = 0, data = 0, dataLen = sizeof(data);
-            const LONG e = RegEnumValueW(k, i, name, &nameLen, nullptr, &type, (BYTE*)&data, &dataLen);
-            if (e == ERROR_MORE_DATA) continue;  // not a layer's DWORD
-            if (e != ERROR_SUCCESS) break;
-            if (type == REG_DWORD && endsWithManifest(name)) {
-                const bool legacy = isLegacyManifest(name);
-                if (r.found && legacy) continue;  // a BitXR registration wins over a leftover oxring one
-                r.found = true;
-                r.perUser = s == kUser;
-                r.regOff = data != 0;  // OpenXR: 0 = enabled
-                r.valueName = name;
-                if (!legacy) break;
-            }
+    r.pc = pc;
+    HKEY k;
+    if (openLayersKey(pc, KEY_READ, &k) != ERROR_SUCCESS) return r;
+    for (DWORD i = 0;; i++) {
+        wchar_t name[1024];
+        DWORD nameLen = 1024, type = 0, data = 0, dataLen = sizeof(data);
+        if (RegEnumValueW(k, i, name, &nameLen, nullptr, &type, (BYTE*)&data, &dataLen) != ERROR_SUCCESS) break;
+        if (type == REG_DWORD && endsWithManifest(name)) {
+            const bool legacy = isLegacyManifest(name);
+            if (r.found && legacy) continue;  // a BitXR registration wins over a leftover oxring one
+            r.found = true;
+            r.enabled = data == 0;  // OpenXR: 0 = enabled
+            r.valueName = name;
+            if (!legacy) break;
         }
-        RegCloseKey(k);
-        if (r.found) break;
     }
-    r.enabled = r.found && !r.regOff &&
-                GetPrivateProfileIntW(L"bitxr", L"layer", 1, configPath().c_str()) != 0;
+    RegCloseKey(k);
     return r;
 }
 
-void setLayerEnabled(bool on) {
-    WritePrivateProfileStringW(L"bitxr", L"layer", on ? L"1" : L"0", configPath().c_str());
+LayerReg readLayerReg() {
+    const LayerReg r = readLayerReg(true);
+    return r.found ? r : readLayerReg(false);
+}
+
+static bool writeLayerValue(const LayerReg& r, bool on) {
+    HKEY k;
+    if (openLayersKey(r.pc, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return false;
+    DWORD v = on ? 0 : 1;
+    bool ok = RegSetValueExW(k, r.valueName.c_str(), 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
+    RegCloseKey(k);
+    return ok;
+}
+
+int setPcLayer(bool on) {
+    const LayerReg r = readLayerReg(true);
+    return r.found && writeLayerValue(r, on) ? 0 : 1;
+}
+
+bool setLayerEnabled(const LayerReg& r, bool on) {
+    if (writeLayerValue(r, on)) return true;
+    if (!r.pc) return false;
+    const std::wstring self = selfPath();
+    SHELLEXECUTEINFOW ei{sizeof(ei)};
+    ei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    ei.hwnd = GetActiveWindow();
+    ei.lpVerb = L"runas";
+    ei.lpFile = self.c_str();
+    ei.lpParameters = on ? L"--set-layer 1" : L"--set-layer 0";
+    ei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&ei) || !ei.hProcess) return false;  // or the user said no
+    WaitForSingleObject(ei.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(ei.hProcess, &code);
+    CloseHandle(ei.hProcess);
+    return code == 0;
 }
 
 bool dcsRunning() {
@@ -369,7 +385,7 @@ InstallState checkInstall(const LayerReg& r) {
 #endif
     s.installed = r.found;
     s.runningInstalled = samePath(selfPath(), installedExe());
-    s.msi = msiInstalled();
+    s.msi = msiInstalled() || r.pc;
     if (!s.installed) return s;
     // The installed layer is the DLL next to the registered manifest.
     s.legacy = isLegacyManifest(r.valueName);
@@ -389,7 +405,7 @@ InstallState checkInstall(const LayerReg& r) {
                         !readFile(dllPath, have) || have != dll || !readFile(r.valueName, have) || have != json;
     s.newer = s.updateAvailable && theirs >= 0 && theirs < ours;
     HKEY k;
-    bool entry = RegOpenKeyExW(root(kPc), uninstallKey(kPc).c_str(), 0, KEY_READ, &k) == ERROR_SUCCESS;
+    bool entry = RegOpenKeyExW(HKEY_CURRENT_USER, uninstallKey().c_str(), 0, KEY_READ, &k) == ERROR_SUCCESS;
     if (entry) RegCloseKey(k);
     s.incomplete = !entry || GetFileAttributesW(installedExe().c_str()) == INVALID_FILE_ATTRIBUTES;
 #endif
@@ -397,174 +413,91 @@ InstallState checkInstall(const LayerReg& r) {
 }
 
 #ifndef BITXR_MSI
-namespace {
+std::string installLayer() {
+    if (msiInstalled() || readLayerReg().pc)
+        return "BitXR was installed with the BitXR MSI installer. Uninstall it in Windows Settings, Apps, first.";
+    if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
+    const std::string dll = payload(kPayloadDll), json = payload(kPayloadManifest), ini = payload(kPayloadIni);
+    if (dll.empty() || json.empty()) return "This build of the app doesn't include the layer.";
+    const LayerReg before = readLayerReg();
+    const bool enable = !before.found || before.enabled;
 
-// Exit codes of the process that does the PC's part.
-enum MachineResult { kDone = 0, kNoFolder = 10, kNoLayerFiles, kNoApp, kNoRegistration, kNoUnregister };
+    const std::wstring dir = layerDir(), manifest = dir + L"\\bitxr.json";
+    if (!makeDirs(dir)) return "Couldn't create the BitXR folder.";
+    deleteLeftovers(dir);
+    deleteLeftovers(installDir());
+    if (!replaceFile(dir + L"\\bitxr.dll", dll) || !replaceFile(manifest, json))
+        return "Couldn't write the layer files. Close any VR apps and try again.";
 
-// Runs the PC's part as administrator: this exe again, after Windows asked the
-// user. Returns an empty string, or what went wrong.
-std::string runMachinePart(bool install) {
-    DWORD code = 0;
-    if (sandboxed()) {
-        code = (DWORD)(install ? machineInstall() : machineUninstall());
-    } else {
-        const std::wstring self = selfPath();
-        SHELLEXECUTEINFOW ei{sizeof(ei)};
-        ei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-        ei.hwnd = GetActiveWindow();
-        ei.lpVerb = L"runas";
-        ei.lpFile = self.c_str();
-        ei.lpParameters = install ? L"--machine-install" : L"--machine-uninstall";
-        ei.nShow = SW_HIDE;
-        if (!ShellExecuteExW(&ei) || !ei.hProcess)
-            return GetLastError() == ERROR_CANCELLED
-                       ? "BitXR is installed for the whole PC, so it needs the permission Windows asked for."
-                       : "Couldn't start as administrator.";
-        WaitForSingleObject(ei.hProcess, INFINITE);
-        if (!GetExitCodeProcess(ei.hProcess, &code)) code = ~0u;
-        CloseHandle(ei.hProcess);
-    }
-    switch (code) {
-        case kDone: return {};
-        case kNoFolder: return "Couldn't create the BitXR folder in Program Files.";
-        case kNoLayerFiles: return "Couldn't write the layer files. Close any VR apps and try again.";
-        case kNoApp: return "Couldn't copy the settings app to the BitXR folder.";
-        case kNoRegistration: return "Couldn't register the layer with OpenXR.";
-        case kNoUnregister: return "Couldn't remove the layer from the OpenXR registry key.";
-        default: return "Something went wrong while running as administrator.";
-    }
+    // The settings file: written from the example only when there is none; an existing one is kept as it is.
+    const std::wstring iniPath = configPath();
+    if (!ini.empty() && GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES && makeDirs(parentDir(iniPath)))
+        writeFile(iniPath, ini);
+
+    // This app, so the Start menu and Apps & features have one to start.
+    std::string self;
+    if (!samePath(selfPath(), installedExe()) &&
+        !(readFile(selfPath(), self) && replaceFile(installedExe(), self)))
+        return "Couldn't copy the settings app to the BitXR folder.";
+
+    // Register the layer; drop registrations of other copies (install.ps1, builds).
+    HKEY k;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, regKeyPath().c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) !=
+        ERROR_SUCCESS)
+        return "Couldn't register the layer with OpenXR.";
+    DWORD v = enable ? 0 : 1;
+    bool ok = RegSetValueExW(k, manifest.c_str(), 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
+    RegCloseKey(k);
+    if (!ok) return "Couldn't register the layer with OpenXR.";
+    removeLayerValues(manifest);  // includes an oxring registration
+    removeLegacy();
+
+    std::string exe;
+    readFile(installedExe(), exe);
+    createShortcut(startMenuLink(), installedExe());
+    writeUninstallEntry(DWORD((dll.size() + exe.size()) / 1024));
+    return {};
 }
 
-// Moves a running exe into the user's Temp folder, to be deleted when Windows
-// restarts: a running exe can't be deleted, but it can be moved within its drive.
-void moveRunningAway(const std::wstring& exe) {
-    wchar_t temp[MAX_PATH], to[MAX_PATH];
-    const DWORD n = GetTempPathW(MAX_PATH, temp);
-    if (n > 0 && n < MAX_PATH) {
-        swprintf(to, MAX_PATH, L"%sBitXR.%llu.old", temp, (unsigned long long)GetTickCount64());
-        if (MoveFileExW(exe.c_str(), to, 0)) {
-            MoveFileExW(to, nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);  // works as administrator only
-            return;
-        }
-    }
-    moveAside(exe);
-}
+std::string uninstallLayer(bool* selfDelete) {
+    *selfDelete = false;
+    if (msiInstalled() || readLayerReg().pc)
+        return "BitXR was installed with the BitXR MSI installer. Uninstall it in Windows Settings, Apps.";
+    if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
+    if (!removeLayerValues(L"")) return "Couldn't remove the layer from the OpenXR registry key.";
+    RegDeleteKeyW(HKEY_CURRENT_USER, uninstallKey().c_str());
+    removeLegacy();
+    const std::wstring link = startMenuLink();
+    if (!link.empty()) DeleteFileW(link.c_str());
+    if (sandboxed()) RemoveDirectoryW(parentDir(link).c_str());
 
-void removeExe(const std::wstring& exe) {
-    if (!DeleteFileW(exe.c_str()) && GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) moveRunningAway(exe);
-}
-
-void removeLayerFiles(Scope s) {
-    const std::wstring dir = layerDir(s);
+    const std::wstring dir = layerDir();
     removeFile(dir + L"\\bitxr.dll");
     removeFile(dir + L"\\bitxr.json");
     deleteLeftovers(dir);
     RemoveDirectoryW(dir.c_str());
-    deleteLeftovers(installDir(s));
-}
+    deleteLeftovers(installDir());
 
-void removeShortcut(Scope s) {
-    const std::wstring link = startMenuLink(s);
-    if (link.empty()) return;
-    DeleteFileW(link.c_str());
-    if (sandboxed()) RemoveDirectoryW(parentDir(link).c_str());
-}
-
-// What BitXR up to 0.6.8 (or oxring) installed for the user. The registration
-// is what matters: two would load the layer twice. The settings and the log stay.
-bool removePerUser() {
-    if (!removeLayerValues(kUser, L"")) return false;
-    RegDeleteKeyW(root(kUser), uninstallKey(kUser).c_str());
-    removeShortcut(kUser);
-    removeLayerFiles(kUser);
-    removeExe(installedExe(kUser));
-    removeLegacy();
-    return true;
-}
-
-}  // namespace
-
-int machineInstall() {
-    const std::string dll = payload(kPayloadDll), json = payload(kPayloadManifest);
-    const std::wstring dir = layerDir(), manifest = dir + L"\\bitxr.json";
-    if (installDir(kPc).empty() || !makeDirs(dir)) return kNoFolder;
-    deleteLeftovers(dir);
-    deleteLeftovers(installDir(kPc));
-    if (dll.empty() || json.empty() || !replaceFile(dir + L"\\bitxr.dll", dll) || !replaceFile(manifest, json))
-        return kNoLayerFiles;
-
-    // This app, so the Start menu and Apps & features have one to start.
-    std::string self;
-    if (!samePath(selfPath(), installedExe()) && !(readFile(selfPath(), self) && replaceFile(installedExe(), self)))
-        return kNoApp;
-
-    // Register the layer, enabled (the app's switch is in the settings); drop registrations of other copies.
-    HKEY k;
-    if (RegCreateKeyExW(root(kPc), layersKey(kPc).c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) !=
-        ERROR_SUCCESS)
-        return kNoRegistration;
-    const DWORD v = 0;
-    const bool ok = RegSetValueExW(k, manifest.c_str(), 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
-    RegCloseKey(k);
-    if (!ok) return kNoRegistration;
-    removeLayerValues(kPc, manifest);
-
-    std::string exe;
-    readFile(installedExe(), exe);
-    createShortcut(startMenuLink(kPc), installedExe());
-    writeUninstallEntry(DWORD((dll.size() + exe.size()) / 1024));
-    return kDone;
-}
-
-int machineUninstall() {
-    if (!removeLayerValues(kPc, L"")) return kNoUnregister;
-    RegDeleteKeyW(root(kPc), uninstallKey(kPc).c_str());
-    removeShortcut(kPc);
-    removeLayerFiles(kPc);
-    removeExe(installedExe());
-    RemoveDirectoryW(installDir(kPc).c_str());
-    return kDone;
-}
-
-std::string installLayer() {
-    if (msiInstalled()) return "BitXR was installed with the BitXR MSI installer. Run a newer MSI installer to update it.";
-    if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
-    if (payload(kPayloadDll).empty() || payload(kPayloadManifest).empty())
-        return "This build of the app doesn't include the layer.";
-    const LayerReg before = readLayerReg();
-    const std::string err = runMachinePart(true);
-    if (!err.empty()) return err;
-
-    // The settings file: written from the example only when there is none; an existing one is kept as it is.
-    const std::string ini = payload(kPayloadIni);
-    const std::wstring iniPath = configPath();
-    if (!ini.empty() && GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES && makeDirs(parentDir(iniPath)))
-        writeFile(iniPath, ini);
-    // Up to 0.6.8 the app's switch was in the registry.
-    if (before.perUser && before.regOff) setLayerEnabled(false);
-    if (!removePerUser())
-        return "BitXR is installed, but the earlier one, for your Windows user, couldn't be removed from the OpenXR "
-               "registry key. Try again.";
+    const std::wstring exe = installedExe();
+    if (samePath(selfPath(), exe))
+        *selfDelete = true;  // the running installed copy: deleted after it exits
+    else
+        removeFile(exe);
     return {};
 }
 
-std::string uninstallLayer(bool* selfMoved) {
-    *selfMoved = false;
-    if (msiInstalled()) return "BitXR was installed with the BitXR MSI installer. Uninstall it from Apps & features.";
-    if (dcsRunning()) return "Close DCS first. It keeps the layer loaded while it runs.";
-    const bool installedCopy = samePath(selfPath(), installedExe()) || samePath(selfPath(), installedExe(kUser));
-    HKEY k;
-    const bool entry = RegOpenKeyExW(root(kPc), uninstallKey(kPc).c_str(), 0, KEY_READ, &k) == ERROR_SUCCESS;
-    if (entry) RegCloseKey(k);
-    const LayerReg reg = readLayerReg();
-    if (entry || (reg.found && !reg.perUser)) {
-        const std::string err = runMachinePart(false);
-        if (!err.empty()) return err;
+void removeSelf() {
+    // A running exe can't be deleted, but it can be renamed: into the user's
+    // Temp folder, which Windows cleans up. Elsewhere (another drive), aside
+    // in place, where the next install deletes it.
+    const std::wstring self = selfPath();
+    wchar_t temp[MAX_PATH], to[MAX_PATH];
+    const DWORD n = GetTempPathW(MAX_PATH, temp);
+    if (n > 0 && n < MAX_PATH) {
+        swprintf(to, MAX_PATH, L"%sBitXR.%llu.old", temp, (unsigned long long)GetTickCount64());
+        if (MoveFileExW(self.c_str(), to, 0)) return;
     }
-    if (!removePerUser()) return "Couldn't remove the layer from the OpenXR registry key.";
-    *selfMoved = installedCopy;
-    return {};
+    moveAside(self);
 }
 #endif
 

@@ -6,7 +6,7 @@
            -ext WixUIExtension -ext WixUtilExtension installer\bitxr.wxs
     light -ext WixUIExtension -ext WixUtilExtension -cultures:en-us -loc installer\bitxr.wxl ...
   The build folder holds bitxr.dll, bitxr.json and BitXR.exe built with
-  BITXR_MSI=ON (it only edits the settings files).
+  BITXR_MSI=ON (no embedded layer; the app leaves installing to this MSI).
 
   Installs:
     Program Files\BitXR\BitXR.exe, layer\bitxr.dll and bitxr.json,
@@ -22,9 +22,8 @@
   an earlier BitXR installed for the user goes:
   - A self-installed BitXR (or old oxring): its registration, files, shortcut and
     Apps & features entry (component OldInstall).
-  - A BitXR MSI up to 0.6.8, which was per user. Windows Installer doesn't upgrade
-    from per user to per machine, so custom_action.cpp uninstalls it first. That
-    needs this installer's window; a silent install (/qn) asks to uninstall it.
+  - A BitXR MSI up to 0.6.8, which was per user: Windows Installer doesn't upgrade
+    from per user to per machine, so this one asks to uninstall it first.
 
   -dTest=1: scratch registry keys, folders named bitxr-msi-test, no
   shortcut, hidden from Apps & features.
@@ -60,15 +59,9 @@
     <Property Id="PERUSERBITXR" Secure="yes">
       <RegistrySearch Id="PerUserBitXR" Root="HKCU" Key="$(var.AppKey)" Name="app" Type="raw" />
     </Property>
-    <Condition Message="An earlier BitXR is installed for your Windows user only. Uninstall it first, or run this installer with its window. Your settings stay.">
-      Installed OR NOT PERUSERBITXR OR UILevel &gt;= 5
+    <Condition Message="Please uninstall the earlier BitXR first: open Windows Settings, Apps, Installed apps, and uninstall BitXR. Your settings stay. Then run this installer again. (Until now BitXR was installed for one Windows user; now it is for the whole PC.)">
+      Installed OR NOT PERUSERBITXR
     </Condition>
-    <Binary Id="BitXRCA" SourceFile="$(var.BuildDir)\bitxr_ca.dll" />
-    <CustomAction Id="RemovePerUserBitXR" BinaryKey="BitXRCA" DllEntry="RemovePerUserBitXR" Execute="immediate"
-                  Return="check" />
-    <InstallUISequence>
-      <Custom Action="RemovePerUserBitXR" Before="ExecuteAction">NOT Installed</Custom>
-    </InstallUISequence>
 
     <!-- The user's settings file, if there is one. -->
     <Property Id="HAVEINI" Secure="yes">
@@ -106,8 +99,6 @@
       <Component Id="App" Guid="9CC65367-31EC-40B1-842F-FF2F29D6339F">
         <File Id="BitXR.exe" Name="BitXR.exe" Source="$(var.BuildDir)\BitXR.exe" KeyPath="yes" />
         <RegistryValue Root="HKLM" Key="$(var.AppKey)" Name="app" Type="integer" Value="1" />
-        <!-- A self-installed BitXR for the PC: same files, shortcut and registration; its Apps & features entry goes. -->
-        <RemoveRegistryKey Root="HKLM" Key="$(var.UninstallKey)\BitXR" Action="removeOnInstall" />
       </Component>
     </DirectoryRef>
     <DirectoryRef Id="LAYERDIR">

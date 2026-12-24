@@ -12,9 +12,6 @@ namespace bitxr {
 enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4, k4x2, k2x4 };
 
 struct Config {
-    // The settings app's "Enable the BitXR OpenXR layer". Off: the layer, though
-    // registered, does nothing. Read when the app (DCS) starts.
-    bool layerOn = true;
     // Case-insensitive substrings matched against the exe file name and the
     // OpenXR applicationName. Empty list matches nothing.
     std::vector<std::string> apps = {"DCS"};

@@ -4,36 +4,32 @@
 namespace bitxr {
 
 // The settings app carries the layer (DLL, manifest, example ini) as resources
-// and installs it for the whole PC, which Windows asks the user to allow:
-//   Program Files\BitXR\layer\bitxr.dll, bitxr.json     the layer
-//   Program Files\BitXR\BitXR.exe                       this app
-//   HKLM OpenXR implicit layer value, Start menu shortcut, Apps & features entry.
-// Not per user (as up to 0.6.8): the OpenXR loader ignores HKCU layers in a
-// program that runs as administrator. The settings and the log stay the user's,
-// in %LOCALAPPDATA%\BitXR.
-// The app itself runs without admin rights. For the PC's part it starts itself
-// as administrator (--machine-install, --machine-uninstall), then does the
-// user's part: bitxr.ini, and removing an earlier per-user install.
+// and installs it per user, without admin rights:
+//   %LOCALAPPDATA%\BitXR\layer\bitxr.dll, bitxr.json   the layer
+//   %LOCALAPPDATA%\BitXR\BitXR.exe                       this app
+//   HKCU OpenXR implicit layer value, Start menu shortcut, Apps & features entry.
 // The MSI variant (BITXR_MSI builds) installs the same files with the BitXR MSI
-// instead, which marks its install with HKLM\Software\BitXR; then the app
-// neither installs nor uninstalls (see InstallState::msi), and the code for it
-// isn't in that build.
-// For tests, BITXR_UI_SANDBOX=<dir> moves the files (the PC's to <dir>\pc), the
-// shortcuts and the Apps & features entries (to HKCU\Software\bitxr-ui-test),
-// and BITXR_UI_REGKEY=<key under HKCU> the OpenXR key (the PC's to <key>-pc).
-// Nothing asks for admin rights then.
+// instead, for the whole PC: in Program Files, with the layer's value in HKLM. It
+// marks its install with HKLM\Software\BitXR; then the app neither installs nor
+// uninstalls (see InstallState::msi), and the code for it isn't in that build.
+// For tests, BITXR_UI_SANDBOX=<dir> moves the files, the shortcut and the
+// Apps & features entry (to HKCU\Software\bitxr-ui-test\Uninstall), and
+// BITXR_UI_REGKEY moves the OpenXR key (the PC's to <key>-pc, under HKCU too).
 
 struct LayerReg {
     bool found = false;
-    bool enabled = false;    // DCS uses it: not turned off in the registry, nor with the app's switch
-    bool regOff = false;     // turned off in the registry, by another program
-    bool perUser = false;    // an earlier BitXR's registration, in HKCU
+    bool enabled = false;
+    bool pc = false;         // registered for the whole PC (HKLM), by the MSI
     std::wstring valueName;  // the manifest path
 };
 
+std::wstring regKeyPath();
 LayerReg readLayerReg();
-// The switch is a setting ([bitxr] layer), so it needs no admin rights.
-void setLayerEnabled(bool on);
+// Turns the layer's registry value on or off. In HKLM that takes admin rights:
+// the app starts itself as administrator for it (--set-layer 0|1), after Windows
+// asked the user.
+bool setLayerEnabled(const LayerReg& r, bool on);
+int setPcLayer(bool on);  // in that process: an exit code
 bool dcsRunning();
 
 struct InstallState {
@@ -45,7 +41,7 @@ struct InstallState {
     std::string installedVersion;  // of the installed DLL, e.g. "0.3.0"; empty if it has no version
     bool canInstall = false;       // this app carries the layer
     bool runningInstalled = false; // this process is the installed copy of the app
-    bool msi = false;              // installed by the BitXR MSI: the installer updates and uninstalls, not the app
+    bool msi = false;              // installed by the BitXR MSI, or for the whole PC: the app doesn't install, update or uninstall
 };
 
 // The BitXR MSI is installed (HKLM\Software\BitXR has its "app" value; HKCU: an MSI up to 0.6.8).
@@ -53,18 +49,21 @@ bool msiInstalled();
 InstallState checkInstall(const LayerReg& r);
 
 #ifndef BITXR_MSI
-// Install or update, both parts. Keeps the settings and the layer's switch.
-// Returns an empty string on success, else what went wrong.
+// Install or update: files, registry, shortcut, Apps & features. Keeps the
+// layer's enabled state on update; a new install is enabled. Returns an empty
+// string on success, else what went wrong.
 std::string installLayer();
 
-// Removes everything installLayer added except the settings and the log. When
-// this process is the installed copy, its exe is moved away (selfMoved = true):
-// the app should close.
-std::string uninstallLayer(bool* selfMoved);
+// Removes everything installLayer added except bitxr.ini and the log. When this
+// process is the installed copy, its exe is left (selfDelete = true): call
+// removeSelf as the app exits, if BitXR is still uninstalled then.
+std::string uninstallLayer(bool* selfDelete);
 
-// The PC's part, in the process started as administrator: an exit code.
-int machineInstall();
-int machineUninstall();
+// Takes this running exe out of the install folder: moved into the user's
+// Temp folder (Windows cleans it up), or else renamed aside in place.
+void removeSelf();
 #endif
+
+std::wstring installDir();
 
 }  // namespace bitxr

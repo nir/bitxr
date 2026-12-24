@@ -1,3 +1,0 @@
-LIBRARY bitxr_ca
-EXPORTS
-  RemovePerUserBitXR
