@@ -496,9 +496,9 @@ unsigned long long Vrs::quietFor(unsigned long long from, double extra, double l
     return first ? now - first : 0;
 }
 
-// Of DCS's two steps of that size, the one with four outputs is the one the flood
+// Of DCS's two steps of about that size, the one with four outputs is the one the flood
 // lights make long (traced 2026-12-24); the other has three.
-void Vrs::lightsBegin(ID3D11DeviceContext* ctx) {
+void Vrs::lightsBegin(ID3D11DeviceContext* ctx, unsigned size) {
     if (!m_device || m_lightCtx) return;
     ComPtr<ID3D11UnorderedAccessView> uav[5];
     ctx->CSGetUnorderedAccessViews(0, 5, uav[0].GetAddressOf());
@@ -509,6 +509,13 @@ void Vrs::lightsBegin(ID3D11DeviceContext* ctx) {
         uav[i]->GetDesc(&d);
         if (d.ViewDimension != D3D11_UAV_DIMENSION_BUFFER) return;
     }
+    const bool ours = (int)size >= m_lightSizeMin && (int)size <= m_lightSizeMax;
+    if (m_lightSizes.size() < 16 && std::find(m_lightSizes.begin(), m_lightSizes.end(), size) == m_lightSizes.end()) {
+        m_lightSizes.push_back(size);
+        logf(ours ? "lights: DCS's step that prepares them found, size %u"
+                  : "lights: a step like the one that prepares them, but of size %u, not counted (lights_size_min, lights_size_max)", size);
+    }
+    if (!ours) return;
     m_lightSteps++;
     LightTimer& t = m_lights[m_lightNext];
     if (t.pending) return;  // all in flight: this one isn't timed
@@ -555,10 +562,6 @@ void Vrs::lightsTick(ID3D11DeviceContext* imm, unsigned long long now) {
     }
     if (now - m_lightFrom < 1000) return;
     m_lightsMs = m_lightTimed ? m_lightSum / m_lightTimed * m_lightSteps / m_lightFrames : -1.0;
-    if (m_lightTimed && !m_lightLogged) {
-        m_lightLogged = true;
-        logf("lights: DCS's step that prepares them found, %.3f ms per frame now", m_lightsMs.load());
-    }
     m_lightSum = 0;
     m_lightTimed = m_lightSteps = m_lightFrames = 0;
     m_lightFrom = now;

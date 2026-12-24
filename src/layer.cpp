@@ -537,7 +537,7 @@ void applyLiveConfig(const Config& n) {
     if (g.fovTanSet) slideFov();
     Vrs::get().configure(c);
     StatsPanel::get().configure(c);
-    Vrs::get().wantLights(c.panelShow);
+    Vrs::get().wantLights(c.panelShow, c.panelLightsMin, c.panelLightsMax);
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     WaitShift::get().setMs(c.pacingWaitShiftMs);
     WaitShift::get().setImmediate(c.pacingReturnNow);
@@ -1357,7 +1357,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     StatsPanel::get().setInstance(*instance, nextGipa);
     KeyMessage::get().setInstance(*instance, nextGipa);
     StatsPanel::get().configure(g.cfg);
-    Vrs::get().wantLights(g.cfg.panelShow);
+    Vrs::get().wantLights(g.cfg.panelShow, g.cfg.panelLightsMin, g.cfg.panelLightsMax);
     Pacing::get().setToQpc(xrTimeToQpc);
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
     WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);

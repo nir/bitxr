@@ -1024,12 +1024,16 @@ void pageTips(App&, float width) {
     ImGui::PushFont(g_bodyBold);
     ImGui::TextUnformatted("Turn off aircraft lights you don't need");
     ImGui::PopFont();
-    softText("Cockpit flood lights, recognition lights and landing lights are surprisingly heavy on the graphics card, even "
-             "in daylight, when you can hardly see them. Each one you turn on adds to the GPU load. In a test in the P-51, "
+    softText("Cockpit flood lights, navigation lights, recognition lights and landing lights are surprisingly heavy on the "
+             "graphics card, even in daylight, when you can hardly see them. Each one you turn on adds to the GPU load. In a test in the P-51, "
              "the cockpit flood lights alone took about 8%.");
     ImGui::Dummy(ImVec2(0, S(4)));
-    softText("To see what yours cost, turn on the overlay on the Overlay page and look at \"Aircraft lights GPU load\" "
-             "while you switch them on and off.");
+    softText("The lights of other aircraft close to you count too. On the runway, a single Bf 109 parked alongside with its "
+             "navigation lights on took about 4%.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    softText("To see what the lights around you cost, turn on the overlay on the Overlay page and look at \"Aircraft lights "
+             "GPU load\" while you switch yours on and off. If it stays above 0% with all of yours off, the rest comes from "
+             "aircraft near you.");
     endCard(c);
 }
 

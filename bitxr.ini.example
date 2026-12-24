@@ -205,6 +205,12 @@ x_deg=-16
 y_deg=2
 ; 1 = about 16 degrees wide. 0.4 to 3.
 size=1
+; "Aircraft lights GPU load" finds DCS's lights job by its size. Seen so far: 1563
+; and 1564. Change this only if the row stays at 0% with your lights on, or above
+; 0% with no lights on near you. bitxr.log has the sizes BitXR saw, on lines with
+; "lights:".
+lights_size_min=1560
+lights_size_max=1570
 
 ; -------------------------------------------------------------- frame pacing
 ; Experimental. The app's Pacing page has one switch for it. The values below are

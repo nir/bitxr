@@ -1100,11 +1100,12 @@ bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
     // size. DCS makes mips 1 to 3 of its result there, after the first pass.
     const bool place = phase >= kSslr1 && phase <= kSslr4;
     const bool off = place && sslrSkipped();
-    // DCS's step that prepares its lights: 100,000 of something in groups of 64, on buffers only.
-    if (groups && groups[0] == 1563 && groups[1] == 1 && groups[2] == 1 && m_lightsOn.load(std::memory_order_relaxed) &&
+    // DCS's step that prepares its lights: about 100,000 of something in groups of 64, on
+    // buffers only. 1563 groups in the P-51, 1564 in the Fw 190 A-8. Others are looked at for the log.
+    if (groups && groups[0] >= 256 && groups[1] == 1 && groups[2] == 1 && m_lightsOn.load(std::memory_order_relaxed) &&
         ctx->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
         std::lock_guard lock(m_mutex);
-        lightsBegin(ctx);
+        lightsBegin(ctx, groups[0]);
     }
     if (!tracing && !timing && !off) return false;
     std::lock_guard lock(m_mutex);

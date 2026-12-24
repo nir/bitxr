@@ -125,6 +125,7 @@ struct Config {
     // The stats panel in the headset ([panel], live; stats_panel.h). Where it is:
     // degrees right of and above straight ahead; its size, 1 = about 16 degrees wide.
     bool panelShow = false;
+    int panelLightsMin = 1560, panelLightsMax = 1570;  // the size of DCS's step that prepares its lights
     bool panelMemory = false;  // the memory lines too (mem_info.h)
     float panelXDeg = -16.0f, panelYDeg = 2.0f, panelScale = 1.0f;
 

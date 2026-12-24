@@ -64,7 +64,12 @@ public:
     // GPU time of DCS's step that prepares its lights, ms per frame (both eyes), over
     // the last second; -1 = not measured, or no such step seen. It is next to nothing
     // until the cockpit's flood lights are on. Measured only while wanted (the panel).
-    void wantLights(bool on) { m_lightsOn.store(on, std::memory_order_relaxed); }
+    // The step is known by its size, sizeMin to sizeMax groups, and its four outputs.
+    void wantLights(bool on, int sizeMin, int sizeMax) {
+        m_lightSizeMin.store(sizeMin, std::memory_order_relaxed);
+        m_lightSizeMax.store(sizeMax, std::memory_order_relaxed);
+        m_lightsOn.store(on, std::memory_order_relaxed);
+    }
     double lightsMs() const { return m_lightsMs.load(std::memory_order_relaxed); }
 
     // The driver's GPU utilization over the last second, in percent; -1 =
@@ -173,7 +178,7 @@ private:
     void logTiming(double seconds);
     void releaseTiming();
     // The lights' step (wantLights), see vrs_timing.cpp. m_mutex held.
-    void lightsBegin(ID3D11DeviceContext* ctx);
+    void lightsBegin(ID3D11DeviceContext* ctx, unsigned size);
     void lightsEnd(ID3D11DeviceContext* ctx);
     void lightsTick(ID3D11DeviceContext* imm, unsigned long long now);
     void releaseLights();
@@ -288,11 +293,12 @@ private:
     int m_lightNext = 0, m_lightRead = 0;
     std::atomic<ID3D11DeviceContext*> m_lightCtx{nullptr};  // the step being timed is on it
     std::atomic<bool> m_lightsOn{false};
+    std::atomic<int> m_lightSizeMin{0}, m_lightSizeMax{0};
+    std::vector<unsigned> m_lightSizes;  // seen and logged
     std::atomic<double> m_lightsMs{-1};
     double m_lightSum = 0;                                   // since m_lightFrom
     int m_lightTimed = 0, m_lightSteps = 0, m_lightFrames = 0;
     unsigned long long m_lightFrom = 0;
-    bool m_lightLogged = false;
     // Per stats interval.
     double m_loadSum = 0, m_loadMax = 0;
     uint64_t m_loadCount = 0, m_loadDownCount = 0;

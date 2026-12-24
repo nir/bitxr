@@ -213,7 +213,7 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
         put(mid, kInk, col[i], 156, TA_RIGHT, s);
     }
 
-    // What the aircraft's own lights cost, in the cockpit and outside, between two thin lines. All dark gray at 0%, and when
+    // What the lights of the aircraft and of others near it cost, between two thin lines. All dark gray at 0%, and when
     // DCS's step wasn't recognised. Blue, not green: easier to tell from the red.
     const Status& st = t.st;
     {

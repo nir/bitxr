@@ -245,6 +245,8 @@ Config loadConfig() {
 #endif
     cfg.panelShow = readString(file, L"show", "0", L"panel") != "0";
     cfg.panelMemory = readString(file, L"memory", "0", L"panel") != "0";
+    cfg.panelLightsMin = atoi(readString(file, L"lights_size_min", "1560", L"panel").c_str());
+    cfg.panelLightsMax = atoi(readString(file, L"lights_size_max", "1570", L"panel").c_str());
     cfg.panelXDeg = std::clamp((float)atof(readString(file, L"x_deg", "-16", L"panel").c_str()), -45.0f, 45.0f);
     cfg.panelYDeg = std::clamp((float)atof(readString(file, L"y_deg", "2", L"panel").c_str()), -45.0f, 45.0f);
     cfg.panelScale = std::clamp((float)atof(readString(file, L"size", "1", L"panel").c_str()), 0.4f, 3.0f);
@@ -338,7 +340,8 @@ Config loadConfig() {
     logf("config: pacing on=%d live=%d record=%d trace=%d return_immediately=%d max_wait_ms=%.1f max_wait_auto=%d wait_shift_ms=%.1f display_shift_ms=%.1f", cfg.pacingOn,
          cfg.pacingLive, cfg.pacingRecord, cfg.pacingTrace, cfg.pacingReturnNow, cfg.pacingMaxWaitMs,
          cfg.pacingMaxWaitAuto, cfg.pacingWaitShiftMs, cfg.pacingDisplayShiftMs);
-    logf("config: panel=%d memory=%d x=%.0fdeg y=%.0fdeg size=%.2f", cfg.panelShow, cfg.panelMemory, cfg.panelXDeg, cfg.panelYDeg, cfg.panelScale);
+    logf("config: panel=%d memory=%d x=%.0fdeg y=%.0fdeg size=%.2f lights_size=%d-%d", cfg.panelShow, cfg.panelMemory,
+         cfg.panelXDeg, cfg.panelYDeg, cfg.panelScale, cfg.panelLightsMin, cfg.panelLightsMax);
     std::string keys;
     for (int i = 0; i < kKeyActions; i++)
         if (cfg.hotkeys[i].bound()) keys += " " + utf8(kHotkeyIni[i]) + "=" + toString(cfg.hotkeys[i]);

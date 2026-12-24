@@ -2642,7 +2642,12 @@ int main(int argc, char** argv) {
             g_ctx->CSSetShader(lightCs.Get(), nullptr, 0);
             g_ctx->CSSetConstantBuffers(0, 1, lightLoops.GetAddressOf());
             g_ctx->CSSetUnorderedAccessViews(0, 4, on, nullptr);
-            for (int eye = 0; eye < 2; eye++) g_ctx->Dispatch(1563, 1, 1);
+            for (int eye = 0; eye < 2; eye++) g_ctx->Dispatch(1563 + eye, 1, 1);  // the size differs per aircraft
+            if (loops == 1) {  // a long step of another size isn't the lights
+                const uint32_t other[4] = {20000};
+                g_ctx->UpdateSubresource(lightLoops.Get(), 0, nullptr, other, 0, 0);
+                g_ctx->Dispatch(1600, 1, 1);
+            }
             g_ctx->CSSetUnorderedAccessViews(0, 4, none, nullptr);
         };
         // The brightest and the reddest-over-blue pixel of the row's value.
