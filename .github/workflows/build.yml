@@ -5,7 +5,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, msvc-pin]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
