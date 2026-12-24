@@ -213,17 +213,34 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
         put(mid, kInk, col[i], 156, TA_RIGHT, s);
     }
 
-    // What BitXR is doing.
+    // What the cockpit's flood lights cost, between two thin lines. All dark gray at 0%, and when
+    // DCS's step wasn't recognised. Blue, not green: easier to tell from the red.
     const Status& st = t.st;
+    {
+        constexpr COLORREF kDim = RGB(88, 95, 101), kBlue = RGB(110, 185, 255), kYellow = RGB(255, 220, 80),
+                           kRed = RGB(255, 105, 70);
+        const int pct = std::max(0, (int)std::lround(st.floodLights));
+        snprintf(s, sizeof(s), "%d%%", pct);
+        put(soft, pct == 0 ? kDim : kSoft, 28, 202, TA_LEFT, "Cockpit lights GPU load");
+        put(soft, pct == 0 ? kDim : pct < 2 ? kBlue : pct < 4 ? kYellow : kRed, kW - 28, 202, TA_RIGHT, s);
+        HBRUSH thin = CreateSolidBrush(RGB(62, 69, 75));
+        for (int y : {174, 217}) {
+            const RECT r = {28, y, kW - 28, y + 1};
+            FillRect(dc, &r, thin);
+        }
+        DeleteObject(thin);
+    }
+
+    // What BitXR is doing.
     auto line = [&](int y, const char* name, COLORREF c, const char* value) {
         put(soft, kSoft, 28, y, TA_LEFT, name);
         put(soft, c, kW - 28, y, TA_RIGHT, value);
     };
     if (st.smearMs >= 0) snprintf(s, sizeof(s), "On, %.2f ms p50", st.smearMs);
     else strcpy_s(s, "Off");
-    line(204, "Soft edges", st.smearMs >= 0 ? kGood : kSoft, s);
-    line(236, "Geometry", st.geometry ? kGood : kSoft, st.geometry ? "Foveated" : "Full detail");
-    line(268, "Effects",
+    line(248, "Soft edges", st.smearMs >= 0 ? kGood : kSoft, s);
+    line(280, "Geometry", st.geometry ? kGood : kSoft, st.geometry ? "Foveated" : "Full detail");
+    line(312, "Effects",
          st.ssaoOff || st.ssaoSkipped ? kAlert : st.stepDown ? kWarn : st.effects ? kGood : kSoft,
          st.ssaoOff       ? "SSAO off"
          : st.ssaoSkipped ? "Adaptive: SSAO off"
@@ -233,18 +250,7 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
                           : "Foveated");
     if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
     else strcpy_s(s, "Off");
-    line(300, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
-    {
-        // Always there; all gray at 0%, and when DCS's step wasn't recognised. Blue, not green:
-        // easier to tell from the red.
-        constexpr COLORREF kDim = RGB(112, 120, 127), kBlue = RGB(110, 185, 255), kYellow = RGB(255, 220, 80),
-                           kRed = RGB(255, 105, 70);
-        const int pct = st.floodLights >= 0 ? (int)std::lround(st.floodLights) : -1;
-        if (pct >= 0) snprintf(s, sizeof(s), "%d%%", pct);
-        else strcpy_s(s, "-");
-        put(soft, pct <= 0 ? kDim : kSoft, 28, 332, TA_LEFT, "Flood lights");
-        put(soft, pct <= 0 ? kDim : pct < 2 ? kBlue : pct < 4 ? kYellow : kRed, kW - 28, 332, TA_RIGHT, s);
-    }
+    line(344, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
     put(soft, kSoft, kW - 28, height - 22, TA_RIGHT, "BitXR " BITXR_VERSION);
     if (t.memory) {
         constexpr int kX = 100;
@@ -269,15 +275,15 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
             snprintf(s, sizeof(s), "%s %.0f MB/s", what, std::min(w.mbs, 999.0));
             put(soft, faded(kWarn), x + widthOf(soft, " - "), y, TA_LEFT, s);
         };
-        put(mid, kInk, 28, 380, TA_LEFT, "DCS Memory Use");
+        put(mid, kInk, 28, 392, TA_LEFT, "DCS Memory Use");
         // In RAM / everything it asked for. A gap is normal: no colour.
-        warn(pair(412, "RAM", mem.appInRam, mem.appTotal, false), 412, "Swapping", swap);
+        warn(pair(424, "RAM", mem.appInRam, mem.appTotal, false), 424, "Swapping", swap);
         // In use / what Windows wants it to stay under.
-        warn(pair(444, "GPU", mem.gpuUse, mem.gpuBudget, true), 444, "Evicting", evict);
-        put(mid, kInk, 28, 492, TA_LEFT, "System Physical Memory");
-        pair(524, "RAM", mem.ramUsed, mem.ramTotal, true);
+        warn(pair(456, "GPU", mem.gpuUse, mem.gpuBudget, true), 456, "Evicting", evict);
+        put(mid, kInk, 28, 504, TA_LEFT, "System Physical Memory");
+        pair(536, "RAM", mem.ramUsed, mem.ramTotal, true);
         // The card is nearly always almost full, as unused memory stays on it: no colour.
-        pair(556, "GPU", mem.gpuUsed, mem.gpuTotal, false);
+        pair(568, "GPU", mem.gpuUsed, mem.gpuTotal, false);
     }
     SelectObject(dc, oldFont);
     for (HFONT o : {big, mid, soft}) DeleteObject(o);

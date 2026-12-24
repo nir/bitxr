@@ -63,7 +63,7 @@ public:
     void shutdown();     // stops the worker
 
 private:
-    static constexpr int kW = 500, kH = 400, kTallH = 594;  // kTallH: with the memory lines
+    static constexpr int kW = 500, kH = 412, kTallH = 606;  // kTallH: with the memory lines
     struct Text {  // what the worker draws
         bool haveLoad = false, warm = false, memory = false;
         double fps = 0, load = 0, frame[3] = {};  // frame: p50, p95, max
