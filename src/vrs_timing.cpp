@@ -87,6 +87,7 @@ void Vrs::endFrame() {
     loadTick();
     const unsigned long long now = GetTickCount64();
     fxTick(imm.Get(), now);
+    lightsTick(imm.Get(), now);
     if (!m_timingWanted && !m_cur.disjoint && m_timed.empty()) return;  // dormant
 
     // Close this frame.
@@ -493,6 +494,84 @@ unsigned long long Vrs::quietFor(unsigned long long from, double extra, double l
         first = it->first;
     }
     return first ? now - first : 0;
+}
+
+// Of DCS's two steps of that size, the one with four outputs is the one the flood
+// lights make long (traced 2026-12-24); the other has three.
+void Vrs::lightsBegin(ID3D11DeviceContext* ctx) {
+    if (!m_device || m_lightCtx) return;
+    ComPtr<ID3D11UnorderedAccessView> uav[5];
+    ctx->CSGetUnorderedAccessViews(0, 5, uav[0].GetAddressOf());
+    if (uav[4]) return;
+    for (int i = 0; i < 4; i++) {
+        if (!uav[i]) return;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC d;
+        uav[i]->GetDesc(&d);
+        if (d.ViewDimension != D3D11_UAV_DIMENSION_BUFFER) return;
+    }
+    m_lightSteps++;
+    LightTimer& t = m_lights[m_lightNext];
+    if (t.pending) return;  // all in flight: this one isn't timed
+    if (!t.e) {
+        const D3D11_QUERY_DESC dj{D3D11_QUERY_TIMESTAMP_DISJOINT}, ts{D3D11_QUERY_TIMESTAMP};
+        if (FAILED(m_device->CreateQuery(&dj, &t.disjoint)) || FAILED(m_device->CreateQuery(&ts, &t.b)) ||
+            FAILED(m_device->CreateQuery(&ts, &t.e)))
+            return;
+    }
+    ctx->Begin(t.disjoint.Get());
+    ctx->End(t.b.Get());
+    m_lightCtx = ctx;
+}
+
+void Vrs::lightsEnd(ID3D11DeviceContext* ctx) {
+    LightTimer& t = m_lights[m_lightNext];
+    ctx->End(t.e.Get());
+    ctx->End(t.disjoint.Get());
+    t.pending = true;
+    m_lightNext = (m_lightNext + 1) % (int)std::size(m_lights);
+    m_lightCtx = nullptr;
+}
+
+void Vrs::lightsTick(ID3D11DeviceContext* imm, unsigned long long now) {
+    if (!m_lightsOn) {
+        if (m_lightFrom) releaseLights();
+        return;
+    }
+    if (!m_lightFrom) m_lightFrom = now;
+    m_lightFrames++;
+    while (m_lights[m_lightRead].pending) {  // never waits
+        LightTimer& t = m_lights[m_lightRead];
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+        UINT64 b, e;
+        const UINT f = D3D11_ASYNC_GETDATA_DONOTFLUSH;
+        if (imm->GetData(t.disjoint.Get(), &dj, sizeof(dj), f) != S_OK || imm->GetData(t.b.Get(), &b, sizeof(b), f) != S_OK ||
+            imm->GetData(t.e.Get(), &e, sizeof(e), f) != S_OK)
+            break;
+        t.pending = false;
+        m_lightRead = (m_lightRead + 1) % (int)std::size(m_lights);
+        if (dj.Disjoint || !dj.Frequency || e < b) continue;
+        m_lightSum += double(e - b) * 1000.0 / double(dj.Frequency);
+        m_lightTimed++;
+    }
+    if (now - m_lightFrom < 1000) return;
+    m_lightsMs = m_lightTimed ? m_lightSum / m_lightTimed * m_lightSteps / m_lightFrames : -1.0;
+    if (m_lightTimed && !m_lightLogged) {
+        m_lightLogged = true;
+        logf("lights: DCS's step that prepares them found, %.3f ms per frame now", m_lightsMs.load());
+    }
+    m_lightSum = 0;
+    m_lightTimed = m_lightSteps = m_lightFrames = 0;
+    m_lightFrom = now;
+}
+
+void Vrs::releaseLights() {
+    for (LightTimer& t : m_lights) t = LightTimer{};
+    m_lightNext = m_lightRead = 0;
+    m_lightCtx = nullptr;
+    m_lightsMs = -1;
+    m_lightSum = 0;
+    m_lightTimed = m_lightSteps = m_lightFrames = 0;
+    m_lightFrom = 0;
 }
 
 void Vrs::releaseLoad() {

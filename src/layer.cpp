@@ -158,6 +158,7 @@ struct State {
     bool fovOn = false;
     float headset[2][4] = {};
     bool headsetKnown = false, headsetSaved = false;
+    double displayPeriodMs = 0;  // the headset's refresh, from xrWaitFrame
     // The tangents DCS gets (left, right, up, down), once the picture size is set: the smaller
     // eye's edges widened evenly on both sides so both eyes' pictures are the same size.
     bool fovTanSet = false;
@@ -536,6 +537,7 @@ void applyLiveConfig(const Config& n) {
     if (g.fovTanSet) slideFov();
     Vrs::get().configure(c);
     StatsPanel::get().configure(c);
+    Vrs::get().wantLights(c.panelShow);
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     WaitShift::get().setMs(c.pacingWaitShiftMs);
     WaitShift::get().setImmediate(c.pacingReturnNow);
@@ -605,6 +607,7 @@ XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* i
         std::lock_guard lock(g.mutex);
         if (Pacing::get().on())
             Pacing::get().onWait(t0.QuadPart, release, state->predictedDisplayTime, state->predictedDisplayPeriod);
+        g.displayPeriodMs = double(state->predictedDisplayPeriod) / 1e6;
     }
     return res;
 }
@@ -1101,6 +1104,9 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                     st.stepDown = Vrs::get().stepDown();
                     st.perfForce = g.cfg.fxPerfForce;
                     st.ssaoSkipped = Vrs::get().ssaoSkipped();
+                    // The step that prepares the lights is about two thirds of what they cost (0.65 of 1.04 ms, traced).
+                    if (const double ms = Vrs::get().lightsMs(); ms >= 0 && g.displayPeriodMs > 0)
+                        st.floodLights = ms * 1.5 / g.displayPeriodMs * 100;
                     if (g.fovOn && g.cfg.fovSmear > 0 && !s.smearHist.empty()) {
                         std::vector<float> h(s.smearHist.begin(), s.smearHist.end());
                         std::nth_element(h.begin(), h.begin() + h.size() / 2, h.end());
@@ -1351,6 +1357,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     StatsPanel::get().setInstance(*instance, nextGipa);
     KeyMessage::get().setInstance(*instance, nextGipa);
     StatsPanel::get().configure(g.cfg);
+    Vrs::get().wantLights(g.cfg.panelShow);
     Pacing::get().setToQpc(xrTimeToQpc);
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
     WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);

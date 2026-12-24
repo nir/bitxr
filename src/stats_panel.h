@@ -39,6 +39,9 @@ public:
         float pacingWait = -1;  // [pacing]: the wait BitXR picked, ms; -1 = pacing off
         bool geometry = false, effects = false, ssaoOff = false;  // the switches
         bool adaptive = false, stepDown = false, perfForce = false, ssaoSkipped = false;
+        // The cockpit's flood lights: their estimated GPU time in percent of a frame at the
+        // headset's refresh rate; -1 = unknown.
+        double floodLights = -1;
         float smearMs = -1;  // [fov] edge smear: its GPU time, p50 of the last 200 frames (ms); -1 = off
     };
 
@@ -60,7 +63,7 @@ public:
     void shutdown();     // stops the worker
 
 private:
-    static constexpr int kW = 500, kH = 368, kTallH = 562;  // kTallH: with the memory lines
+    static constexpr int kW = 500, kH = 400, kTallH = 594;  // kTallH: with the memory lines
     struct Text {  // what the worker draws
         bool haveLoad = false, warm = false, memory = false;
         double fps = 0, load = 0, frame[3] = {};  // frame: p50, p95, max

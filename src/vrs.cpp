@@ -260,6 +260,7 @@ void Vrs::shutdown() {
     m_timing = false;
     releaseTiming();
     releaseLoad();
+    releaseLights();
     m_imageEye.clear();
     memset(m_frameKey, 0, sizeof(m_frameKey));
     m_phaseOk = false;
@@ -1099,6 +1100,12 @@ bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
     // size. DCS makes mips 1 to 3 of its result there, after the first pass.
     const bool place = phase >= kSslr1 && phase <= kSslr4;
     const bool off = place && sslrSkipped();
+    // DCS's step that prepares its lights: 100,000 of something in groups of 64, on buffers only.
+    if (groups && groups[0] == 1563 && groups[1] == 1 && groups[2] == 1 && m_lightsOn.load(std::memory_order_relaxed) &&
+        ctx->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        std::lock_guard lock(m_mutex);
+        lightsBegin(ctx);
+    }
     if (!tracing && !timing && !off) return false;
     std::lock_guard lock(m_mutex);
     ComPtr<ID3D11UnorderedAccessView> uav[D3D11_PS_CS_UAV_REGISTER_COUNT];
@@ -1162,6 +1169,10 @@ bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
 }
 
 void Vrs::afterDispatch(ID3D11DeviceContext* ctx) {
+    if (m_lightCtx.load(std::memory_order_relaxed) == ctx) {
+        std::lock_guard lock(m_mutex);
+        lightsEnd(ctx);
+    }
     if (!m_ready || !m_timing.load(std::memory_order_relaxed)) return;
     std::lock_guard lock(m_mutex);
     if (ctx == m_bindCtx) stampBind(ctx, m_bindKey.c_str(), true);

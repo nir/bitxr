@@ -7,6 +7,7 @@
 //
 // Usage: bitxr_harness.exe <path-to-bitxr.dll> <out-dir> [double-wide]
 
+#include <functional>
 #include <windows.h>
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -2585,9 +2586,14 @@ int main(int argc, char** argv) {
         proj.views = pv;
         const XrCompositionLayerBaseHeader* layers[] = {(const XrCompositionLayerBaseHeader*)&proj};
         int noLayerQuads = 0;
+        uint32_t lightLoad = 0;
+        std::function<void(uint32_t)> prepareLights;
         auto run = [&](int ms, bool empty = false) {
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
             while (std::chrono::steady_clock::now() < until) {
+                XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
+                XrFrameState fs{XR_TYPE_FRAME_STATE};
+                xrWaitFrame(session, &fwi, &fs);
                 XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
                 xrBeginFrame(session, &fbi);
                 const float c[4] = {};
@@ -2595,6 +2601,7 @@ int main(int argc, char** argv) {
                 D3D11_RENDER_TARGET_VIEW_DESC rd = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_RTV_DIMENSION_TEXTURE2D};
                 g_device->CreateRenderTargetView(scImages[0][0], &rd, &rtv);
                 if (rtv) g_ctx->ClearRenderTargetView(rtv.Get(), c);
+                if (lightLoad) prepareLights(lightLoad);
                 XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
                 fei.layerCount = empty ? 0 : 1;
                 fei.layers = layers;
@@ -2603,6 +2610,56 @@ int main(int argc, char** argv) {
                 g_ctx->Flush();
                 Sleep(11);
             }
+        };
+        // DCS's step that prepares its lights, once per eye: short, or long with the flood lights on.
+        ComPtr<ID3D11ComputeShader> lightCs;
+        ComPtr<ID3D11UnorderedAccessView> lightUav[4];
+        ComPtr<ID3D11Buffer> lightLoops;
+        {
+            const char* src = "RWBuffer<float> a : register(u0); RWBuffer<float> b : register(u1); RWBuffer<float> c : register(u2);"
+                              " RWBuffer<float> d : register(u3); cbuffer C : register(b0) { uint n; };"
+                              " [numthreads(64,1,1)] void cs(uint3 i : SV_DispatchThreadID) { float x = i.x;"
+                              " [loop] for (uint k = 0; k < n; k++) x = sin(x + k); a[i.x % 64] = b[i.x % 64] = c[i.x % 64] = d[i.x % 64] = x; }";
+            ComPtr<ID3DBlob> blob;
+            CHECK(SUCCEEDED(D3DCompile(src, strlen(src), nullptr, nullptr, nullptr, "cs", "cs_5_0", 0, 0, &blob, nullptr)), "panel: lights shader");
+            if (blob) g_device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &lightCs);
+            for (auto& u : lightUav) {
+                D3D11_BUFFER_DESC bd{64 * 4, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS};
+                ComPtr<ID3D11Buffer> buf;
+                g_device->CreateBuffer(&bd, nullptr, &buf);
+                D3D11_UNORDERED_ACCESS_VIEW_DESC vd{DXGI_FORMAT_R32_FLOAT, D3D11_UAV_DIMENSION_BUFFER};
+                vd.Buffer.NumElements = 64;
+                g_device->CreateUnorderedAccessView(buf.Get(), &vd, &u);
+            }
+            D3D11_BUFFER_DESC cb{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
+            g_device->CreateBuffer(&cb, nullptr, &lightLoops);
+        }
+        prepareLights = [&](uint32_t loops) {
+            const uint32_t c[4] = {loops};
+            g_ctx->UpdateSubresource(lightLoops.Get(), 0, nullptr, c, 0, 0);
+            ID3D11UnorderedAccessView *on[4], *none[4] = {};
+            for (int i = 0; i < 4; i++) on[i] = lightUav[i].Get();
+            g_ctx->CSSetShader(lightCs.Get(), nullptr, 0);
+            g_ctx->CSSetConstantBuffers(0, 1, lightLoops.GetAddressOf());
+            g_ctx->CSSetUnorderedAccessViews(0, 4, on, nullptr);
+            for (int eye = 0; eye < 2; eye++) g_ctx->Dispatch(1563, 1, 1);
+            g_ctx->CSSetUnorderedAccessViews(0, 4, none, nullptr);
+        };
+        // The brightest and the reddest-over-blue pixel of the row's value.
+        auto lightsRow = [&](const char* bmp, int& bright, int& warm) {
+            bright = warm = 0;
+            if (g_lastQuads.size() != 1) return;
+            auto* chain = (FakeSwapchain*)g_lastQuads[0].subImage.swapchain;
+            const uint32_t last = (chain->next + (uint32_t)chain->images.size() - 1) % (uint32_t)chain->images.size();
+            int pw, ph;
+            auto px = readback(chain->images[last].Get(), 0, pw, ph);
+            for (int y = 314; y < 336; y++)
+                for (int x = 380; x < pw - 20; x++) {
+                    const uint32_t v = px[(size_t)y * pw + x];
+                    bright = std::max({bright, int(v & 255), int(v >> 8 & 255), int(v >> 16 & 255)});
+                    warm = std::max(warm, int(v & 255) - int(v >> 16 & 255));
+                }
+            writeBmp(outDir + "\\" + bmp, px, pw, 0, 0, pw, ph);
         };
         const size_t before = g_fakeSwapchains.size();
         run(1200);
@@ -2630,14 +2687,30 @@ int main(int argc, char** argv) {
             int bright = 0, board = 0;
             for (uint32_t v : px) bright += (v >> 24) == 255, board += (v >> 24) == 204;
             printf("panel: %dx%d, %d opaque text pixels, %d board pixels\n", pw, ph, bright, board);
-            CHECK(bright > 2000 && board > pw * 368 / 2, "panel: its picture is empty");
+            CHECK(bright > 2000 && board > pw * 400 / 2, "panel: its picture is empty");
             CHECK((px[0] >> 24) == 0, "panel: its corner isn't clear");
             writeBmp(outDir + "\\panel.bmp", px, pw, 0, 0, pw, ph);
+        }
+        {
+            int bright, warm;
+            lightsRow("panel_lights_none.bmp", bright, warm);
+            CHECK(bright < 150 && warm < 20, "panel: flood lights not gray without the step (%d, %d)", bright, warm);
+            lightLoad = 1;
+            run(3000);
+            lightsRow("panel_lights_off.bmp", bright, warm);
+            printf("panel: flood lights off: %d bright, %d warm\n", bright, warm);
+            CHECK(bright > 60 && bright < 150 && warm < 20, "panel: flood lights not dark gray at 0%%");
+            lightLoad = 20000;
+            run(3000);
+            lightsRow("panel_lights_on.bmp", bright, warm);
+            printf("panel: flood lights on: %d bright, %d warm\n", bright, warm);
+            CHECK(bright > 200, "panel: flood lights not coloured when on");
+            lightLoad = 0;
         }
         // The memory lines: the same swapchain, more of it shown, and the top edge stays.
         if (g_lastQuads.size() == 1) {
             const XrCompositionLayerQuad was = g_lastQuads[0];
-            CHECK(was.subImage.imageRect.extent.height == 368, "panel: %d rows shown, not 368", was.subImage.imageRect.extent.height);
+            CHECK(was.subImage.imageRect.extent.height == 400, "panel: %d rows shown, not 400", was.subImage.imageRect.extent.height);
             iniVrs = false;
             SetEnvironmentVariableA("BITXR_FAKE_SWAP", "888");
             SetEnvironmentVariableA("BITXR_FAKE_EVICT", "234");
@@ -2649,8 +2722,8 @@ int main(int argc, char** argv) {
             CHECK(g_lastQuads.size() == 1, "panel: gone with the memory lines");
             if (g_lastQuads.size() == 1) {
                 const XrCompositionLayerQuad& q = g_lastQuads[0];
-                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 562,
-                      "panel: %d rows shown with the memory lines, not 562", q.subImage.imageRect.extent.height);
+                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 594,
+                      "panel: %d rows shown with the memory lines, not 594", q.subImage.imageRect.extent.height);
                 auto top = [](const XrCompositionLayerQuad& p) {
                     return std::asin(p.pose.position.y / 1.2f) + p.size.height / 2 / 1.2f;
                 };
@@ -2666,13 +2739,13 @@ int main(int argc, char** argv) {
                     writeBmp(outDir + "\\" + bmp, px, pw, 0, 0, pw, ph);
                     return red;
                 };
-                const int full = warning("panel_memory.bmp", 380), evicting = warning("panel_memory.bmp", 412);
+                const int full = warning("panel_memory.bmp", 412), evicting = warning("panel_memory.bmp", 444);
                 SetEnvironmentVariableA("BITXR_FAKE_SWAP", "0");
                 SetEnvironmentVariableA("BITXR_FAKE_EVICT", "0");
                 run(8000);
-                const int fading = warning("panel_fading.bmp", 380);
+                const int fading = warning("panel_fading.bmp", 412);
                 run(4500);
-                const int gone = warning("panel_swap_over.bmp", 380), evictGone = warning("panel_swap_over.bmp", 412);
+                const int gone = warning("panel_swap_over.bmp", 412), evictGone = warning("panel_swap_over.bmp", 444);
                 printf("panel: swapping %d, fading %d, gone %d; evicting %d, gone %d\n", full, fading, gone, evicting, evictGone);
                 CHECK(evicting > 240 && evictGone < 40, "panel: evicting doesn't show and go");
                 CHECK(full > 240 && fading < full - 40 && fading > gone + 20 && gone < 40, "panel: swapping doesn't show and fade");
@@ -2682,7 +2755,7 @@ int main(int argc, char** argv) {
             iniVrs = true;
             writeIni(0, 0, false, "[panel]\nshow=1\n");
             run(2500);
-            CHECK(g_lastQuads.size() == 1 && g_lastQuads[0].subImage.imageRect.extent.height == 368,
+            CHECK(g_lastQuads.size() == 1 && g_lastQuads[0].subImage.imageRect.extent.height == 400,
                   "panel: still tall without the memory lines");
         }
         // Switching settings or moving the panel must not make it blink: the

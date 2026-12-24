@@ -61,6 +61,12 @@ public:
     // [effects] adaptive stage 2: SSAO skipped right now.
     bool ssaoSkipped() const { return m_adaptSkip.load(std::memory_order_relaxed); }
 
+    // GPU time of DCS's step that prepares its lights, ms per frame (both eyes), over
+    // the last second; -1 = not measured, or no such step seen. It is next to nothing
+    // until the cockpit's flood lights are on. Measured only while wanted (the panel).
+    void wantLights(bool on) { m_lightsOn.store(on, std::memory_order_relaxed); }
+    double lightsMs() const { return m_lightsMs.load(std::memory_order_relaxed); }
+
     // The driver's GPU utilization over the last second, in percent; -1 =
     // unknown. Render thread only. Each call asks the driver.
     double readGpuLoad();
@@ -166,6 +172,11 @@ private:
     void collectTiming(ID3D11DeviceContext* imm, bool final);
     void logTiming(double seconds);
     void releaseTiming();
+    // The lights' step (wantLights), see vrs_timing.cpp. m_mutex held.
+    void lightsBegin(ID3D11DeviceContext* ctx);
+    void lightsEnd(ID3D11DeviceContext* ctx);
+    void lightsTick(ID3D11DeviceContext* imm, unsigned long long now);
+    void releaseLights();
     // [effects] adaptive, see vrs_timing.cpp. m_mutex held.
     void loadTick();
     void loadSample(double pct);
@@ -269,6 +280,19 @@ private:
     bool m_fxHave[2] = {}, m_fxNew = false;
     double m_fxSsaoMs[2] = {}, m_fxXMs[2] = {}, m_fxFps[2] = {};
     unsigned long long m_fxAt[2] = {};
+    struct LightTimer {
+        Microsoft::WRL::ComPtr<ID3D11Query> disjoint, b, e;
+        bool pending = false;
+    };
+    LightTimer m_lights[12];
+    int m_lightNext = 0, m_lightRead = 0;
+    std::atomic<ID3D11DeviceContext*> m_lightCtx{nullptr};  // the step being timed is on it
+    std::atomic<bool> m_lightsOn{false};
+    std::atomic<double> m_lightsMs{-1};
+    double m_lightSum = 0;                                   // since m_lightFrom
+    int m_lightTimed = 0, m_lightSteps = 0, m_lightFrames = 0;
+    unsigned long long m_lightFrom = 0;
+    bool m_lightLogged = false;
     // Per stats interval.
     double m_loadSum = 0, m_loadMax = 0;
     uint64_t m_loadCount = 0, m_loadDownCount = 0;

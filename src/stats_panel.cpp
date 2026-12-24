@@ -234,6 +234,17 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
     if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
     else strcpy_s(s, "Off");
     line(300, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
+    {
+        // Always there; all gray at 0%, and when DCS's step wasn't recognised. Blue, not green:
+        // easier to tell from the red.
+        constexpr COLORREF kDim = RGB(112, 120, 127), kBlue = RGB(110, 185, 255), kYellow = RGB(255, 220, 80),
+                           kRed = RGB(255, 105, 70);
+        const int pct = st.floodLights >= 0 ? (int)std::lround(st.floodLights) : -1;
+        if (pct >= 0) snprintf(s, sizeof(s), "%d%%", pct);
+        else strcpy_s(s, "-");
+        put(soft, pct <= 0 ? kDim : kSoft, 28, 332, TA_LEFT, "Flood lights");
+        put(soft, pct <= 0 ? kDim : pct < 2 ? kBlue : pct < 4 ? kYellow : kRed, kW - 28, 332, TA_RIGHT, s);
+    }
     put(soft, kSoft, kW - 28, height - 22, TA_RIGHT, "BitXR " BITXR_VERSION);
     if (t.memory) {
         constexpr int kX = 100;
@@ -258,15 +269,15 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
             snprintf(s, sizeof(s), "%s %.0f MB/s", what, std::min(w.mbs, 999.0));
             put(soft, faded(kWarn), x + widthOf(soft, " - "), y, TA_LEFT, s);
         };
-        put(mid, kInk, 28, 348, TA_LEFT, "DCS Memory Use");
+        put(mid, kInk, 28, 380, TA_LEFT, "DCS Memory Use");
         // In RAM / everything it asked for. A gap is normal: no colour.
-        warn(pair(380, "RAM", mem.appInRam, mem.appTotal, false), 380, "Swapping", swap);
+        warn(pair(412, "RAM", mem.appInRam, mem.appTotal, false), 412, "Swapping", swap);
         // In use / what Windows wants it to stay under.
-        warn(pair(412, "GPU", mem.gpuUse, mem.gpuBudget, true), 412, "Evicting", evict);
-        put(mid, kInk, 28, 460, TA_LEFT, "System Physical Memory");
-        pair(492, "RAM", mem.ramUsed, mem.ramTotal, true);
+        warn(pair(444, "GPU", mem.gpuUse, mem.gpuBudget, true), 444, "Evicting", evict);
+        put(mid, kInk, 28, 492, TA_LEFT, "System Physical Memory");
+        pair(524, "RAM", mem.ramUsed, mem.ramTotal, true);
         // The card is nearly always almost full, as unused memory stays on it: no colour.
-        pair(524, "GPU", mem.gpuUsed, mem.gpuTotal, false);
+        pair(556, "GPU", mem.gpuUsed, mem.gpuTotal, false);
     }
     SelectObject(dc, oldFont);
     for (HFONT o : {big, mid, soft}) DeleteObject(o);
