@@ -39,7 +39,7 @@ public:
         float pacingWait = -1;  // [pacing]: the wait BitXR picked, ms; -1 = pacing off
         bool geometry = false, effects = false, ssaoOff = false;  // the switches
         bool adaptive = false, stepDown = false, perfForce = false, ssaoSkipped = false;
-        // The cockpit's flood lights: their estimated GPU time in percent of a frame at the
+        // The aircraft's own lights: their estimated GPU time in percent of a frame at the
         // headset's refresh rate; -1 = unknown.
         double floodLights = -1;
         float smearMs = -1;  // [fov] edge smear: its GPU time, p50 of the last 200 frames (ms); -1 = off

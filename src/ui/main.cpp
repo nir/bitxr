@@ -9,7 +9,7 @@
 //
 // Test overrides: BITXR_CONFIG (ini path), BITXR_LOG (log path),
 // BITXR_UI_REGKEY (registry key under HKCU). Command line:
-//   bitxr_ui.exe [--page home|geometry|view|ssao|ptt|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
+//   bitxr_ui.exe [--page home|geometry|view|ssao|ptt|tips|about] [--screenshot out.png [--scroll n] [--click x,y ...]]
 
 #include <windows.h>
 #include <d3d11.h>
@@ -602,7 +602,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kAbout };
+enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kTips, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -1011,6 +1011,26 @@ void pageHome(App& a, float width) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - 2 * padX());
     softText("Needs an NVIDIA RTX 20 series card or newer.");
     ImGui::PopTextWrapPos();
+}
+
+void pageTips(App&, float width) {
+    CardScope c = beginCard(width);
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Tips");
+    ImGui::PopFont();
+    softText("Ways to get more fps in DCS that BitXR can't do for you.");
+    divider(width - 2 * padX());
+    ImGui::Dummy(ImVec2(0, S(2)));
+    ImGui::PushFont(g_bodyBold);
+    ImGui::TextUnformatted("Turn off aircraft lights you don't need");
+    ImGui::PopFont();
+    softText("Cockpit flood lights, recognition lights and landing lights are surprisingly heavy on the graphics card, even "
+             "in daylight, when you can hardly see them. Each one you turn on adds to the GPU load. In a test in the P-51, "
+             "the cockpit flood lights alone took about 7%.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    softText("To see what yours cost, turn on the overlay on the Overlay page and look at \"Aircraft lights GPU load\" "
+             "while you switch them on and off.");
+    endCard(c);
 }
 
 void pageAbout(App&, float width) {
@@ -2147,6 +2167,8 @@ void drawFrame(App& a) {
     ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "Keyboard", Page::kKeys, navW - S(36));
     ImGui::Dummy(ImVec2(0, S(2)));
+    navItem(a, "Tips", Page::kTips, navW - S(36));
+    ImGui::Dummy(ImVec2(0, S(2)));
     navItem(a, "About", Page::kAbout, navW - S(36));
     ImGui::EndGroup();
     {
@@ -2185,6 +2207,8 @@ void drawFrame(App& a) {
         pagePtt(a, w);
     else if (a.page == Page::kPacing)
         a.cfg.pacingDebug ? pagePacingDebug(a, w) : pagePacing(a, w);
+    else if (a.page == Page::kTips)
+        pageTips(a, w);
     else
         pageAbout(a, w);
     ImGui::EndChild();
@@ -2270,7 +2294,7 @@ LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_GETMINMAXINFO: {
             auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
             mm->ptMinTrackSize.x = (LONG)S(860);
-            mm->ptMinTrackSize.y = (LONG)S(600);
+            mm->ptMinTrackSize.y = (LONG)S(660);  // the menu and the version below it
             return 0;
         }
         case WM_DESTROY:
@@ -2380,6 +2404,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             if (!wcscmp(argv[i], L"keyboard")) startPage = Page::kKeys;
             if (!wcscmp(argv[i], L"ptt")) startPage = Page::kPtt;
             if (!wcscmp(argv[i], L"pacing")) startPage = Page::kPacing;
+            if (!wcscmp(argv[i], L"tips")) startPage = Page::kTips;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;
         }
     }

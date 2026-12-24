@@ -213,7 +213,7 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
         put(mid, kInk, col[i], 156, TA_RIGHT, s);
     }
 
-    // What the cockpit's flood lights cost, between two thin lines. All dark gray at 0%, and when
+    // What the aircraft's own lights cost, in the cockpit and outside, between two thin lines. All dark gray at 0%, and when
     // DCS's step wasn't recognised. Blue, not green: easier to tell from the red.
     const Status& st = t.st;
     {
@@ -221,7 +221,7 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
                            kRed = RGB(255, 105, 70);
         const int pct = std::max(0, (int)std::lround(st.floodLights));
         snprintf(s, sizeof(s), "%d%%", pct);
-        put(soft, pct == 0 ? kDim : kSoft, 28, 202, TA_LEFT, "Cockpit lights GPU load");
+        put(soft, pct == 0 ? kDim : kSoft, 28, 202, TA_LEFT, "Aircraft lights GPU load");
         put(soft, pct == 0 ? kDim : pct < 2 ? kBlue : pct < 4 ? kYellow : kRed, kW - 28, 202, TA_RIGHT, s);
         HBRUSH thin = CreateSolidBrush(RGB(62, 69, 75));
         for (int y : {174, 217}) {
