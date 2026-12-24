@@ -1034,6 +1034,9 @@ void pageTips(App&, float width) {
     softText("To see what the lights around you cost, turn on the overlay on the Overlay page and look at \"Aircraft lights "
              "GPU load\" while you switch yours on and off. If it stays above 0% with all of yours off, the rest comes from "
              "aircraft near you.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    softText("\"Aircraft lights GPU load\" was only tested with a subset of WWII warbirds. In other aircraft it may stay at 0% "
+             "even when the lights do cost something. If you see that, please report it on GitHub.");
     endCard(c);
 }
 
