@@ -740,8 +740,15 @@ void writeIni(App& a) {
         writeKey(L"pacing", L"max_wait_ms", fmt("%.1f", c.pacingMaxWaitMs));
     if (c.pacingMaxWaitAuto != disk.pacingMaxWaitAuto)
         writeKey(L"pacing", L"max_wait_auto", c.pacingMaxWaitAuto ? "1" : "0");
-    for (int i = 0; i < kKeyActions; i++)
-        if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
+    {
+        // A new keyboard.ini gets every key, set or not: in one that names only
+        // some, the others have the defaults of 0.8.0 (hotkeys.h).
+        bool changed = false;
+        for (int i = 0; i < kKeyActions; i++) changed = changed || !(c.hotkeys[i] == disk.hotkeys[i]);
+        const bool all = changed && GetFileAttributesW(keysConfigPath().c_str()) == INVALID_FILE_ATTRIBUTES;
+        for (int i = 0; i < kKeyActions; i++)
+            if (all || !(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
+    }
     if (c.tilt.dampeningMs != disk.tilt.dampeningMs)
         writeKey(L"tilt", L"dampening_ms", fmt("%.0f", c.tilt.dampeningMs));
     if (c.tilt.rangeDeg != disk.tilt.rangeDeg) writeKey(L"tilt", L"range_deg", fmt("%.0f", c.tilt.rangeDeg));
@@ -1971,8 +1978,8 @@ void pageKeys(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Keyboard");
     ImGui::PopFont();
-    softText("Switch BitXR features on and off in flight. Choose combinations that DCS doesn't use, because DCS sees the "
-             "keys too.");
+    softText("Switch BitXR features on and off in flight. No keys are set until you choose them here. Choose combinations "
+             "that DCS doesn't use, because DCS sees the keys too: Ctrl with F10, F11 or F12, for example, are views in DCS.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
     const char* names[kKeysInApp] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay"};

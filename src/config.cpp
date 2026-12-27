@@ -320,9 +320,12 @@ Config loadConfig() {
             std::clamp((float)atof(readString(file, L"display_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);
     }
 
-    const std::wstring keysFile = keysConfigPath();  // made by the app with the first change
+    // Made by the app with the first change, with every key in it. No file: no
+    // shortcuts. A file from up to 0.8.0 has only the keys that were changed.
+    const std::wstring keysFile = keysConfigPath();
+    const bool haveKeys = GetFileAttributesW(keysFile.c_str()) != INVALID_FILE_ATTRIBUTES;
     for (int i = 0; i < kKeyActions; i++)
-        cfg.hotkeys[i] = parseHotkey(trim(readString(keysFile, kHotkeyIni[i], kHotkeyDefault[i], L"keys")));
+        cfg.hotkeys[i] = parseHotkey(trim(readString(keysFile, kHotkeyIni[i], haveKeys ? kHotkeyLegacy[i] : "", L"keys")));
     // The app doesn't show the keys after kKeysInApp, so one chosen there wins.
     for (int i = kKeysInApp; i < kKeyActions; i++)
         for (int j = 0; j < kKeysInApp; j++)

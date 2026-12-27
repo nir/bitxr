@@ -3342,13 +3342,14 @@ int main(int argc, char** argv) {
             keys("121", 50);
             keys("0", 600);
             CHECK(GetPrivateProfileIntA("bitxr", "vrs", -1, timingIni.c_str()) == !vrs, "keys: F10 didn't switch Geometry");
-            // Without the file the defaults count; an empty value means none.
+            // Without the file there are no shortcuts. A file that doesn't name a key
+            // (one from up to 0.8.0) has that version's default for it; an empty value means none.
             auto ssaoOff = [&] { return GetPrivateProfileIntA("effects", "ssao_off", 0, timingIni.c_str()); };
             DeleteFileA((timingIni + ".keys").c_str());
             keys("0", 1000);
             keys("17,119", 50);
             keys("0", 600);
-            CHECK(ssaoOff() == 1, "keys: the default Ctrl+F8 didn't disable SSAO");
+            CHECK(ssaoOff() == 0, "keys: Ctrl+F8 disabled SSAO without a keyboard.ini");
             auto sslrOff = [&] { return GetPrivateProfileIntA("effects", "sslr_off", 0, timingIni.c_str()); };
             keys("17,118", 50);
             keys("0", 600);
@@ -3361,6 +3362,9 @@ int main(int argc, char** argv) {
             CHECK(g_lastMessages.size() == 1, "keys: no message after Ctrl+F7");
             keys("0", 600);
             CHECK(sslrOff() == 1, "keys: Ctrl+F7 in keyboard.ini didn't disable SSLR");
+            keys("17,119", 50);
+            keys("0", 600);
+            CHECK(ssaoOff() == 1, "keys: Ctrl+F8 didn't disable SSAO with a keyboard.ini that doesn't name it");
             kf = fopen((timingIni + ".keys").c_str(), "w");
             fputs("[keys]\nssao_off=\n", kf);
             fclose(kf);
