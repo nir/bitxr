@@ -833,10 +833,11 @@ void updatePreview(App& a) {
     memcpy(geo.tan, tan, sizeof(geo.tan));
     geo.ipd = a.log.haveTan ? a.log.ipd : 0.063f;
     const Config& c = a.cfg;
-    char key[256];
-    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %.3f %d %d %.3f %.3f %.4f %f", eyeW, eyeH,
+    char key[384];
+    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %.3f %d %d %.3f %.3f %.4f %f %f %f %f %f %f %f %f %f", eyeW, eyeH,
              (int)c.vrs, c.vrsInner, c.vrsOuter, c.vrsEdge, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterX, c.vrsCenterY, c.vrsNear,
-             geo.ipd, geo.tan[0][0]);
+             geo.ipd, geo.tan[0][0], geo.tan[0][1], geo.tan[0][2], geo.tan[0][3], geo.tan[1][0], geo.tan[1][1], geo.tan[1][2],
+             geo.tan[1][3]);
     if (key == a.previewKey && a.previewSrv) return;
     a.previewKey = key;
     int w = eyeW * 2, h = eyeH;
