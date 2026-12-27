@@ -829,11 +829,13 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     const bool cycling = m_cycling.load(std::memory_order_relaxed);
     const bool skipping = m_skipping.load(std::memory_order_relaxed);
     char fmts[160] = "", depth[32] = "none", names[160] = "";
-    if (tracing || timing || ((cycling || skipping) && want)) {  // names: trace/timing only
-        char rn[64] = "", dn[64] = "";
-        debugName(n && rtvs ? rtvs[0] : nullptr, rn, sizeof(rn));
-        debugName(dsv, dn, sizeof(dn));
-        if (rn[0] || dn[0]) snprintf(names, sizeof(names), " \"%s\"/\"%s\"", rn, dn);
+    if (tracing || timing || ((cycling || skipping) && want)) {
+        if (tracing || timing) {  // the names are only in their lines, not in vrs_skip's or vrs_cycle's pass types
+            char rn[64] = "", dn[64] = "";
+            debugName(n && rtvs ? rtvs[0] : nullptr, rn, sizeof(rn));
+            debugName(dsv, dn, sizeof(dn));
+            if (rn[0] || dn[0]) snprintf(names, sizeof(names), " \"%s\"/\"%s\"", rn, dn);
+        }
         for (UINT i = 0; i < n && i < 8 && rtvs; i++) {
             if (i) strcat_s(fmts, "+");
             if (!rtvs[i]) {
@@ -986,10 +988,12 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             snprintf(key, sizeof(key), "%s%s x%d [%s] depth=[%s]", doubleWide ? "pair" : "eye", slices[0] ? " array" : "",
                      samples, fmts, depth);
         if (skipping) {  // vrs_skip: never these pass types
-            std::string k = key;
-            for (auto& c : k) c = (char)std::tolower((unsigned char)c);
+            char k[sizeof(key)];  // in lower case, as the patterns are; on the stack: this is every eye pass's bind
+            size_t len = 0;
+            for (; key[len]; len++) k[len] = (char)std::tolower((unsigned char)key[len]);
+            k[len] = 0;
             for (auto& pat : m_cfg.vrsSkip)
-                if (k.find(pat) != std::string::npos) {
+                if (strstr(k, pat.c_str())) {
                     skip = true;
                     decision = "off (vrs_skip)";
                     break;
@@ -1042,6 +1046,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         (void)fmt0;
     }
     if (on) return;
+    if (m_ctxOn.load(std::memory_order_relaxed) == 0) return;  // VRS isn't on anywhere: most binds
     auto it = m_ctx.find(ctx);
     if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);
 }
