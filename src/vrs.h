@@ -194,6 +194,15 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Query> fxQuery();
     unsigned long long quietFor(unsigned long long from, double extra, double low, unsigned long long now) const;
 
+    // The hooks are in d3d11.dll, so they see every D3D11 device in the process (a
+    // runtime's or an overlay's own, too). VRS, the skipped passes and the timing
+    // are only for contexts of the app's device: the masks and queries are that
+    // device's. Its immediate context is told by its address, which costs nothing;
+    // any other context is asked for its device.
+    bool ownContext(ID3D11DeviceContext* ctx) const;
+    std::atomic<ID3D11Device*> m_ownDevice{nullptr};            // compared, never used
+    std::atomic<ID3D11DeviceContext*> m_ownImmediate{nullptr};  // lives as long as the device, which m_device holds
+
     std::mutex m_mutex;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     bool m_supported = false;
