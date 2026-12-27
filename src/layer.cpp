@@ -1157,9 +1157,9 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             g.seenConfigGen = gen;
             applyLiveConfig(g.watcher.take());
         }
-        Config c = g.cfg;
-        if (const std::string said = pollHotkeys(c); !said.empty()) {
-            applyLiveConfig(c);
+        std::optional<Config> pressed;  // the settings after a shortcut; no copy of them on other frames
+        if (const std::string said = pollHotkeys(g.cfg, pressed); pressed) {
+            applyLiveConfig(*pressed);
             KeyMessage::get(KeyMessage::kMiddle).show(said);
         }
         for (int h = 0; h < 2; h++)

@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include <array>
+#include <optional>
 #include <string>
 
 namespace bitxr {
@@ -69,8 +70,9 @@ std::string toString(const Hotkey& k);
 Hotkey parseHotkey(const std::string& s);
 
 // Render thread, once a frame. When a shortcut was pressed, returns what it did
-// ("Geometry: Foveated"), else an empty string. cfg has the new values, which
-// are being written to the ini on a thread of its own.
-std::string pollHotkeys(Config& cfg);
+// ("Geometry: Foveated"), else an empty string. changed is then cfg with the new
+// values, which are being written to the ini on a thread of its own; it is left
+// empty otherwise, so a frame without a press copies no settings.
+std::string pollHotkeys(const Config& cfg, std::optional<Config>& changed);
 
 }  // namespace bitxr
