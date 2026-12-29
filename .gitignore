@@ -4,3 +4,7 @@
 *.user
 /build-installer/
 /build-msi/
+/debug/*/obj/
+/debug/*/logs/
+/debug/*/*.dll
+/debug/*/*.exe
