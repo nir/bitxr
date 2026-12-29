@@ -35,7 +35,7 @@
 // So the wait is a buffer: a call that comes 3 ms late waits 3 ms less, and the
 // frame still starts on the beat. It ends early if the runtime lets the frame go.
 //   With [pacing] max_wait_auto=1 BitXR aims at how far ahead of the runtime the
-// app is let go: 3.9 ms, and up to one refresh when there is trouble. The wait
+// app is let go: [pacing] auto_t_delta_ms, and up to one refresh when there is trouble. The wait
 // follows from that (aim()). answered() learns when the runtime's next answer is
 // due; the app is let go that much before it, so an extra frame that has slipped
 // in between goes away again, however it got there.
@@ -77,11 +77,15 @@ public:
     void setMs(float ms);  // clamped to -10..10
     float ms() const { return m_ms.load(std::memory_order_relaxed); }
     void setImmediate(bool on);
+    // With setImmediate: the app's display times go one refresh further each frame and
+    // follow the runtime's by at most 0.1 ms a frame, so a jump of a few ms doesn't show.
+    void setSteady(bool on);
     void setMaxWait(float ms, bool automatic);  // with setImmediate; ms clamped to 0..10
     // For the automatic wait: falls to this share of itself, climbs this many ms
     // every 2 s, and tries more than the last limit after this many seconds.
-    // Never longer than maxMs at 72 Hz, less at a higher rate (top()).
-    void setAuto(float fall, float climbMs, float retrySec, float maxMs);
+    // Never longer than maxMs at 72 Hz, less at a higher rate, and the app is let
+    // go at least tDeltaMs before the runtime's answer (top()).
+    void setAuto(float fall, float climbMs, float retrySec, float maxMs, float tDeltaMs);
     // The longest wait now in force, for the settings app; < 0: no limit (the runtime decides).
     float maxWaitNow() const;
 
@@ -127,12 +131,17 @@ private:
     void watchOverload(int64_t called);  // m_mutex held
     void gpuDone(uint64_t frame, int64_t qpc);
     void addSlack(uint64_t frame);  // m_mutex held
+    int64_t shown(uint64_t frame, int64_t display, int64_t periodNs);  // the display time for the app; m_mutex held
     void setPeriod();               // from m_last; m_mutex held
-    // Auto's longest wait: leaves the app at least kLeastAhead ahead of the runtime.
-    static constexpr float kLeastAhead = 3.9f;  // ms
+    // Auto's longest wait: leaves the app at least m_tDelta ahead of the runtime.
     float top() const {
         return std::clamp(m_autoMax.load(std::memory_order_relaxed) * m_scale.load(std::memory_order_relaxed), 0.0f,
-                          std::max(m_periodMs.load(std::memory_order_relaxed) - kLeastAhead, 0.0f));
+                          std::max(m_periodMs.load(std::memory_order_relaxed) - m_tDelta.load(std::memory_order_relaxed), 0.0f));
+    }
+    // How far ahead of the runtime's answer Auto lets the app go, with this wait. A
+    // t-delta of more than a refresh leaves no wait to pick, and counts as it is.
+    double aheadWith(double waitMs, double periodMs) const {
+        return std::max(periodMs - waitMs, double(m_tDelta.load(std::memory_order_relaxed)));
     }
     void answered(uint64_t frame, int64_t t);      // the runtime let that frame go; m_mutex held
     int64_t aim(uint64_t frame, int64_t called);   // Auto's beat(); m_mutex held
@@ -144,7 +153,7 @@ private:
     std::atomic<float> m_maxWait{0};   // set by hand
     std::atomic<bool> m_auto{false};
     std::atomic<float> m_autoWait{0};  // picked by autoStep
-    std::atomic<float> m_fall{0.9f}, m_climb{0.5f}, m_retrySec{60}, m_autoMax{10};
+    std::atomic<float> m_fall{0.9f}, m_climb{0.5f}, m_retrySec{60}, m_autoMax{10}, m_tDelta{3.9f};
     std::atomic<float> m_scale{1};  // the headset's refresh / 72 Hz's, at most 1
     std::atomic<float> m_periodMs{1000.0f / 72};
     std::atomic<float> m_room{0};   // what Auto gives up of top() for frames the GPU finishes late
@@ -188,11 +197,17 @@ private:
     };
     Given m_given[16];
 
+    // shown(): the last display time the app got.
+    std::atomic<bool> m_steady{false};
+    int64_t m_shown = 0;
+    uint64_t m_shownFrame = 0;
+
     AutoWaitShared* m_shm = nullptr;  // pacing_shared.h
-    // Each frame's display time and when the GPU was done with it, by number % 16.
+    // When the runtime's answer for each frame was due (m_grid), and when the GPU was
+    // done with the frame, by number % 16. Not its display time: VD's jumps by a few ms.
     struct Done {
         uint64_t frame = 0;
-        int64_t display = 0, qpc = 0;
+        int64_t due = 0, qpc = 0;
     };
     Done m_done[16];
     LateRoom m_lateRoom;

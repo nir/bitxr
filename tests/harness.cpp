@@ -157,6 +157,7 @@ bool g_rtStuck = false;  // a fake xrWaitFrame waited 3 s for the last xrBeginFr
 // BITXR_HARNESS_LOOP: the fake runtime checks the order of the frame calls.
 std::atomic<bool> g_loop{false};
 std::atomic<int> g_rtJump{0};         // 1 or -1: the answers come a refresh later or earlier from the next one on
+std::atomic<int64_t> g_rtOff{0};      // added to every predicted display time, ns
 std::atomic<bool> g_rtLate{false};    // every 4th xrWaitFrame returns 3 ms late
 std::atomic<bool> g_rtSteady{false};  // no display times a few ms off
 std::atomic<int> g_rtInWait{0}, g_rtEnds{0}, g_rtOrder{0}, g_rtWrongTime{0}, g_rtHang{0};
@@ -205,7 +206,7 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
             // From the PC's own clock, like VD: late_room.h compares the two.
             const int64_t tick = t0.time_since_epoch().count() + (steady_clock::now() - t0) / period * g_periodNs + 4 * g_periodNs;
             const int f = g_rtWaits + 1;
-            st->predictedDisplayTime = tick + (g_rtSteady ? 0 : f % 7 == 0 ? 6500000 : f % 11 == 0 ? -6500000 : 0);
+            st->predictedDisplayTime = tick + g_rtOff + (g_rtSteady ? 0 : f % 7 == 0 ? 6500000 : f % 11 == 0 ? -6500000 : 0);
             st->predictedDisplayPeriod = g_periodNs;
             st->shouldRender = XR_TRUE;
             g_rtLetGo[f % 4096] = steady_clock::now().time_since_epoch().count();
@@ -2279,6 +2280,7 @@ int main(int argc, char** argv) {
         std::atomic<int> hitMs{0}, hitEvery{0};  // now and then it calls xrWaitFrame that much later
         std::atomic<int> waitJumps{0};  // the wait changed by more than 3 ms from one frame to the next
         std::atomic<int> starts{0}, unevenStarts{0}, unevenShown{0};
+        std::atomic<int64_t> worstShown{0}, shownOff{0};  // the app's display times: furthest from one refresh apart, and the last one's distance to the runtime's
         std::atomic<int64_t> waitedNs{0};  // in xrWaitFrame
         std::atomic<int> waits{0};
         std::atomic<int64_t> aheadNs{0};  // how long before the runtime let a frame go the app had it
@@ -2303,6 +2305,7 @@ int main(int argc, char** argv) {
                 ended++;
                 aheadNs += g_rtLetGo[ended % 4096] - startNs[ended % 4096];
                 aheadN++;
+                shownOff = display - g_rtDisplay[ended % 4096];
                 std::lock_guard lock(m);
                 queue.pop_front();
                 cv.notify_all();
@@ -2339,6 +2342,7 @@ int main(int argc, char** argv) {
                     if (fs.predictedDisplayTime <= prev) back++;
                     minStep = std::min<int64_t>(minStep, fs.predictedDisplayTime - prev);
                     if (std::llabs(fs.predictedDisplayTime - prev - g_periodNs) > 2000000) unevenShown++;
+                    worstShown = std::max<int64_t>(worstShown, std::llabs(fs.predictedDisplayTime - prev - g_periodNs));
                 }
                 prev = fs.predictedDisplayTime;
                 Sleep(workMs);
@@ -2494,6 +2498,37 @@ int main(int argc, char** argv) {
             };
             runFor(1500, "gap closes", 60);
             ahead("how far ahead");
+            // The t-delta asked for, live: more at once, and back down again.
+            set("auto_climb_ms", 5);
+            for (const double want : {60.0, 16.0, 7.0, 3.9}) {
+                set("auto_t_delta_ms", want);
+                // Back from more than a refresh there is no wait left: it climbs again, 5 ms every 2 s.
+                runFor(want > 14 ? 3500 : want > 5 ? 7000 : 3000, "another t-delta", 60);
+                aheadNs = aheadN = 0;
+                runFor(700, "at that t-delta", 60);
+                const double ms = aheadNs / 1e6 / std::max<int>(1, aheadN);
+                printf("loop     %.1f ms ahead, %.1f asked for\n", ms, want);
+                // 60 is more than the app can call ahead: it is just never held.
+                CHECK(want > 20 ? ms > 12 && ms < 30 : std::fabs(ms - want) < 1, "loop: %.1f ms ahead, %.1f asked for", ms, want);
+            }
+            set("auto_climb_ms", 0.5);
+            // The runtime's display times jump by 5 ms, its answers don't. That isn't a
+            // late GPU, and with steady_display_time the app's times hardly show it.
+            for (const int steady : {0, 1}) {
+                set("steady_display_time", steady);
+                runFor(500, "display times settle", 60);
+                worstShown = 0;
+                aheadNs = aheadN = 0;
+                g_rtOff = steady ? 0 : -5000000;
+                runFor(2800, steady ? "display times jump, steady on" : "display times jump, steady off", 65);
+                const double worst = worstShown / 1e6, off = shownOff / 1e6, ms = aheadNs / 1e6 / std::max<int>(1, aheadN);
+                printf("loop     the app's worst step %.2f ms off, %.2f ms from the runtime's in the end; %.1f ms ahead\n", worst, off, ms);
+                CHECK(steady ? worst < 0.2 : worst > 4, "loop: worst step of the app's display times %.2f ms off, steady %d", worst, steady);
+                CHECK(std::fabs(off) < 1, "loop: the app's display time is %.2f ms from the runtime's", off);
+                CHECK(ms < 5, "loop: %.1f ms ahead after the display times jumped", ms);
+            }
+            set("steady_display_time", 0);
+            runFor(500, "settings read again", 60);  // that may hold up a frame, which isn't the jump's doing
             // The runtime's answers move by a refresh. Later: the start rhythm stays for
             // a second, then the extra frame goes. Earlier: right again at once.
             for (const int jump : {1, -1}) {

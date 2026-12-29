@@ -4,8 +4,8 @@
 // finish several ms later than usual. If the wait has used up the time in hand,
 // such a frame misses its refresh in the headset, and nothing else shows it: the
 // frame rate and the display times stay the same.
-//   Fed with each frame's slack, from when the GPU was done with it to its display
-// time. Only how much that varies counts, not its size, which depends on the runtime.
+//   Fed with each frame's slack, from when the GPU was done with it to when the
+// runtime's answer for it was due. Only how much that varies counts, not its size, which depends on the runtime.
 // The room is the gap between the usual (median) frame of the last 2 s and the
 // slowest 10%, once that has been large for a second: a single hitch or a change of
 // scene doesn't count. It grows in one step, and shrinks slowly after 2 quiet seconds.

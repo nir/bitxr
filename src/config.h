@@ -150,6 +150,8 @@ struct Config {
     float pacingMaxWaitMs = 0;
     bool pacingMaxWaitAuto = false;  // BitXR picks that wait
     float pacingAutoMaxMs = 10;      // never longer than this
+    float pacingAutoTDeltaMs = 3.9f;  // lets the app go this long before the runtime's answer
+    bool pacingSteadyDisplay = false;  // the app's predicted display times follow the runtime's slowly
     float pacingAutoFall = 0.9f;     // falls to this share of itself
     float pacingAutoClimbMs = 0.5f;  // climbs this much every 2 s
     float pacingAutoRetrySec = 60;   // tries more than the last limit after this long

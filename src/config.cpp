@@ -260,6 +260,9 @@ Config loadConfig() {
     cfg.pacingMaxWaitMs = std::clamp((float)atof(readString(file, L"max_wait_ms", "0", L"pacing").c_str()), 0.0f, 10.0f);
     cfg.pacingMaxWaitAuto = readString(file, L"max_wait_auto", "0", L"pacing") != "0";
     cfg.pacingAutoMaxMs = std::clamp((float)atof(readString(file, L"auto_max_ms", "10", L"pacing").c_str()), 0.0f, 20.0f);
+    cfg.pacingAutoTDeltaMs =
+        std::clamp((float)atof(readString(file, L"auto_t_delta_ms", "3.9", L"pacing").c_str()), 1.0f, 100.0f);
+    cfg.pacingSteadyDisplay = readString(file, L"steady_display_time", "0", L"pacing") != "0";
     cfg.pacingAutoFall =
         std::clamp((float)atof(readString(file, L"auto_fall_percent", "90", L"pacing").c_str()), 10.0f, 99.0f) / 100;
     cfg.pacingAutoClimbMs =
