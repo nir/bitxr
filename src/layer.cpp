@@ -600,6 +600,7 @@ XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* i
     int64_t release = 0;
     bool guessed = false;
     XrResult res = WaitShift::get().wait(g.next.WaitFrame, session, info, state, &release, &guessed);
+    const int64_t display = XR_SUCCEEDED(res) && state ? state->predictedDisplayTime : 0;  // before display_shift_ms
     if (XR_SUCCEEDED(res) && state)  // [pacing] display_shift_ms: clockwork + shift instead of VD's time
         state->predictedDisplayTime =
             DisplayShift::get().onWait(state->predictedDisplayTime, state->predictedDisplayPeriod, guessed);
@@ -608,6 +609,14 @@ XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* i
         if (Pacing::get().on())
             Pacing::get().onWait(t0.QuadPart, release, state->predictedDisplayTime, state->predictedDisplayPeriod);
         g.displayPeriodMs = double(state->predictedDisplayPeriod) / 1e6;
+        int64_t shown;
+        if (StatsPanel::get().on() && xrTimeToQpc(display, &shown)) {
+            LARGE_INTEGER now, freq;
+            QueryPerformanceFrequency(&freq);
+            QueryPerformanceCounter(&now);
+            StatsPanel::get().onWait(double(shown - now.QuadPart) * 1000.0 / double(freq.QuadPart),
+                                     g.displayPeriodMs);
+        }
     }
     return res;
 }

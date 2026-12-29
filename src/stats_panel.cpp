@@ -45,6 +45,8 @@ void StatsPanel::configure(const Config& c) {
     m_yDeg = c.panelYDeg;
     m_scale = c.panelScale;
     m_memory = c.panelMemory;
+    if (c.panelLatencyMinusHalf != m_minusHalf) m_latency.clear();
+    m_minusHalf = c.panelLatencyMinusHalf;
     if (c.panelShow != m_on) {
         logf("panel: %s", c.panelShow ? "on" : "off");
         m_on = c.panelShow;
@@ -59,11 +61,18 @@ void StatsPanel::configure(const Config& c) {
 
 void StatsPanel::clear() {
     m_frames.clear();
+    m_latency.clear();
     m_load.clear();
     m_lastEnd = 0;
 }
 
 // ------------------------------------------------------------ measuring
+
+void StatsPanel::onWait(double msToDisplay, double periodMs) {
+    if (!m_on || msToDisplay <= 0) return;  // due before a pause (loading): says nothing
+    m_latency.push_back(float(msToDisplay - (m_minusHalf ? periodMs / 2 : 0)));
+    while (m_latency.size() > kFrames) m_latency.pop_front();
+}
 
 bool StatsPanel::onEnd() {
     if (!m_on) return false;
@@ -97,6 +106,12 @@ void StatsPanel::onStatus(const Status& st) {
     t.frame[0] = pct(v, 0.50);
     t.frame[1] = pct(v, 0.95);
     t.frame[2] = pct(v, 1.00);
+    t.haveLatency = m_latency.size() >= 20;
+    if (t.haveLatency) {
+        double l = 0;
+        for (float f : m_latency) l += f;
+        t.latency = l / double(m_latency.size());
+    }
     t.haveLoad = !m_load.empty();
     if (t.haveLoad) {
         double s = 0;
@@ -200,17 +215,23 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
     put(big, !t.haveLoad ? kInk : t.load >= 94 ? kAlert : t.load >= 85 ? kWarn : kGood, kW - 28, 70, TA_RIGHT, s);
     put(mid, kSoft, kW - 28 - widthOf(big, s) - 12, 70, TA_RIGHT, "GPU load");
 
+    // From xrWaitFrame's return to the predicted display time, on average. "-" when the runtime can't convert its times.
+    if (t.haveLatency) snprintf(s, sizeof(s), "%.1f ms", std::clamp(t.latency, -999.9, 999.9));
+    else strcpy_s(s, "-");
+    put(soft, kSoft, 28, 110, TA_LEFT, "Latency (200 frames)");
+    put(mid, kInk, kW - 28, 110, TA_RIGHT, s);
+
     // Frame times: the middle one, the slowest 5%, and the slowest of all.
     const int col[3] = {308, 392, 472};
     const char* head[3] = {"p50", "p95", "max"};
-    put(mid, kInk, 28, 122, TA_LEFT, "Frame Times");
-    put(soft, kSoft, 28, 156, TA_LEFT, "last 200 frames (ms)");
+    put(mid, kInk, 28, 158, TA_LEFT, "Frame Times");
+    put(soft, kSoft, 28, 192, TA_LEFT, "last 200 frames (ms)");
     for (int i = 0; i < 3; i++) {
-        put(soft, kSoft, col[i], 122, TA_RIGHT, head[i]);
+        put(soft, kSoft, col[i], 158, TA_RIGHT, head[i]);
         // Capped, so that a pause such as loading a mission can't run one column into the next.
         if (t.warm) snprintf(s, sizeof(s), "%.1f", std::min(t.frame[i], 199.9));
         else strcpy_s(s, "-");
-        put(mid, kInk, col[i], 156, TA_RIGHT, s);
+        put(mid, kInk, col[i], 192, TA_RIGHT, s);
     }
 
     // What the lights of the aircraft and of others near it cost, between two thin lines. All dark gray at 0%, and when
@@ -221,10 +242,10 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
                            kRed = RGB(255, 105, 70);
         const int pct = std::max(0, (int)std::lround(st.floodLights));
         snprintf(s, sizeof(s), "%d%%", pct);
-        put(soft, pct == 0 ? kDim : kSoft, 28, 202, TA_LEFT, "Aircraft lights GPU load");
-        put(soft, pct == 0 ? kDim : pct < 2 ? kBlue : pct < 4 ? kYellow : kRed, kW - 28, 202, TA_RIGHT, s);
+        put(soft, pct == 0 ? kDim : kSoft, 28, 238, TA_LEFT, "Aircraft lights GPU load");
+        put(soft, pct == 0 ? kDim : pct < 2 ? kBlue : pct < 4 ? kYellow : kRed, kW - 28, 238, TA_RIGHT, s);
         HBRUSH thin = CreateSolidBrush(RGB(62, 69, 75));
-        for (int y : {174, 217}) {
+        for (int y : {210, 253}) {
             const RECT r = {28, y, kW - 28, y + 1};
             FillRect(dc, &r, thin);
         }
@@ -238,9 +259,9 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
     };
     if (st.smearMs >= 0) snprintf(s, sizeof(s), "On, %.2f ms p50", st.smearMs);
     else strcpy_s(s, "Off");
-    line(248, "Soft edges", st.smearMs >= 0 ? kGood : kSoft, s);
-    line(280, "Geometry", st.geometry ? kGood : kSoft, st.geometry ? "Foveated" : "Full detail");
-    line(312, "Effects",
+    line(284, "Soft edges", st.smearMs >= 0 ? kGood : kSoft, s);
+    line(316, "Geometry", st.geometry ? kGood : kSoft, st.geometry ? "Foveated" : "Full detail");
+    line(348, "Effects",
          st.ssaoOff || st.ssaoSkipped ? kAlert : st.stepDown ? kWarn : st.effects ? kGood : kSoft,
          st.ssaoOff       ? "SSAO off"
          : st.ssaoSkipped ? "Adaptive: SSAO off"
@@ -250,7 +271,7 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
                           : "Foveated");
     if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
     else strcpy_s(s, "Off");
-    line(344, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
+    line(380, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
     put(soft, kSoft, kW - 28, height - 22, TA_RIGHT, "BitXR " BITXR_VERSION);
     if (t.memory) {
         constexpr int kX = 100;
@@ -275,15 +296,15 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
             snprintf(s, sizeof(s), "%s %.0f MB/s", what, std::min(w.mbs, 999.0));
             put(soft, faded(kWarn), x + widthOf(soft, " - "), y, TA_LEFT, s);
         };
-        put(mid, kInk, 28, 392, TA_LEFT, "DCS Memory Use");
+        put(mid, kInk, 28, 428, TA_LEFT, "DCS Memory Use");
         // In RAM / everything it asked for. A gap is normal: no colour.
-        warn(pair(424, "RAM", mem.appInRam, mem.appTotal, false), 424, "Swapping", swap);
+        warn(pair(460, "RAM", mem.appInRam, mem.appTotal, false), 460, "Swapping", swap);
         // In use / what Windows wants it to stay under.
-        warn(pair(456, "GPU", mem.gpuUse, mem.gpuBudget, true), 456, "Evicting", evict);
-        put(mid, kInk, 28, 504, TA_LEFT, "System Physical Memory");
-        pair(536, "RAM", mem.ramUsed, mem.ramTotal, true);
+        warn(pair(492, "GPU", mem.gpuUse, mem.gpuBudget, true), 492, "Evicting", evict);
+        put(mid, kInk, 28, 540, TA_LEFT, "System Physical Memory");
+        pair(572, "RAM", mem.ramUsed, mem.ramTotal, true);
         // The card is nearly always almost full, as unused memory stays on it: no colour.
-        pair(568, "GPU", mem.gpuUsed, mem.gpuTotal, false);
+        pair(604, "GPU", mem.gpuUsed, mem.gpuTotal, false);
     }
     SelectObject(dc, oldFont);
     for (HFONT o : {big, mid, soft}) DeleteObject(o);

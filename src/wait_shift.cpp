@@ -61,7 +61,7 @@ void WaitShift::setAuto(float fall, float climbMs, float retrySec, float maxMs) 
         logf("pacing: auto wait falls to %.0f%%, climbs %.2f ms every 2 s, tries more after %.0f s, at most %.1f ms",
              fall * 100, climbMs, retrySec, maxMs);
     if (!d) return;
-    maxMs *= m_scale;
+    maxMs = top();
     // Counts at once, not from the next check on. What was learned about longer
     // waits goes, so that raising it again climbs right away.
     std::lock_guard lock(m_mutex);
@@ -80,7 +80,7 @@ void WaitShift::setAuto(float fall, float climbMs, float retrySec, float maxMs) 
 }
 
 void WaitShift::autoReset() {
-    m_autoWait = std::min(5.0f * m_scale, top());
+    m_autoWait = top();
     m_settled = m_settledBefore = m_autoWait;
     m_limit = m_limitBefore = 0;
     m_badRow = m_goodRow = 0;
@@ -106,6 +106,9 @@ void WaitShift::setPeriod() {
     if (rounded == m_hz) return;
     m_hz = rounded;
     m_scale = float(std::min(72.0 / rounded, 1.0));
+    m_periodMs = 1000.0f / float(rounded);
+    m_gridN = 0;
+    m_aim = 0;
     std::fill(m_slips, m_slips + kSlips, 0.0f);
     m_slipAt = 0;
     autoReset();
@@ -160,12 +163,12 @@ void WaitShift::autoFrame(uint64_t k, double spareMs, int64_t display, int64_t n
     m_autoLastEnd = now;
     m_autoLastDisplay = display;
     if (m_shm && immediate() && m_auto) {
-        m_shm->waitMs = m_beat ? std::clamp(float(level()), 0.0f, 20.0f) : 0.0f;  // what DCS really waits
+        m_shm->waitMs = m_aim ? std::clamp(float(m_aimWait), 0.0f, 20.0f) : 0.0f;  // what DCS really waits
         m_shm->updatedMs = GetTickCount64();
     }
     if (!immediate() || !m_auto || !lastEnd || double(now - lastEnd) > 0.1 * double(m_freq)) {
         // Off, or the app stopped for a while (loading, a menu): that says nothing about the wait.
-        m_spareN = m_lateEnds = m_missed = m_uneven = m_led = m_short = 0;
+        m_spareN = m_lateEnds = m_missed = m_uneven = m_led = m_short = m_drop = 0;
         m_lateRoom.restart();
         return;
     }
@@ -193,11 +196,12 @@ void WaitShift::autoStep(int64_t now) {
     const int n = m_spareN;
     std::sort(m_spare, m_spare + n);
     const float old = m_autoWait;
-    const double fall = m_fall, climb = m_climb, most = top(), usual = m_beat ? level() : 0;
+    const double fall = m_fall, climb = m_climb, most = top(), usual = m_aim ? m_aimWait : 0;
     double w = old;
     const char* what = "steady";
     const char* why = nullptr;
     if (m_missed) why = "missed refresh";
+    else if (m_drop) why = "a refresh of slack gone at once";
     else if (m_uneven * 100 > 3 * n) why = "uneven start rhythm";
     else if (m_led * 20 > n) why = "the runtime was ready before the wait was over";
     if (m_short > 0) {
@@ -255,8 +259,8 @@ void WaitShift::autoStep(int64_t now) {
             what = "settled";
         } else if (maxWaitNow() < old) {
             what = "shorter for frames the GPU finishes late";
-        } else if (usual < old - 1) {
-            what = "can't wait longer";  // DCS's own work fills the rest of the frame
+        } else if (now < m_freezeUntil) {
+            what = "settling after a jump";
         } else if (old < most) {
             m_probing = m_limit > 0;
             w = old + climb;
@@ -277,14 +281,14 @@ void WaitShift::autoStep(int64_t now) {
     m_autoWait = float(w);
     // Every bad check and fall, else every 10 s.
     if (why || w < old || now - m_autoLogged > 10 * m_freq) {
-        logf("pacing: auto wait %.1f ms (was %.1f, really %.1f; %s%s%s; limit %.1f); over %d frames: %d uneven starts, %d "
+        logf("pacing: aims at %.1f ms ahead: auto wait %.1f ms (was %.1f, really %.1f; %s%s%s; limit %.1f); over %d frames: %d uneven starts, %d "
              "missed refreshes, the runtime ready first %d times; time in hand at xrEndFrame %.1f ms median, %.1f ms for "
              "the slowest 5%%, %d too late",
-             w, old, usual, what, why ? ": " : "", why ? why : "", m_limit, n, m_uneven, m_missed, m_led, m_spare[n / 2],
+             m_periodMs - w, w, old, usual, what, why ? ": " : "", why ? why : "", m_limit, n, m_uneven, m_missed, m_led, m_spare[n / 2],
              m_spare[n / 20], m_lateEnds);
         m_autoLogged = now;
     }
-    m_spareN = m_lateEnds = m_missed = m_uneven = m_led = m_short = 0;
+    m_spareN = m_lateEnds = m_missed = m_uneven = m_led = m_short = m_drop = 0;
 }
 
 double WaitShift::level() const {
@@ -453,6 +457,107 @@ int64_t WaitShift::beat(int64_t called) {
     return next;
 }
 
+// The runtime let a frame go. Its answers come one refresh apart, give or take a
+// few ms: m_grid follows them slowly. When they move by a whole refresh, that is
+// taken over as it is:
+//   - earlier: at once, or the app would start too late. It has lost a refresh of
+//     slack, like in a stutter, and counts as trouble in autoStep;
+//   - later: from the second answer on, as one alone may just be late.
+// After either the gap isn't closed for a second (m_freezeUntil), so that nothing
+// chases a rhythm that is still settling. If jumps keep coming, for 5 s at most.
+void WaitShift::answered(uint64_t frame, int64_t t) {
+    const double period = double(m_last.predictedDisplayPeriod) * double(m_freq) / 1e9;
+    if (period <= 0 || !m_freq) return;
+    const bool pause = double(t - m_gridSeen) > 0.1 * double(m_freq);  // loading, or a menu
+    m_gridSeen = t;
+    if (!m_gridN || pause || frame <= m_gridFrame) {
+        m_grid = t;
+        m_gridFrame = frame;
+        m_gridN = 1;
+        m_rise = 0;
+        return;
+    }
+    int64_t due = m_grid + int64_t(double(frame - m_gridFrame) * period);
+    double off = double(t - due) / period;  // in refreshes
+    m_rise = off > 0.6 ? m_rise + 1 : 0;
+    m_gridFrame = frame;
+    m_gridN = std::min(m_gridN + 1, 16);
+    if (m_rise == 1) {
+        m_grid = due;
+        return;
+    }
+    if (std::fabs(off) > 0.6) {
+        const int n = int(std::lround(off));
+        due += int64_t(n * period);
+        off -= n;
+        m_rise = 0;
+        if (m_gridN >= 8) {
+            (n < 0 ? m_downs : m_ups)++;
+            if (n < 0) m_drop++;
+            if (!m_lastJump || t - m_lastJump > m_freq) m_freezeFrom = t;
+            m_lastJump = t;
+            m_freezeUntil = std::min(t + m_freq, m_freezeFrom + 5 * m_freq);
+        }
+    }
+    const double most = 3.0 * double(m_freq) / 1000.0;
+    m_grid = due + int64_t(std::clamp(off * period, -most, most) / m_gridN);
+}
+
+// Auto: the app called xrWaitFrame. When to let it go: as far ahead of the
+// runtime's next answer as BitXR now aims for (a refresh minus the wait). Worked
+// out anew for each frame, so no wait can build up that is wrong after a jump.
+//   Starts stay one refresh apart and move by at most 0.2 ms a frame towards that,
+// too little to see; only if they would come more than half a refresh too late
+// they move at once.
+int64_t WaitShift::aim(uint64_t k, int64_t called) {
+    const double perMs = double(m_freq) / 1000.0, periodMs = double(m_last.predictedDisplayPeriod) / 1e6;
+    const int64_t period = int64_t(periodMs * perMs);
+    if (m_gridN < 8 || period <= 0) {
+        m_aim = 0;
+        return called;
+    }
+    if (k <= m_gridFrame) {  // the runtime has let this very frame go already
+        if (m_aim) m_aim += period;
+        return called;
+    }
+    const double ahead = periodMs - (m_overload ? 0.0 : double(maxWaitNow()));
+    const int64_t target = m_grid + int64_t(k - m_gridFrame) * period - int64_t(ahead * perMs);
+    int64_t next;
+    if (!m_aim || called - m_aim > 3 * period) {
+        next = std::max(called, target);
+        m_aimWait = 0;
+        m_lateRoom.restart();
+    } else {
+        next = m_aim + period;
+        const double gap = double(target - next) / perMs;  // > 0: too far ahead
+        if (gap < -periodMs / 2) {
+            next = target;
+            m_lateRoom.restart();
+        } else if (gap < 0) {
+            next += int64_t(std::max(gap, -0.2) * perMs);
+        } else if (m_spareAvg < -9 * m_scale) {
+            next -= int64_t(0.1 * perMs);  // frames come nearly a whole refresh late: the answers would, too
+        } else if (called >= m_freezeUntil) {
+            next += int64_t(std::min(gap, 0.2) * perMs);
+            if (gap > 1) m_lateRoom.restart();  // the starts move: that isn't the GPU being late
+        }
+        // The app is late itself, with an extra frame to lose: no catching up with that.
+        if (called > next && target > next) next = std::min(called, target);
+    }
+    next = std::min(next, called + 2 * period);
+    m_aim = next;
+    const double left = double(next - called) / perMs;
+    m_aimWait += (std::max(left, 0.0) - m_aimWait) / 32;
+    m_beats++;
+    m_levelSum += std::max(left, 0.0);
+    if (left < -1) {
+        m_lateCalls++;
+        m_lateSum -= left;
+        m_lateMax = std::max(m_lateMax, -left);
+    }
+    return next;
+}
+
 std::string WaitShift::mode() const {
     char b[48];
     if (immediate()) {
@@ -529,6 +634,7 @@ void WaitShift::worker() {
             m_lastFrame = m_tokFrame;
             m_haveLast = true;
             m_direct = false;
+            answered(m_tokFrame, t);
             const Given& g = m_given[m_tokFrame % 16];
             if (isEarly(m_tokFrame) && g.qpc) m_headMs += double(t - g.qpc) * 1000.0 / double(m_freq);
         } else {
@@ -566,7 +672,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     m_runtimeLed[k % 16] = false;
     m_callQpc[k % 16] = called;
     if (!now0) {
-        m_beat = m_lastCall = 0;
+        m_beat = m_aim = m_lastCall = 0;
         m_overload = false;
     }
 
@@ -632,7 +738,9 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         if (k > m_endSent + 2)
             m_cv.wait_for(lock, std::chrono::seconds(1), [&] { return m_tok != kRunning; });
         watchOverload(called);
-        const int64_t until = beat(called);
+        const bool automatic = m_auto;
+        (automatic ? m_beat : m_aim) = 0;
+        const int64_t until = automatic ? aim(k, called) : beat(called);
         if (until > called) {  // or until the runtime lets this very frame go
             lock.unlock();
             napUntil(until, k);
@@ -815,7 +923,9 @@ void WaitShift::drain() {
     m_direct = false;
     m_haveLast = false;
     m_autoLastEnd = 0;
-    m_beat = 0;
+    m_beat = m_aim = 0;
+    m_gridN = m_rise = 0;
+    m_freezeUntil = m_lastJump = 0;
     m_spareAvg = 5;
     m_overload = false;
     m_lastCall = m_overloadEnd = 0;
@@ -852,7 +962,13 @@ void WaitShift::maybeLog(int64_t now) {
                  "held %d times; xrEndFrame waited for the runtime %d times, %.1f ms on average; %d not handed in",
                  mode().c_str(), m_earlyN, m_headMs / m_earlyN, m_off, m_handed, m_heldN, m_endWaits,
                  m_endWaits ? m_endWaitMs / m_endWaits : 0.0, m_drops);
-        if (m_beats)
+        if (m_beats && m_auto)
+            logf("pacing: aimed at %.1f ms ahead at the end of these 10 s: %d frames, %.1f ms wait on average; %d calls came more "
+                 "than 1 ms after the start (%.1f ms on average, %.1f at most); the runtime's answers jumped a refresh later %d "
+                 "times, earlier %d times",
+                 m_periodMs - maxWaitNow(), m_beats, m_levelSum / m_beats, m_lateCalls,
+                 m_lateCalls ? m_lateSum / m_lateCalls : 0.0, m_lateMax, m_ups, m_downs);
+        else if (m_beats)
             logf("pacing: steady beat these 10 s: %d frames, %.1f ms wait on average; %d calls came more than 1 ms late "
                  "(%.1f ms on average, %.1f at most); %d came after the beat; back on time after %.1f frames on average",
                  m_beats, m_levelSum / m_beats, m_lateCalls, m_lateCalls ? m_lateSum / m_lateCalls : 0.0, m_lateMax,
@@ -869,6 +985,7 @@ void WaitShift::maybeLog(int64_t now) {
     m_lateMs = m_endWaitMs = m_headMs = 0;
     m_beats = m_lateCalls = m_broken = m_lateRuns = m_lateRunFrames = 0;
     m_lateSum = m_lateMax = m_levelSum = 0;
+    m_ups = m_downs = 0;
 }
 
 }  // namespace bitxr

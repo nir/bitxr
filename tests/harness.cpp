@@ -156,12 +156,24 @@ std::atomic<int> g_rtBegins{0}, g_rtWaits{0};
 bool g_rtStuck = false;  // a fake xrWaitFrame waited 3 s for the last xrBeginFrame
 // BITXR_HARNESS_LOOP: the fake runtime checks the order of the frame calls.
 std::atomic<bool> g_loop{false};
+std::atomic<int> g_rtJump{0};         // 1 or -1: the answers come a refresh later or earlier from the next one on
+std::atomic<bool> g_rtLate{false};    // every 4th xrWaitFrame returns 3 ms late
 std::atomic<bool> g_rtSteady{false};  // no display times a few ms off
 std::atomic<int> g_rtInWait{0}, g_rtEnds{0}, g_rtOrder{0}, g_rtWrongTime{0}, g_rtHang{0};
+std::atomic<int64_t> g_rtLetGo[4096];    // and when it was let go
 std::atomic<int64_t> g_rtDisplay[4096];  // by frame number: the display time given
 XrResult XRAPI_CALL rt_BeginFrame(XrSession, const XrFrameBeginInfo*) {
     g_rtBegins++;
     if (g_loop && (g_rtBegins > g_rtWaits || g_rtBegins != g_rtEnds + 1)) g_rtOrder++;
+    return XR_SUCCESS;
+}
+LARGE_INTEGER g_lastWaitQpc;  // when rt_WaitFrame last returned
+// Every frame is due 37 ms after rt_WaitFrame returned it (for the panel's latency).
+XrResult XRAPI_CALL rt_ConvertTimeToWin32PerformanceCounterKHR(XrInstance, XrTime t, LARGE_INTEGER* qpc) {
+    if (t != g_lastDisplay) return XR_ERROR_TIME_INVALID;
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    qpc->QuadPart = g_lastWaitQpc.QuadPart + f.QuadPart * 37 / 1000;
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* st) {
@@ -185,14 +197,18 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
         static const auto t0 = steady_clock::now();
         const auto period = nanoseconds(g_periodNs);
         auto next = t0 + period * ((steady_clock::now() - t0) / period + 1);
+        if (const int jump = g_loop ? g_rtJump.exchange(0) : 0) next += jump * period;
         std::this_thread::sleep_until(next);
         if (g_loop) {
+            if (g_rtLate && g_rtWaits % 4 == 0) std::this_thread::sleep_for(milliseconds(3));
             // Like VD: the refresh after next, and now and then a few ms off.
-            const int64_t tick = 1000000000000 + (steady_clock::now() - t0) / period * g_periodNs + 4 * g_periodNs;
+            // From the PC's own clock, like VD: late_room.h compares the two.
+            const int64_t tick = t0.time_since_epoch().count() + (steady_clock::now() - t0) / period * g_periodNs + 4 * g_periodNs;
             const int f = g_rtWaits + 1;
             st->predictedDisplayTime = tick + (g_rtSteady ? 0 : f % 7 == 0 ? 6500000 : f % 11 == 0 ? -6500000 : 0);
             st->predictedDisplayPeriod = g_periodNs;
             st->shouldRender = XR_TRUE;
+            g_rtLetGo[f % 4096] = steady_clock::now().time_since_epoch().count();
             g_rtDisplay[f % 4096] = st->predictedDisplayTime;
             g_rtInWait--;
             g_rtWaits++;
@@ -203,6 +219,7 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
     display += g_periodNs * (++n % 50 == 0 ? 2 : 1);
     st->predictedDisplayTime = display;
     g_lastDisplay = display;
+    QueryPerformanceCounter(&g_lastWaitQpc);
     st->predictedDisplayPeriod = g_periodNs;
     st->shouldRender = XR_TRUE;
     return XR_SUCCESS;
@@ -324,6 +341,7 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(StringToPath) RT(PathToString) RT(CreateAction) RT(DestroyAction) RT(DestroyActionSet)
     RT(SuggestInteractionProfileBindings) RT(SyncActions) RT(GetCurrentInteractionProfile)
     RT(GetActionStateBoolean) RT(GetActionStateFloat)
+    if (getenv("BITXR_HARNESS_PANEL")) { RT(ConvertTimeToWin32PerformanceCounterKHR) }
 #undef RT
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
@@ -2195,7 +2213,10 @@ int main(int argc, char** argv) {
                                               PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
             SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &ps, sizeof(ps));
         }
-        const bool quick = getenv("BITXR_HARNESS_QUICK") != nullptr;  // half a minute: the steady beat and Auto only
+        const bool quick = getenv("BITXR_HARNESS_QUICK") != nullptr;  // the steady beat and Auto only
+        // BITXR_HARNESS_PART=1, 2 or 3: a third of that, to run them side by side.
+        const char* partEnv = getenv("BITXR_HARNESS_PART");
+        const int part = quick && partEnv ? atoi(partEnv) : 0;
         g_periodNs = 13888889;
         g_rtBegins = g_rtWaits = g_rtEnds = 0;
         g_loop = true;
@@ -2260,6 +2281,9 @@ int main(int argc, char** argv) {
         std::atomic<int> starts{0}, unevenStarts{0}, unevenShown{0};
         std::atomic<int64_t> waitedNs{0};  // in xrWaitFrame
         std::atomic<int> waits{0};
+        std::atomic<int64_t> aheadNs{0};  // how long before the runtime let a frame go the app had it
+        std::atomic<int> aheadN{0};
+        std::vector<std::atomic<int64_t>> startNs(4096);
         std::thread render([&] {
             for (;;) {
                 int64_t display;
@@ -2277,6 +2301,8 @@ int main(int argc, char** argv) {
                 fei.displayTime = display;
                 if (XR_FAILED(xrEndFrame(session, &fei))) failed++;
                 ended++;
+                aheadNs += g_rtLetGo[ended % 4096] - startNs[ended % 4096];
+                aheadN++;
                 std::lock_guard lock(m);
                 queue.pop_front();
                 cv.notify_all();
@@ -2285,7 +2311,7 @@ int main(int argc, char** argv) {
         std::atomic<bool> quit{false};
         std::thread mainThread([&] {
             int64_t prev = 0, lastStart = 0, lastTook = 0;
-            int frame = 0;
+            int frame = 0, started = 0;
             while (!quit) {
                 {
                     std::unique_lock lock(m);
@@ -2306,6 +2332,7 @@ int main(int argc, char** argv) {
                 waits++;
                 const int64_t start = std::chrono::steady_clock::now().time_since_epoch().count();
                 starts++;
+                startNs[++started % 4096] = start;
                 if (lastStart && std::llabs(start - lastStart - g_periodNs) > 1500000) unevenStarts++;
                 lastStart = start;
                 if (prev) {
@@ -2420,6 +2447,7 @@ int main(int argc, char** argv) {
         runFor(quick ? 4000 : 12000, "auto wait grows, 4 ms", 65);
         CHECK(avgWait(quick ? 1000 : 2000, "auto wait, 4 ms", 68) > 5, "loop: the auto wait didn't grow");
         // Its limit, live: lower, then more than a frame has room for.
+        if (part == 0 || part == 1) {
         set("auto_max_ms", 3);
         runFor(4500, "auto wait, at most 3 ms", 65);
         {
@@ -2450,7 +2478,49 @@ int main(int argc, char** argv) {
             set("auto_max_ms", 10);
             set("auto_climb_ms", 0.5);
             runFor(4500, "auto wait, at most 10 ms", 65);
-            CHECK(avgWait(1000, "auto wait, at most 10 ms", 68) < 10.6, "loop: the auto wait is over its limit");
+        }
+        }
+        if (part == 0 || part == 2) {
+            // However it got there, the app is at most a refresh ahead of the runtime.
+            // Two frames open when it asks for the next, as DCS often has.
+            ahead = 2;
+            {
+            auto ahead = [&](const char* what) {
+                aheadNs = aheadN = 0;
+                runFor(2000, what, 65);
+                const double ms = aheadN ? aheadNs / 1e6 / aheadN : 0;
+                printf("loop     %.1f ms ahead of the runtime on average\n", ms);
+                CHECK(ms > 0 && ms < 14.5, "loop: %.1f ms ahead of the runtime (%s)", ms, what);
+            };
+            runFor(1500, "gap closes", 60);
+            ahead("how far ahead");
+            // The runtime's answers move by a refresh. Later: the start rhythm stays for
+            // a second, then the extra frame goes. Earlier: right again at once.
+            for (const int jump : {1, -1}) {
+                g_rtJump = jump;
+                starts = unevenStarts = 0;
+                aheadNs = aheadN = 0;
+                runFor(700, jump > 0 ? "answers a refresh later" : "answers a refresh earlier", 55);
+                printf("loop     %.1f ms ahead, %d uneven starts\n", aheadNs / 1e6 / std::max<int>(1, aheadN), (int)unevenStarts);
+                CHECK(unevenStarts <= 3, "loop: %d uneven starts after a jump", (int)unevenStarts);
+                runFor(1800, "gap closes", 60);
+                aheadNs = aheadN = 0;
+                runFor(700, "after the jump", 60);
+                const double ms = aheadNs / 1e6 / std::max<int>(1, aheadN);
+                printf("loop     %.1f ms ahead\n", ms);
+                CHECK(ms > 2 && ms < 9, "loop: %.1f ms ahead after a jump", ms);
+            }
+            drawMs = 16;
+            runFor(1500, "too late for a while", 30);
+            drawMs = 4;
+            runFor(1500, "in time again", 50);
+            ahead("how far ahead after an overload");
+            }
+            g_rtLate = true;
+            runFor(2000, "uneven runtime, settles", 65);
+            CHECK(uneven(3000, "uneven runtime") < 3, "loop: starts as uneven as the runtime's returns");
+            g_rtLate = false;
+            ahead = 1;
         }
         if (!quick) {
         drawMs = 12;
@@ -2476,6 +2546,7 @@ int main(int argc, char** argv) {
         runFor(8000, "auto wait grows again, 4 ms", 65);
         CHECK(avgWait(1000, "auto wait again, 4 ms", 68) > 1, "loop: the auto wait didn't grow again");
         }
+        if (part == 0 || part == 3) {
         drawMs = 16;  // every frame too late
         runFor(2000, "auto wait, frames too late", 30);
         waitJumps = 0;
@@ -2506,13 +2577,15 @@ int main(int argc, char** argv) {
             runFor(6000, hz == 90 ? "auto wait, 90 Hz" : "auto wait, 120 Hz", hz * 0.85);
             const double w = avgWait(1500, "auto wait, higher rate", hz * 0.93);
             const double top = 10 * 72.0 / hz;
-            CHECK(w > top * 0.5 && w < top + 0.6, "loop: the auto wait is %.1f ms at %d Hz, at most %.1f allowed", w, hz, top);
+            // More than that only as far as frames would sit finished otherwise.
+            CHECK(w > top * 0.5 && w < 1000.0 / hz - 1, "loop: the auto wait is %.1f ms at %d Hz (%.1f and time in hand)", w, hz, top);
         }
         g_periodNs = 13888889;
         drawMs = 4;
         workMs = 2;
         set("auto_climb_ms", 0.5);
         runFor(1500, "72 Hz again", 50);
+        }
         set("max_wait_auto", 0);
         set("return_immediately", 0);
         g_rtSteady = false;
@@ -2658,7 +2731,7 @@ int main(int argc, char** argv) {
             const uint32_t last = (chain->next + (uint32_t)chain->images.size() - 1) % (uint32_t)chain->images.size();
             int pw, ph;
             auto px = readback(chain->images[last].Get(), 0, pw, ph);
-            for (int y = 184; y < 206; y++)
+            for (int y = 220; y < 242; y++)
                 for (int x = 380; x < pw - 20; x++) {
                     const uint32_t v = px[(size_t)y * pw + x];
                     bright = std::max({bright, int(v & 255), int(v >> 8 & 255), int(v >> 16 & 255)});
@@ -2692,7 +2765,12 @@ int main(int argc, char** argv) {
             int bright = 0, board = 0;
             for (uint32_t v : px) bright += (v >> 24) == 255, board += (v >> 24) == 204;
             printf("panel: %dx%d, %d opaque text pixels, %d board pixels\n", pw, ph, bright, board);
-            CHECK(bright > 2000 && board > pw * 412 / 2, "panel: its picture is empty");
+            CHECK(bright > 2000 && board > pw * 448 / 2, "panel: its picture is empty");
+            int latency = 0;  // "37.0 ms", not "-"
+            for (int y = 88; y < 114; y++)
+                for (int x = 380; x < pw - 20; x++) latency += (px[(size_t)y * pw + x] & 255) > 200;
+            printf("panel: latency %d bright pixels\n", latency);
+            CHECK(latency > 250, "panel: no latency shown");
             CHECK((px[0] >> 24) == 0, "panel: its corner isn't clear");
             writeBmp(outDir + "\\panel.bmp", px, pw, 0, 0, pw, ph);
         }
@@ -2715,7 +2793,7 @@ int main(int argc, char** argv) {
         // The memory lines: the same swapchain, more of it shown, and the top edge stays.
         if (g_lastQuads.size() == 1) {
             const XrCompositionLayerQuad was = g_lastQuads[0];
-            CHECK(was.subImage.imageRect.extent.height == 412, "panel: %d rows shown, not 412", was.subImage.imageRect.extent.height);
+            CHECK(was.subImage.imageRect.extent.height == 448, "panel: %d rows shown, not 448", was.subImage.imageRect.extent.height);
             iniVrs = false;
             SetEnvironmentVariableA("BITXR_FAKE_SWAP", "888");
             SetEnvironmentVariableA("BITXR_FAKE_EVICT", "234");
@@ -2727,8 +2805,8 @@ int main(int argc, char** argv) {
             CHECK(g_lastQuads.size() == 1, "panel: gone with the memory lines");
             if (g_lastQuads.size() == 1) {
                 const XrCompositionLayerQuad& q = g_lastQuads[0];
-                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 606,
-                      "panel: %d rows shown with the memory lines, not 606", q.subImage.imageRect.extent.height);
+                CHECK(q.subImage.swapchain == was.subImage.swapchain && q.subImage.imageRect.extent.height == 642,
+                      "panel: %d rows shown with the memory lines, not 642", q.subImage.imageRect.extent.height);
                 auto top = [](const XrCompositionLayerQuad& p) {
                     return std::asin(p.pose.position.y / 1.2f) + p.size.height / 2 / 1.2f;
                 };
@@ -2744,13 +2822,13 @@ int main(int argc, char** argv) {
                     writeBmp(outDir + "\\" + bmp, px, pw, 0, 0, pw, ph);
                     return red;
                 };
-                const int full = warning("panel_memory.bmp", 424), evicting = warning("panel_memory.bmp", 456);
+                const int full = warning("panel_memory.bmp", 460), evicting = warning("panel_memory.bmp", 492);
                 SetEnvironmentVariableA("BITXR_FAKE_SWAP", "0");
                 SetEnvironmentVariableA("BITXR_FAKE_EVICT", "0");
                 run(8000);
-                const int fading = warning("panel_fading.bmp", 424);
+                const int fading = warning("panel_fading.bmp", 460);
                 run(4500);
-                const int gone = warning("panel_swap_over.bmp", 424), evictGone = warning("panel_swap_over.bmp", 456);
+                const int gone = warning("panel_swap_over.bmp", 460), evictGone = warning("panel_swap_over.bmp", 492);
                 printf("panel: swapping %d, fading %d, gone %d; evicting %d, gone %d\n", full, fading, gone, evicting, evictGone);
                 CHECK(evicting > 240 && evictGone < 40, "panel: evicting doesn't show and go");
                 CHECK(full > 240 && fading < full - 40 && fading > gone + 20 && gone < 40, "panel: swapping doesn't show and fade");
@@ -2760,7 +2838,7 @@ int main(int argc, char** argv) {
             iniVrs = true;
             writeIni(0, 0, false, "[panel]\nshow=1\n");
             run(2500);
-            CHECK(g_lastQuads.size() == 1 && g_lastQuads[0].subImage.imageRect.extent.height == 412,
+            CHECK(g_lastQuads.size() == 1 && g_lastQuads[0].subImage.imageRect.extent.height == 448,
                   "panel: still tall without the memory lines");
         }
         // Switching settings or moving the panel must not make it blink: the

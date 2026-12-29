@@ -245,6 +245,7 @@ Config loadConfig() {
 #endif
     cfg.panelShow = readString(file, L"show", "0", L"panel") != "0";
     cfg.panelMemory = readString(file, L"memory", "0", L"panel") != "0";
+    cfg.panelLatencyMinusHalf = readString(file, L"latency_minus_half_frame", "0", L"panel") != "0";
     cfg.panelLightsMin = atoi(readString(file, L"lights_size_min", "1560", L"panel").c_str());
     cfg.panelLightsMax = atoi(readString(file, L"lights_size_max", "1570", L"panel").c_str());
     cfg.panelXDeg = std::clamp((float)atof(readString(file, L"x_deg", "-16", L"panel").c_str()), -45.0f, 45.0f);

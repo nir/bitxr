@@ -51,6 +51,8 @@ public:
     void configure(const Config& cfg);
     bool on() const { return m_on; }
 
+    // xrWaitFrame is returning to the app: ms from now until the frame's predicted display time.
+    void onWait(double msToDisplay, double periodMs);
     // Measures the frame being handed in. True when a fresh Status is wanted
     // (4 times a second): call onStatus then.
     bool onEnd();
@@ -63,10 +65,10 @@ public:
     void shutdown();     // stops the worker
 
 private:
-    static constexpr int kW = 500, kH = 412, kTallH = 606;  // kTallH: with the memory lines
+    static constexpr int kW = 500, kH = 448, kTallH = 642;  // kTallH: with the memory lines
     struct Text {  // what the worker draws
-        bool haveLoad = false, warm = false, memory = false;
-        double fps = 0, load = 0, frame[3] = {};  // frame: p50, p95, max
+        bool haveLoad = false, warm = false, memory = false, haveLatency = false;
+        double fps = 0, load = 0, latency = 0, frame[3] = {};  // frame: p50, p95, max
         Status st;
     };
     struct Point {
@@ -86,7 +88,9 @@ private:
     bool m_on = false, m_memory = false;
     float m_xDeg = -14, m_yDeg = 4, m_scale = 1;
 
+    bool m_minusHalf = false;  // [panel] latency_minus_half_frame
     std::deque<float> m_frames;  // ms, the last kFrames
+    std::deque<float> m_latency;  // ms from xrWaitFrame's return to the predicted display time, the last kFrames
     std::deque<Point> m_load;    // the last kLoadMs
     int64_t m_lastEnd = 0, m_freq = 1;
     uint64_t m_lastStatus = 0, m_lastText = 0;

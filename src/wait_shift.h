@@ -34,11 +34,16 @@
 // after each call but for a steady beat, one refresh after the last one (beat()).
 // So the wait is a buffer: a call that comes 3 ms late waits 3 ms less, and the
 // frame still starts on the beat. It ends early if the runtime lets the frame go.
-//   With [pacing] max_wait_auto=1 BitXR picks that wait (autoStep): it climbs
-// until frames start unevenly in two checks in a row, falls a little, remembers
-// that limit, and tries more again only after a while.
-//   When the GPU finishes frames later than usual, Auto's wait gives way to them
-// (late_room.h). Its longest wait is for 72 Hz, and shorter at a higher refresh
+//   With [pacing] max_wait_auto=1 BitXR aims at how far ahead of the runtime the
+// app is let go: 3.9 ms, and up to one refresh when there is trouble. The wait
+// follows from that (aim()). answered() learns when the runtime's next answer is
+// due; the app is let go that much before it, so an extra frame that has slipped
+// in between goes away again, however it got there.
+//   autoStep picks how far ahead. It counts in the wait that leaves: a refresh
+// minus that. The wait climbs until frames start unevenly in two checks in a row,
+// falls a little, remembers that limit, and tries more again only after a while.
+//   When the GPU finishes frames later than usual, the wait gives way to them
+// (late_room.h). The longest wait is for 72 Hz, and shorter at a higher refresh
 // rate by as much as a refresh is.
 //
 // 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
@@ -123,7 +128,14 @@ private:
     void gpuDone(uint64_t frame, int64_t qpc);
     void addSlack(uint64_t frame);  // m_mutex held
     void setPeriod();               // from m_last; m_mutex held
-    float top() const { return m_autoMax.load(std::memory_order_relaxed) * m_scale.load(std::memory_order_relaxed); }
+    // Auto's longest wait: leaves the app at least kLeastAhead ahead of the runtime.
+    static constexpr float kLeastAhead = 3.9f;  // ms
+    float top() const {
+        return std::clamp(m_autoMax.load(std::memory_order_relaxed) * m_scale.load(std::memory_order_relaxed), 0.0f,
+                          std::max(m_periodMs.load(std::memory_order_relaxed) - kLeastAhead, 0.0f));
+    }
+    void answered(uint64_t frame, int64_t t);      // the runtime let that frame go; m_mutex held
+    int64_t aim(uint64_t frame, int64_t called);   // Auto's beat(); m_mutex held
     double level() const;          // the usual wait until the beat, ms; m_mutex held
     bool isEarly(uint64_t frame) const { return m_early[frame % 16] == frame; }
 
@@ -134,6 +146,7 @@ private:
     std::atomic<float> m_autoWait{0};  // picked by autoStep
     std::atomic<float> m_fall{0.9f}, m_climb{0.5f}, m_retrySec{60}, m_autoMax{10};
     std::atomic<float> m_scale{1};  // the headset's refresh / 72 Hz's, at most 1
+    std::atomic<float> m_periodMs{1000.0f / 72};
     std::atomic<float> m_room{0};   // what Auto gives up of top() for frames the GPU finishes late
     int64_t m_freq = 0;
 
@@ -205,6 +218,17 @@ private:
     float m_levels[kLevels] = {};
     int m_levelN = 0, m_levelAt = 0;
     double m_spareAvg = 5;   // time in hand at xrEndFrame, over the last 8 frames or so
+    // answered(): when the runtime's answers come, evened out, and sudden jumps of
+    // whole refreshes in that.
+    int64_t m_grid = 0, m_gridSeen = 0;  // the answer for m_gridFrame; when the last one really came
+    uint64_t m_gridFrame = 0;
+    int m_gridN = 0, m_rise = 0;         // answers in a row; those a refresh late
+    int64_t m_freezeFrom = 0, m_freezeUntil = 0, m_lastJump = 0;  // no closing of the gap for now
+    int m_drop = 0;                      // since the last check: jumps that took a refresh of slack away
+    int m_ups = 0, m_downs = 0;          // for the log
+    // aim(): when the last frame was due to start, and the wait that left, over the last 32 frames or so.
+    int64_t m_aim = 0;
+    double m_aimWait = 0;
     // Overload: the app's calls fall behind the headset's refresh. No wait until
     // the app has kept up for a while again.
     static constexpr int kSlips = 240;  // m_hz of them are used: the last second
