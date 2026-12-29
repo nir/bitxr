@@ -753,10 +753,11 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     if (m_tok == kNone && handedIn) startWait(k);
     const bool mine = m_tok != kNone && m_tokFrame == k;  // this frame's own wait is open already
     if (now0 && m_haveLast) {
-        // At once. With two frames open already: once the runtime has let the first go.
-        // It has all it needs for that, so this can't lock up.
+        // At once. With two frames open already: once the runtime has let the first go,
+        // or it is handed in. By then the worker may be waiting for the next one already,
+        // which this frame needn't wait for. It can't lock up: the runtime has all it needs.
         if (k > m_endSent + 2)
-            m_cv.wait_for(lock, std::chrono::seconds(1), [&] { return m_tok != kRunning; });
+            m_cv.wait_for(lock, std::chrono::seconds(1), [&] { return k <= m_endSent + 2 || m_tok != kRunning; });
         watchOverload(called);
         const bool automatic = m_auto;
         (automatic ? m_beat : m_aim) = 0;
