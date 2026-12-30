@@ -720,6 +720,13 @@ void writeIni(App& a) {
         if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
     if (c.tilt.on[0] != disk.tilt.on[0]) writeKey(L"tilt", L"left", c.tilt.on[0] ? "1" : "0");
     if (c.tilt.on[1] != disk.tilt.on[1]) writeKey(L"tilt", L"right", c.tilt.on[1] ? "1" : "0");
+    if (c.tilt.rangeDeg != disk.tilt.rangeDeg) writeKey(L"tilt", L"range_deg", fmt("%.0f", c.tilt.rangeDeg));
+    for (int h = 0; h < 2; h++) {
+        if (c.tilt.centerForwardDeg[h] != disk.tilt.centerForwardDeg[h])
+            writeKey(L"tilt", h ? L"right_center_forward_deg" : L"left_center_forward_deg", fmt("%.0f", c.tilt.centerForwardDeg[h]));
+        if (c.tilt.centerRightDeg[h] != disk.tilt.centerRightDeg[h])
+            writeKey(L"tilt", h ? L"right_center_right_deg" : L"left_center_right_deg", fmt("%.0f", c.tilt.centerRightDeg[h]));
+    }
     if (c.ptt != disk.ptt) writePttKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
     if (c.pttKey != disk.pttKey) writePttKey(L"ptt", L"key", c.pttKey.c_str());
     for (auto& [name, on] : c.pttAircraft) {
@@ -1989,8 +1996,8 @@ void pageThumb(App& a, float width) {
     ImGui::PopFont();
     softText("Tilt a VR controller to move an axis in DCS, such as the rudder. DCS gets the tilt as if you had moved "
              "that controller's thumbstick.");
-    softText("Hold the controller upright, like a joystick handle, for the centre. In the DCS controls, assign the axis "
-             "to that controller's joystick: X is left and right, Y is forward and back.");
+    softText("In the DCS controls, assign the axis to that controller's joystick: X is left and right, Y is forward and "
+             "back.");
     softText("While this is on, DCS doesn't get the thumbstick's own movement. Pressing the thumbstick in still works. "
              "This is experimental.");
     divider(inner);
@@ -2003,6 +2010,39 @@ void pageThumb(App& a, float width) {
         c.tilt.on[1] = !c.tilt.on[1];
         writeIni(a);
     }
+    {
+        const bool setup = vrsetup::running(vrsetup::Mode::kTilt);
+        const char* label = setup ? "Click to close VR setup" : "Click to set up in VR";
+        const std::string st = vrsetup::status();
+        std::string note = "Set the centre to the way you hold each controller, and see how far you tilt it.";
+        if (a.dcs && !setup) note = "Close DCS to set the centre in the headset.";
+        else if (setup && st == "The setup is showing in the headset.")
+            note = "Hold a controller as you would in flight and pull its trigger to set its centre. Then press Done.";
+        else if (!vrsetup::running(vrsetup::Mode::kView) && !st.empty() && st != "Closed." && st != "Done.") note = st;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::BeginGroup();
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted("Headset setup");
+        ImGui::PopFont();
+        ImGui::PushTextWrapPos(p.x + inner - buttonWidth(label) - S(24) - ImGui::GetWindowPos().x);
+        softText(note.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        const ImVec2 end = ImGui::GetCursorScreenPos();
+        if (button("tiltsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)),
+                   layerOn && (setup || (!a.dcs && !vrsetup::running())), !setup)) {
+            if (setup) vrsetup::stop();
+            else vrsetup::start(vrsetup::Mode::kTilt);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(end.x, std::max(end.y, p.y + S(44))));
+        ImGui::Dummy(ImVec2(0, S(4)));
+    }
+    float range = c.tilt.rangeDeg;
+    if (sliderRow(a, "Range", nullptr, "##tiltrange", &range, 5, 90, "%.0f\xC2\xB0", inner, layerOn)) {
+        c.tilt.rangeDeg = std::round(range);
+        a.pending = true;
+    }
+    softText("How far you tilt a controller for the thumbstick's full travel. Smaller is more sensitive.");
     endCard(card);
     layerNotice(a);
 }
@@ -2040,7 +2080,7 @@ void pageView(App& a, float width) {
         c.fovOn = !c.fovOn;
         writeIni(a);
     }
-    const bool setup = vrsetup::running();
+    const bool setup = vrsetup::running(vrsetup::Mode::kView);
     softText("Cut the view down to what you can see through your lenses. DCS then draws less, for more fps and less "
              "GPU load. It's an alternative to FOV tangents in Virtual Desktop and similar tools, so leave those at 100% "
              "if you want to set the FOV here.");
@@ -2066,9 +2106,10 @@ void pageView(App& a, float width) {
         ImGui::PopTextWrapPos();
         ImGui::EndGroup();
         const ImVec2 end = ImGui::GetCursorScreenPos();
-        if (button("vrsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)), layerOn && (setup || !a.dcs), !setup)) {
+        if (button("vrsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)),
+                   layerOn && (setup || (!a.dcs && !vrsetup::running())), !setup)) {
             if (setup) vrsetup::stop();
-            else vrsetup::start();
+            else vrsetup::start(vrsetup::Mode::kView);
         }
         ImGui::SetCursorScreenPos(ImVec2(end.x, std::max(end.y, p.y + S(44))));
         ImGui::Dummy(ImVec2(0, 0));

@@ -15,8 +15,8 @@ enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4, k4x2, k2x4 };
 struct TiltSettings {
     bool on[2] = {};             // left, right
     float rangeDeg = 30;         // this far from the centre is the thumbstick's end
-    float centerForwardDeg = 0;  // the centre: this far forward from upright...
-    float centerInwardDeg = 0;   // ...and towards the other hand
+    // The centre, for each controller: this far forward and to the right from upright.
+    float centerForwardDeg[2] = {}, centerRightDeg[2] = {};
 };
 
 struct Config {

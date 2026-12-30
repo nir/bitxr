@@ -11,6 +11,7 @@
 #include <unordered_map>
 
 #include "log.h"
+#include "tilt_math.h"
 
 namespace bitxr::tilt {
 namespace {
@@ -53,21 +54,11 @@ std::unordered_map<XrSpace, Space> g_spaces;
 XrSpace g_local = XR_NULL_HANDLE;  // level, and ahead is where the headset was last centred
 std::atomic<XrTime> g_time{0};
 Tilt g_tilt[2];
-int g_state[2] = {-1, -1};  // for the log: 0 no pose, 1 no tracking, 2 reading
+int g_state[2] = {-1, -1};  // for the log: 0 no pose, 1 no tracking, 2 reading its aim pose, 3 its grip pose
 uint64_t g_nextLog = 0;
 
 int handOf(const std::string& path) {
     return path.rfind("/user/hand/left", 0) == 0 ? 0 : path.rfind("/user/hand/right", 0) == 0 ? 1 : -1;
-}
-
-XrQuaternionf mul(const XrQuaternionf& a, const XrQuaternionf& b) {
-    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
-}
-
-XrVector3f rotate(const XrQuaternionf& q, const XrVector3f& v) {
-    const XrQuaternionf r = mul(mul(q, {v.x, v.y, v.z, 0}), {-q.x, -q.y, -q.z, q.w});
-    return {r.x, r.y, r.z};
 }
 
 // Which hand's thumbstick the app asks for; -1: none, or both at once.
@@ -89,7 +80,8 @@ void noteState(int hand, int state) {  // g_mutex held
     if (g_state[hand] == state) return;
     g_state[hand] = state;
     logf("tilt: %s controller: %s", hand ? "right" : "left",
-         state == 2 ? "its tilt goes to the app as the thumbstick" :
+         state == 3 ? "its tilt goes to the app as the thumbstick (grip pose)" :
+         state == 2 ? "its tilt goes to the app as the thumbstick (aim pose)" :
          state == 1 ? "not tracked, the app gets the real thumbstick" :
                       "the app has no pose for it, it gets the real thumbstick");
 }
@@ -126,10 +118,13 @@ void shutdown() {
 void configure(const Settings& s) {
     std::lock_guard lock(g_mutex);
     const Settings& o = g_set;
-    if (s.on[0] != o.on[0] || s.on[1] != o.on[1] || s.rangeDeg != o.rangeDeg ||
-        s.centerForwardDeg != o.centerForwardDeg || s.centerInwardDeg != o.centerInwardDeg)
-        logf("tilt: left %s, right %s; full at %.0f degrees from the centre, which is %.0f forward and %.0f inward",
-             s.on[0] ? "on" : "off", s.on[1] ? "on" : "off", s.rangeDeg, s.centerForwardDeg, s.centerInwardDeg);
+    bool changed = s.rangeDeg != o.rangeDeg;
+    for (int h = 0; h < 2; h++)
+        changed |= s.on[h] != o.on[h] || s.centerForwardDeg[h] != o.centerForwardDeg[h] || s.centerRightDeg[h] != o.centerRightDeg[h];
+    if (changed)
+        logf("tilt: left %s, centre %.0f forward and %.0f to the right; right %s, centre %.0f and %.0f; full at %.0f degrees from it",
+             s.on[0] ? "on" : "off", s.centerForwardDeg[0], s.centerRightDeg[0], s.on[1] ? "on" : "off",
+             s.centerForwardDeg[1], s.centerRightDeg[1], s.rangeDeg);
     g_set = s;
     for (int h = 0; h < 2; h++)
         if (!s.on[h]) g_tilt[h] = {}, g_state[h] = -1;
@@ -233,21 +228,14 @@ void onSync(XrSession session) {
         }
         const XrQuaternionf& o = g_spaces[from].offset;
         const XrQuaternionf q = mul(loc.pose.orientation, {-o.x, -o.y, -o.z, o.w});
-        // The way the handle points, like a joystick's shaft: in a grip pose -Z goes from
-        // the little finger to the thumb. An aim pose points ahead, its shaft is +Y.
-        const XrVector3f up = rotate(q, pose == kGrip ? XrVector3f{0, 0, -1} : XrVector3f{0, 1, 0});
-        const float deg = 57.29578f;
-        // Sideways is the roll of a level forearm, so it is the same however far forward the handle leans.
-        const float side = std::atan2(up.x, up.y) * deg;  // right +
-        const float forward = std::asin(std::clamp(-up.z, -1.0f, 1.0f)) * deg;
-        const float inward = h ? -g_set.centerInwardDeg : g_set.centerInwardDeg;
+        const Lean l = lean(q, pose == kGrip);
+        const XrVector2f v = stick(g_set, h, l);
         Tilt& t = g_tilt[h];
         t.known = true;
-        t.x = std::clamp((side - inward) / g_set.rangeDeg, -1.0f, 1.0f);
-        t.y = std::clamp((forward - g_set.centerForwardDeg) / g_set.rangeDeg, -1.0f, 1.0f);
+        t.x = v.x, t.y = v.y;
         t.moved = !was.known || t.x != was.x || t.y != was.y;
-        angles[h][0] = side, angles[h][1] = forward;
-        noteState(h, 2);
+        angles[h][0] = l.right, angles[h][1] = l.forward;
+        noteState(h, pose == kGrip ? 3 : 2);
     }
     const uint64_t now = GetTickCount64();  // to find the centre and the range by
     if (now < g_nextLog) return;

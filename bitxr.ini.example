@@ -263,11 +263,13 @@ left=0
 right=0
 ; How many degrees of tilt are the thumbstick's full way. 5 to 90.
 range_deg=30
-; The position that counts as centred, in degrees from holding the handle upright:
-; leaning forward, and leaning towards your other hand. -90 to 90. bitxr.log shows the
-; controller's angles every 5 seconds, on lines with "tilt:".
-center_forward_deg=0
-center_inward_deg=0
+; The position that counts as centred, for each controller, in degrees from holding the
+; handle upright: leaning forward (minus: back) and to the right (minus: left). -90 to 90.
+; BitXR's Thumbstick page can set these in the headset.
+left_center_forward_deg=0
+left_center_right_deg=0
+right_center_forward_deg=0
+right_center_right_deg=0
 
 ; -------------------------------------------------------------- push-to-talk
 ; For SRS, which can't see VR controllers. Its settings are NOT read from this

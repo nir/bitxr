@@ -27,6 +27,8 @@
 #include "fov.h"
 #include "mask.h"
 #include "vrpanel.h"
+#include "tiltpanel.h"
+#include "tilt_math.h"
 
 #include <nvapi.h>
 
@@ -40,7 +42,8 @@ std::mutex g_mutex;
 std::string g_status = "";
 std::thread g_thread;
 std::atomic<bool> g_running{false}, g_stop{false};
-Config g_edges;        // the page's [fov] values, shown live
+std::atomic<Mode> g_mode{Mode::kView};
+Config g_edges;        // the page's [fov] and [tilt] values, shown live
 bool g_finished = false;  // Done was pressed: the page turns [fov] on
 bool g_edited = false;    // g_edges was changed on the panel, and the page hasn't taken it yet
 
@@ -171,7 +174,10 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     float2 pw = max(fwidth(p), 1e-5);
     if (w.z < -0.05) {
         float2 q = (p - label.xy) / label.zw;
-        if (all(abs(q) < 1)) c = lerp(c, text.SampleLevel(lin, q * float2(0.5, -0.5) + 0.5, 0).rgb, 0.94);
+        if (all(abs(q) < 1)) {
+            float4 s = text.SampleLevel(lin, q * float2(0.5, -0.5) + 0.5, 0);
+            c = lerp(c, s.rgb, 0.94 * s.a);
+        }
         // Where the controller points.
         if (pointer.z > 0.5) {
             float dist = length((p - pointer.xy) / pw);
@@ -305,6 +311,9 @@ struct Xr {
 };
 
 void run() {
+    const bool tilting = g_mode == Mode::kTilt;  // the controllers' panels, not the view's
+    const int picW = tilting ? tiltpanel::kW : vrpanel::kW, picH = tilting ? tiltpanel::kH : vrpanel::kH;
+    const float halfW = tilting ? 0.46f : kPanelW, halfH = halfW * picH / picW;  // metres
     std::string why;
     const std::wstring lib = runtimeLibrary(why);
     if (lib.empty()) {
@@ -362,7 +371,7 @@ void run() {
     XrSession session = XR_NULL_HANDLE;
     XrSpace space = XR_NULL_HANDLE;
     XrSwapchain chains[2] = {};
-    XrSpace aimSpace[2] = {};
+    XrSpace aimSpace[2] = {}, gripSpace[2] = {};
     std::vector<ComPtr<ID3D11RenderTargetView>> rtvs[2];
     uint32_t vw[2] = {}, vh[2] = {};
     ID3D11NvShadingRateResourceView* maskSrrv[2] = {};  // geometry foveation's masks (made later)
@@ -372,6 +381,8 @@ void run() {
         for (auto& c : chains)
             if (c) x.xrDestroySwapchain(c);
         for (auto& a : aimSpace)
+            if (a) x.xrDestroySpace(a);
+        for (auto& a : gripSpace)
             if (a) x.xrDestroySpace(a);
         if (space) x.xrDestroySpace(space);
         if (session) x.xrDestroySession(session);
@@ -434,7 +445,7 @@ void run() {
     std::string shown;
     ComPtr<ID3D11SamplerState> sampler;
     {
-        D3D11_TEXTURE2D_DESC td{vrpanel::kW, vrpanel::kH, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, {1, 0}, D3D11_USAGE_DEFAULT,
+        D3D11_TEXTURE2D_DESC td{(UINT)picW, (UINT)picH, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, {1, 0}, D3D11_USAGE_DEFAULT,
                                 D3D11_BIND_SHADER_RESOURCE};
         dev->CreateTexture2D(&td, nullptr, &textTex);
         if (textTex) dev->CreateShaderResourceView(textTex.Get(), nullptr, &textSrv);
@@ -499,7 +510,7 @@ void run() {
     };
     const XrPath hands[2] = {path("/user/hand/left"), path("/user/hand/right")};
     XrActionSet set = XR_NULL_HANDLE;
-    XrAction aAim = XR_NULL_HANDLE, aTrigger = XR_NULL_HANDLE;
+    XrAction aAim = XR_NULL_HANDLE, aGrip = XR_NULL_HANDLE, aTrigger = XR_NULL_HANDLE;
     {
         XrActionSetCreateInfo sci2{XR_TYPE_ACTION_SET_CREATE_INFO};
         strcpy_s(sci2.actionSetName, "setup");
@@ -515,6 +526,7 @@ void run() {
             x.xrCreateAction(set, &ci, &out);
         };
         action("aim", XR_ACTION_TYPE_POSE_INPUT, aAim);
+        action("grip", XR_ACTION_TYPE_POSE_INPUT, aGrip);
         action("select", XR_ACTION_TYPE_FLOAT_INPUT, aTrigger);
         struct Profile {
             const char *name, *trigger;
@@ -531,6 +543,7 @@ void run() {
             for (int h = 0; h < 2; h++) {
                 const std::string hand = h ? "/user/hand/right/input/" : "/user/hand/left/input/";
                 b.push_back({aAim, path((hand + "aim/pose").c_str())});
+                b.push_back({aGrip, path((hand + "grip/pose").c_str())});
                 b.push_back({aTrigger, path((hand + pr.trigger).c_str())});
             }
             XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
@@ -550,6 +563,8 @@ void run() {
             ci.subactionPath = hands[h];
             ci.poseInActionSpace.orientation.w = 1;
             x.xrCreateActionSpace(session, &ci, &aimSpace[h]);
+            ci.action = aGrip;
+            x.xrCreateActionSpace(session, &ci, &gripSpace[h]);
         }
     }
     int hand = 1;  // pointing with this hand's controller
@@ -595,6 +610,9 @@ void run() {
     bool pointerSeen = false, triggerHeld = false, headsetSaved = false;
     int over = vrpanel::kNone, held = -1;  // the control pointed at; the slider being dragged
     float pointerX = 0, pointerY = 0;
+    tilt::Lean leans[2];  // each controller's, and since when its centre is set
+    bool leanSeen[2] = {};
+    ULONGLONG centreSetAt[2] = {};
     while (!exiting) {
         if (g_stop && !requested) {
             requested = true;
@@ -661,13 +679,23 @@ void run() {
             si.activeActionSets = &as;
             x.xrSyncActions(session, &si);
             bool trig[2] = {};
+            for (int h = 0; h < 2 && tilting; h++) {
+                XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+                leanSeen[h] = gripSpace[h] &&
+                              XR_SUCCEEDED(x.xrLocateSpace(gripSpace[h], space, fs.predictedDisplayTime, &loc)) &&
+                              (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
+                if (leanSeen[h]) leans[h] = tilt::lean(loc.pose.orientation, true);
+            }
             for (int h = 0; h < 2; h++) {
                 XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
                 gi.subactionPath = hands[h];
                 gi.action = aTrigger;
                 XrActionStateFloat f{XR_TYPE_ACTION_STATE_FLOAT};
                 if (XR_SUCCEEDED(x.xrGetActionStateFloat(session, &gi, &f)) && f.isActive) trig[h] = f.currentState > 0.5f;
-                if (trig[h] && !triggerWas[h]) hand = h;  // point with the hand that last pulled its trigger
+                if (trig[h] && !triggerWas[h]) {
+                    hand = h;  // point with the hand that last pulled its trigger
+                    if (tilting) triggerHeld = false;  // it counts also while the other's is held
+                }
                 triggerWas[h] = trig[h];
             }
             // Where the pointer meets the panel.
@@ -697,7 +725,67 @@ void run() {
             std::lock_guard lock(g_mutex);
             edges = g_edges;
         }
-        if (located) {
+        if (tilting) {  // the headset's whole view
+            edges.fovH = edges.fovOverlap = edges.fovV = edges.fovOffH = edges.fovOffV = edges.fovSmear = 0;
+            for (auto& eye : edges.fovEdge)
+                for (float& v : eye) v = 0;
+            edges.fovLine = false;
+        }
+        const auto finish = [&] {
+            setStatus("Done.");
+            if (requested) return;
+            requested = true;
+            x.xrRequestExitSession(session);
+        };
+        if (located && tilting) {
+            TiltSettings& t = edges.tilt;
+            over = pointerSeen ? tiltpanel::hit((pointerX / halfW * 0.5f + 0.5f) * picW,
+                                                (0.5f - (pointerY - kPanelY) / halfH * 0.5f) * picH)
+                               : tiltpanel::kNone;
+            const bool down = triggerWas[hand], pressed = down && !triggerHeld;
+            triggerHeld = down;
+            bool edited = pressed;
+            const ULONGLONG ms = GetTickCount64();
+            if (!pressed) {
+            } else if (over == tiltpanel::kLess || over == tiltpanel::kMore) {
+                t.rangeDeg = std::clamp(std::round(t.rangeDeg / 5) * 5 + (over == tiltpanel::kMore ? 5 : -5), 5.0f, 90.0f);
+            } else if (over == tiltpanel::kReset) {
+                t.rangeDeg = TiltSettings{}.rangeDeg;
+                for (int h = 0; h < 2; h++) t.centerForwardDeg[h] = t.centerRightDeg[h] = 0;
+            } else if (over == tiltpanel::kDone) {
+                edited = false;
+                finish();
+            } else if (leanSeen[hand]) {  // not on a button: this is how the controller is held
+                t.centerForwardDeg[hand] = std::clamp(std::round(leans[hand].forward) + 0.0f, -90.0f, 90.0f);  // + 0: no "-0"
+                t.centerRightDeg[hand] = std::clamp(std::round(leans[hand].right) + 0.0f, -90.0f, 90.0f);
+                centreSetAt[hand] = ms;
+                slog("%s controller: centre %.0f forward, %.0f to the right", hand ? "right" : "left",
+                     t.centerForwardDeg[hand], t.centerRightDeg[hand]);
+            } else {
+                edited = false;
+            }
+            if (edited) {
+                std::lock_guard lock(g_mutex);
+                g_edges.tilt = t;
+                g_edited = true;
+            }
+            tiltpanel::State st{};
+            for (int h = 0; h < 2; h++) {
+                const XrVector2f v = tilt::stick(t, h, leans[h]);
+                st.hand[h] = {leanSeen[h], v.x, v.y, centreSetAt[h] && ms - centreSetAt[h] < 1500};
+            }
+            st.range = t.rangeDeg, st.over = over;
+            char key[128];
+            snprintf(key, sizeof(key), "%d %.2f %.2f %d %d %.2f %.2f %d %.0f %d", st.hand[0].tracked, st.hand[0].x,
+                     st.hand[0].y, st.hand[0].justSet, st.hand[1].tracked, st.hand[1].x, st.hand[1].y, st.hand[1].justSet,
+                     st.range, st.over);
+            if (shown != key) {
+                shown = key;
+                std::vector<uint32_t> pix;
+                tiltpanel::draw(st, pix);
+                if (textTex) ctx->UpdateSubresource(textTex.Get(), 0, nullptr, pix.data(), picW * 4, 0);
+            }
+        } else if (located) {
             const fov::Shape m = fov::full(hs);
             fov::Shape s = fov::shape(edges, hs);
             const float px = (pointerX / kPanelW * 0.5f + 0.5f) * vrpanel::kW;
@@ -742,11 +830,7 @@ void run() {
                     std::lock_guard lock(g_mutex);
                     g_finished = true;
                 }
-                setStatus("Done.");
-                if (!requested) {
-                    requested = true;
-                    x.xrRequestExitSession(session);
-                }
+                finish();
             }
             if (edited) {
                 std::lock_guard lock(g_mutex);
@@ -803,7 +887,7 @@ void run() {
                     p.edges[k] = std::tan(fov::edge(edges, headset, e, k) * 3.14159265f / 180.0f) * (k == 0 || k == 3 ? -1 : 1);
                 p.pointer[0] = pointerX, p.pointer[1] = pointerY, p.pointer[2] = pointerSeen ? 1.0f : 0.0f;
                 p.pointer[3] = edges.fovLine ? 1.0f : 0.0f;
-                p.label[0] = 0, p.label[1] = kPanelY, p.label[2] = kPanelW, p.label[3] = kPanelH;
+                p.label[0] = 0, p.label[1] = kPanelY, p.label[2] = halfW, p.label[3] = halfH;
                 p.eyePos[0] = views[e].pose.position.x, p.eyePos[1] = views[e].pose.position.y;
                 p.eyePos[2] = views[e].pose.position.z, p.eyePos[3] = kPanelDist;
                 ctx->UpdateSubresource(cb.Get(), 0, nullptr, &p, 0, 0);
@@ -913,8 +997,9 @@ void run() {
 
 }  // namespace
 
-bool start() {
+bool start(Mode mode) {
     if (g_running.exchange(true)) return false;
+    g_mode = mode;
     {
         std::lock_guard lock(g_mutex);
         g_finished = false;
@@ -942,6 +1027,13 @@ bool takeEdits(Config& c) {
     std::lock_guard lock(g_mutex);
     if (!g_edited) return false;
     g_edited = false;
+    if (g_mode == Mode::kTilt) {  // the switches are the page's
+        const TiltSettings& t = g_edges.tilt;
+        c.tilt.rangeDeg = t.rangeDeg;
+        for (int h = 0; h < 2; h++)
+            c.tilt.centerForwardDeg[h] = t.centerForwardDeg[h], c.tilt.centerRightDeg[h] = t.centerRightDeg[h];
+        return true;
+    }
     c.fovH = g_edges.fovH, c.fovOverlap = g_edges.fovOverlap, c.fovV = g_edges.fovV;
     c.fovOffH = g_edges.fovOffH, c.fovOffV = g_edges.fovOffV;
     std::copy(&g_edges.fovEdge[0][0], &g_edges.fovEdge[0][0] + 8, &c.fovEdge[0][0]);
@@ -957,6 +1049,7 @@ bool takeFinished() {
 }
 
 bool running() { return g_running; }
+bool running(Mode mode) { return g_running && g_mode == mode; }
 
 void shutdown() {
     g_stop = true;

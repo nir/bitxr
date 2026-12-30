@@ -155,7 +155,7 @@ add_executable(bitxr_harness tests/harness.cpp)
 target_include_directories(bitxr_harness PRIVATE ${OPENXR_INCLUDE_DIR})
 target_compile_definitions(bitxr_harness PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(bitxr_harness PRIVATE /W3 /utf-8)
-target_link_libraries(bitxr_harness PRIVATE d3d11 d3dcompiler dxguid)
+target_link_libraries(bitxr_harness PRIVATE d3d11 d3dcompiler dxguid gdi32)
 add_dependencies(bitxr_harness bitxr)
 
 # Layer manifest next to the DLL.

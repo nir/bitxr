@@ -285,8 +285,10 @@ Config loadConfig() {
         return std::clamp((float)atof(readString(file, key, def, L"tilt").c_str()), lo, hi);
     };
     cfg.tilt.rangeDeg = tiltDeg(L"range_deg", "30", 5, 90);
-    cfg.tilt.centerForwardDeg = tiltDeg(L"center_forward_deg", "0", -90, 90);
-    cfg.tilt.centerInwardDeg = tiltDeg(L"center_inward_deg", "0", -90, 90);
+    cfg.tilt.centerForwardDeg[0] = tiltDeg(L"left_center_forward_deg", "0", -90, 90);
+    cfg.tilt.centerRightDeg[0] = tiltDeg(L"left_center_right_deg", "0", -90, 90);
+    cfg.tilt.centerForwardDeg[1] = tiltDeg(L"right_center_forward_deg", "0", -90, 90);
+    cfg.tilt.centerRightDeg[1] = tiltDeg(L"right_center_right_deg", "0", -90, 90);
     const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
     cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";
     cfg.pttKey = pttKey(trim(readString(pttFile, L"key", "Space", L"ptt")).c_str()).name;

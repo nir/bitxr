@@ -38,6 +38,7 @@
 #include "../src/pacing_shared.h"
 #include "../src/dcs_binding.h"
 #include "../src/ptt_shared.h"
+#include "../src/ui/tiltpanel.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -2303,6 +2304,17 @@ int main(int argc, char** argv) {
             XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
             xrEndFrame(session, &fei);
         };
+        {  // The VR setup's panels, as a picture (RGBA) to look at.
+            bitxr::tiltpanel::State ps2{{{true, 0.35f, -0.6f, false}, {true, 0, 0, true}}, 30, bitxr::tiltpanel::kMore};
+            std::vector<uint32_t> pix;
+            bitxr::tiltpanel::draw(ps2, pix);
+            if (FILE* f = fopen((outDir + "\\tiltpanel.rgba").c_str(), "wb")) fwrite(pix.data(), 4, pix.size(), f), fclose(f);
+            using namespace bitxr::tiltpanel;
+            auto px = [&](int x, int y) { return pix[size_t(y) * kW + x]; };
+            const int half = kSquare / 2;
+            CHECK(px(kPanelW / 2 + int(0.35f * half), kSquareY + half + int(0.6f * half)) == 0xFFFFFFFF, "tilt panel: no cross where it should be");
+            CHECK(px(kW / 2, 300) >> 24 == 0 && px(20, 300) >> 24 == 255, "tilt panel: the gap between the panels isn't clear");
+        }
         lean(0, 15, 0), lean(1, 15, 0);
         expect("off", 1, 0, 0);
         live("[tilt]\nright=1\n");
@@ -2318,7 +2330,8 @@ int main(int argc, char** argv) {
         CHECK(read(1).vx == 0.7f, "tilt: not tracked, but %.2f instead of the thumbstick", read(1).vx);
         g_tracked = true;
         g_thumb[0] = g_thumb[1] = {};
-        live("[tilt]\nleft=1\nright=1\nrange_deg=20\ncenter_forward_deg=30\ncenter_inward_deg=10\n");
+        live("[tilt]\nleft=1\nright=1\nrange_deg=20\nleft_center_forward_deg=30\nleft_center_right_deg=10\n"
+             "right_center_forward_deg=30\nright_center_right_deg=-10\n");
         lean(0, 10, 30), lean(1, -10, 30);  // both lean inwards
         expect("both centred", 0, 0, 0);
         expect("both centred", 1, 0, 0);
