@@ -149,12 +149,12 @@ struct Config {
     // call that comes late, so that frames start evenly. 0 = not at all. 0..10.
     float pacingMaxWaitMs = 0;
     bool pacingMaxWaitAuto = false;  // BitXR picks that wait
-    float pacingAutoMaxMs = 10;      // never longer than this
-    float pacingAutoTDeltaMs = 3.9f;  // lets the app go this long before the runtime's answer
-    bool pacingSteadyDisplay = false;  // the app's predicted display times follow the runtime's slowly
-    float pacingAutoFall = 0.9f;     // falls to this share of itself
-    float pacingAutoClimbMs = 0.5f;  // climbs this much every 2 s
-    float pacingAutoRetrySec = 60;   // tries more than the last limit after this long
+    // How far ahead of the runtime BitXR lets the app go (t_delta.h).
+    float pacingAutoTDeltaMs = 7;     // at least this, ms
+    float pacingAutoSpareMs = 5.5f;   // the GPU done this long before the deadline...
+    float pacingAutoPercentile = 75;  // ...for this share of the frames
+    float pacingAutoUpMs = 14, pacingAutoDownMs = 1.4f;  // ms per second
+    bool pacingSteadyDisplay = true;  // the app's predicted display times follow the runtime's slowly
     // The two shifts below are no longer in the settings app; they count only
     // with [pacing] shifts=1, so values it left in the ini do nothing.
     // Experiment (wait_shift.h): xrWaitFrame returns this many ms later (> 0)

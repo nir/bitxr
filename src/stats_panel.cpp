@@ -269,7 +269,10 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
          : !st.effects    ? "Full detail"
          : st.adaptive    ? "Adaptive: Normal"
                           : "Foveated");
-    if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
+    if (st.pacingAhead >= 0 && !std::isnan(st.pacingMargin))
+        snprintf(s, sizeof(s), "On, %.1f ms / %.1f ms", st.pacingAhead, st.pacingMargin);
+    else if (st.pacingAhead >= 0) snprintf(s, sizeof(s), "On, %.1f ms ahead", st.pacingAhead);
+    else if (st.pacingWait >= 0) snprintf(s, sizeof(s), "On, %.1f ms wait", st.pacingWait);
     else strcpy_s(s, "Off");
     line(380, "Pacing", st.pacingWait >= 0 ? kGood : kSoft, s);
     put(soft, kSoft, kW - 28, height - 22, TA_RIGHT, "BitXR " BITXR_VERSION);

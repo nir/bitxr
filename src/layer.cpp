@@ -523,6 +523,10 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
     return g.next.ReleaseSwapchainImage(swapchain, info);
 }
 
+TDelta::Params tDeltaParams(const Config& c) {
+    return {c.pacingAutoTDeltaMs, c.pacingAutoSpareMs, c.pacingAutoPercentile / 100, c.pacingAutoUpMs, c.pacingAutoDownMs};
+}
+
 // Called with g.mutex held, only when the watcher published a new config.
 void applyLiveConfig(const Config& n) {
     Config& c = g.cfg;
@@ -542,7 +546,7 @@ void applyLiveConfig(const Config& n) {
     WaitShift::get().setMs(c.pacingWaitShiftMs);
     WaitShift::get().setImmediate(c.pacingReturnNow);
     WaitShift::get().setSteady(c.pacingSteadyDisplay);
-    WaitShift::get().setAuto(c.pacingAutoFall, c.pacingAutoClimbMs, c.pacingAutoRetrySec, c.pacingAutoMaxMs, c.pacingAutoTDeltaMs);
+    WaitShift::get().setAuto(tDeltaParams(c));
     WaitShift::get().setMaxWait(c.pacingMaxWaitMs, c.pacingMaxWaitAuto);
     DisplayShift::get().setMs(c.pacingDisplayShiftMs);
     calls::setTrace(c.pacingTrace);
@@ -1107,6 +1111,8 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                     StatsPanel::Status st;
                     st.gpuLoad = Vrs::get().readGpuLoad();
                     st.pacingWait = WaitShift::get().maxWaitNow();
+                    st.pacingAhead = WaitShift::get().aheadNow();
+                    if (!WaitShift::get().marginNow(&st.pacingMargin)) st.pacingMargin = NAN;
                     st.geometry = g.cfg.vrs && Vrs::get().supported();
                     st.effects = (g.cfg.ssaoFoveate || g.cfg.xFoveate) && Vrs::get().supported();
                     st.ssaoOff = g.cfg.ssaoOff;
@@ -1373,8 +1379,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);
     WaitShift::get().setImmediate(g.cfg.pacingReturnNow);
     WaitShift::get().setSteady(g.cfg.pacingSteadyDisplay);
-    WaitShift::get().setAuto(g.cfg.pacingAutoFall, g.cfg.pacingAutoClimbMs, g.cfg.pacingAutoRetrySec, g.cfg.pacingAutoMaxMs,
-                              g.cfg.pacingAutoTDeltaMs);
+    WaitShift::get().setAuto(tDeltaParams(g.cfg));
     WaitShift::get().setMaxWait(g.cfg.pacingMaxWaitMs, g.cfg.pacingMaxWaitAuto);
     DisplayShift::get().setMs(g.cfg.pacingDisplayShiftMs);
     calls::init([] { return WaitShift::get().describe(); });

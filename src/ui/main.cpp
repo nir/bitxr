@@ -1542,8 +1542,8 @@ void pagePacingDebug(App& a, float width) {
     divider(inner);
     if (switchRow("##pacingauto", "Find the best wait automatically",
                   "Starting right away is smoothest, but adds about 12 ms of delay between your controls and the "
-                  "picture. A short wait takes some of that back. With this on, BitXR makes the wait longer until "
-                  "frames start unevenly, goes back a little, stays there, and tries again after a minute.",
+                  "picture. A short wait takes some of that back. With this on, BitXR waits longer while the graphics "
+                  "card is done early, and less when it gets tight.",
                   c.pacingMaxWaitAuto, inner, layerOn && c.pacingReturnNow)) {
         c.pacingMaxWaitAuto = !c.pacingMaxWaitAuto;
         writeIni(a);
@@ -1553,7 +1553,7 @@ void pagePacingDebug(App& a, float width) {
         const float autoWait = readAutoWait();
         const bool have = autoWait >= 0;
         float shown = have ? autoWait : 0.0f;
-        sliderRow(a, "Wait now (automatic)", "", "##pacingautowait", &shown, 0.0f, std::max(c.pacingAutoMaxMs, 1.0f), have ? "%.1f ms" : "-", inner,
+        sliderRow(a, "Wait now (automatic)", "", "##pacingautowait", &shown, 0.0f, 20.0f, have ? "%.1f ms" : "-", inner,
                   false);
         softText(have ? "The wait BitXR uses right now, updated while DCS runs."
                       : "Shows the wait BitXR picks once DCS is running in VR.");

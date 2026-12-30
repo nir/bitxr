@@ -13,6 +13,7 @@
 //
 // All calls are made with the layer's mutex held.
 
+#include <cmath>
 #include <d3d11.h>
 #include <windows.h>
 
@@ -36,7 +37,9 @@ public:
     // What the layer knows about the moment; the rest is measured here.
     struct Status {
         double gpuLoad = -1;  // percent, the driver's average over a second; -1 = unknown
-        float pacingWait = -1;  // [pacing]: the wait BitXR picked, ms; -1 = pacing off
+        float pacingWait = -1;   // [pacing]: the longest wait, ms; -1 = pacing off
+        float pacingMargin = NAN;  // the GPU done this long before the deadline, ms; NAN = not known
+        float pacingAhead = -1;  // how far ahead of the runtime BitXR lets the app go, ms; -1 = it doesn't pick that
         bool geometry = false, effects = false, ssaoOff = false;  // the switches
         bool adaptive = false, stepDown = false, perfForce = false, ssaoSkipped = false;
         // The lights of the aircraft and of others near it: their estimated GPU time in percent of a frame at the

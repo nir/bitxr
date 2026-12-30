@@ -34,17 +34,11 @@
 // after each call but for a steady beat, one refresh after the last one (beat()).
 // So the wait is a buffer: a call that comes 3 ms late waits 3 ms less, and the
 // frame still starts on the beat. It ends early if the runtime lets the frame go.
-//   With [pacing] max_wait_auto=1 BitXR aims at how far ahead of the runtime the
-// app is let go: [pacing] auto_t_delta_ms, and up to one refresh when there is trouble. The wait
-// follows from that (aim()). answered() learns when the runtime's next answer is
-// due; the app is let go that much before it, so an extra frame that has slipped
-// in between goes away again, however it got there.
-//   autoStep picks how far ahead. It counts in the wait that leaves: a refresh
-// minus that. The wait climbs until frames start unevenly in two checks in a row,
-// falls a little, remembers that limit, and tries more again only after a while.
-//   When the GPU finishes frames later than usual, the wait gives way to them
-// (late_room.h). The longest wait is for 72 Hz, and shorter at a higher refresh
-// rate by as much as a refresh is.
+//   With [pacing] max_wait_auto=1 BitXR picks how far ahead of the runtime the app
+// is let go, from when the GPU is done with its frames (t_delta.h). The wait follows
+// from that (aim()). answered() learns when the runtime's next answer is due; the
+// app is let go that much before it, so an extra frame that has slipped in between
+// goes away again, however it got there.
 //
 // 0: xrWaitFrame goes straight to the runtime, as without this. After a minus
 // shift that takes a frame or so: until the runtime has everything it needs to
@@ -52,6 +46,7 @@
 //
 // A summary goes to the log every 10 seconds while the shift isn't 0.
 
+#include <cmath>
 #include <d3d11.h>
 #include <openxr/openxr.h>
 
@@ -62,7 +57,7 @@
 #include <mutex>
 #include <string>
 
-#include "late_room.h"
+#include "t_delta.h"
 
 namespace bitxr {
 
@@ -81,11 +76,12 @@ public:
     // follow the runtime's by at most 0.1 ms a frame, so a jump of a few ms doesn't show.
     void setSteady(bool on);
     void setMaxWait(float ms, bool automatic);  // with setImmediate; ms clamped to 0..10
-    // For the automatic wait: falls to this share of itself, climbs this many ms
-    // every 2 s, and tries more than the last limit after this many seconds.
-    // Never longer than maxMs at 72 Hz, less at a higher rate, and the app is let
-    // go at least tDeltaMs before the runtime's answer (top()).
-    void setAuto(float fall, float climbMs, float retrySec, float maxMs, float tDeltaMs);
+    // For the automatic wait: see t_delta.h.
+    void setAuto(const TDelta::Params& p);
+    // How far ahead of the runtime's answer the app is let go, ms; < 0: not picked by Auto.
+    float aheadNow() const;
+    // How long before the deadline the GPU is done with most frames, ms (t_delta.h). false: not known.
+    bool marginNow(float* ms) const;
     // The longest wait now in force, for the settings app; < 0: no limit (the runtime decides).
     float maxWaitNow() const;
 
@@ -124,25 +120,13 @@ private:
     bool immediate() const { return m_immediate.load(std::memory_order_relaxed); }
     bool earlyMode() const { return immediate() || ms() < 0; }  // don't wait for the runtime in xrWaitFrame
     std::string mode() const;  // for the log
-    void autoFrame(uint64_t frame, double spareMs, int64_t display, int64_t now);  // m_mutex held
-    void autoStep(int64_t now);                                                     // m_mutex held
+    void autoFrame(uint64_t frame, int64_t display, int64_t now);  // m_mutex held
     void autoReset();                                                               // m_mutex held
     int64_t beat(int64_t called);  // when to let the app go (QPC); m_mutex held
     void watchOverload(int64_t called);  // m_mutex held
     void gpuDone(uint64_t frame, int64_t qpc);
-    void addSlack(uint64_t frame);  // m_mutex held
     int64_t shown(uint64_t frame, int64_t display, int64_t periodNs);  // the display time for the app; m_mutex held
     void setPeriod();               // from m_last; m_mutex held
-    // Auto's longest wait: leaves the app at least m_tDelta ahead of the runtime.
-    float top() const {
-        return std::clamp(m_autoMax.load(std::memory_order_relaxed) * m_scale.load(std::memory_order_relaxed), 0.0f,
-                          std::max(m_periodMs.load(std::memory_order_relaxed) - m_tDelta.load(std::memory_order_relaxed), 0.0f));
-    }
-    // How far ahead of the runtime's answer Auto lets the app go, with this wait. A
-    // t-delta of more than a refresh leaves no wait to pick, and counts as it is.
-    double aheadWith(double waitMs, double periodMs) const {
-        return std::max(periodMs - waitMs, double(m_tDelta.load(std::memory_order_relaxed)));
-    }
     void answered(uint64_t frame, int64_t t);      // the runtime let that frame go; m_mutex held
     int64_t aim(uint64_t frame, int64_t called);   // Auto's beat(); m_mutex held
     double level() const;          // the usual wait until the beat, ms; m_mutex held
@@ -152,11 +136,12 @@ private:
     std::atomic<bool> m_immediate{false};
     std::atomic<float> m_maxWait{0};   // set by hand
     std::atomic<bool> m_auto{false};
-    std::atomic<float> m_autoWait{0};  // picked by autoStep
-    std::atomic<float> m_fall{0.9f}, m_climb{0.5f}, m_retrySec{60}, m_autoMax{10}, m_tDelta{3.9f};
+    TDelta m_tDelta;
+    bool m_autoSet = false;
+    std::atomic<float> m_ahead{7};     // what it picked
+    std::atomic<float> m_margin{NAN};  // the GPU's time to spare with that
     std::atomic<float> m_scale{1};  // the headset's refresh / 72 Hz's, at most 1
     std::atomic<float> m_periodMs{1000.0f / 72};
-    std::atomic<float> m_room{0};   // what Auto gives up of top() for frames the GPU finishes late
     int64_t m_freq = 0;
 
     std::mutex m_mutex;
@@ -165,6 +150,7 @@ private:
 
     // The app's frames, counted from 1: let go, begun, ended, and handed in.
     uint64_t m_waitSeq = 0, m_beginSeq = 0, m_endSeq = 0, m_endSent = 0;
+    uint64_t m_endCalled = 0;  // the frame the app last called xrEndFrame for; that may still wait for the runtime
     uint64_t m_early[16] = {};  // the frames that go through the worker, by number % 16
 
     // The one runtime frame the worker has open: none, its xrWaitFrame running,
@@ -203,29 +189,10 @@ private:
     uint64_t m_shownFrame = 0;
 
     AutoWaitShared* m_shm = nullptr;  // pacing_shared.h
-    // When the runtime's answer for each frame was due (m_grid), and when the GPU was
-    // done with the frame, by number % 16. Not its display time: VD's jumps by a few ms.
-    struct Done {
-        uint64_t frame = 0;
-        int64_t due = 0, qpc = 0;
-    };
-    Done m_done[16];
-    LateRoom m_lateRoom;
+    uint64_t m_marked[16] = {};  // the frames with a GPU marker, by number % 16
     int m_hz = 72;
-    int m_gpuN = 0;  // for the log: frames measured
-    double m_gpuLate = 0;
-    // autoFrame: the frames since the last step (about 2 s).
-    static constexpr int kAutoFrames = 480;
-    float m_spare[kAutoFrames] = {};
-    int m_spareN = 0, m_lateEnds = 0, m_missed = 0, m_uneven = 0, m_led = 0, m_short = 0;
-    int m_badRow = 0, m_goodRow = 0;         // steps in a row with and without trouble
-    double m_settled = 0;                    // the wait to come back to after a dip
-    double m_limit = 0;                      // the wait that was too long last time; 0 = none known
-    double m_settledBefore = 0, m_limitBefore = 0;  // before the trouble now going on
-    bool m_dip = false, m_probing = false;   // below m_settled for now; trying more than it
-    int64_t m_limitAt = 0;                   // when the limit was last found
-    double m_retryTimes = 1;                 // doubles each time trying more fails
-
+    // For the log.
+    int m_gpuN = 0, m_missed = 0, m_uneven = 0;
     // beat(): when the last frame was due to start, and how long before its beat
     // each of the last calls came (as if the beat had always been where it is now).
     static constexpr int kLevels = 36;
@@ -239,11 +206,10 @@ private:
     uint64_t m_gridFrame = 0;
     int m_gridN = 0, m_rise = 0;         // answers in a row; those a refresh late
     int64_t m_freezeFrom = 0, m_freezeUntil = 0, m_lastJump = 0;  // no closing of the gap for now
-    int m_drop = 0;                      // since the last check: jumps that took a refresh of slack away
     int m_ups = 0, m_downs = 0;          // for the log
     // aim(): when the last frame was due to start, and the wait that left, over the last 32 frames or so.
     int64_t m_aim = 0;
-    double m_aimWait = 0;
+    double m_aimWait = 0, m_aimLeft = 0;  // m_aimLeft: the last frame's
     // Overload: the app's calls fall behind the headset's refresh. No wait until
     // the app has kept up for a while again.
     static constexpr int kSlips = 240;  // m_hz of them are used: the last second
@@ -261,10 +227,9 @@ private:
     // For the log: calls that came more than 1 ms later than usual.
     int m_beats = 0, m_lateCalls = 0, m_broken = 0, m_lateRow = 0, m_lateRuns = 0, m_lateRunFrames = 0;
     double m_lateSum = 0, m_lateMax = 0, m_levelSum = 0;
-    int64_t m_autoLastEnd = 0, m_autoLastDisplay = 0, m_autoLogged = 0;
+    int64_t m_autoLastEnd = 0, m_autoLastDisplay = 0;
     int64_t m_doneQpc = 0;         // when the worker's last xrWaitFrame returned
     int64_t m_releaseQpc[16] = {};  // by frame number % 16: when the app was let go
-    bool m_runtimeLed[16] = {};     // the same: the runtime had let the frame go by then
 
     // 10 s window.
     int64_t m_windowStart = 0;

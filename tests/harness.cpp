@@ -203,7 +203,7 @@ XrResult XRAPI_CALL rt_WaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState
         if (g_loop) {
             if (g_rtLate && g_rtWaits % 4 == 0) std::this_thread::sleep_for(milliseconds(3));
             // Like VD: the refresh after next, and now and then a few ms off.
-            // From the PC's own clock, like VD: late_room.h compares the two.
+            // From the PC's own clock, like VD.
             const int64_t tick = t0.time_since_epoch().count() + (steady_clock::now() - t0) / period * g_periodNs + 4 * g_periodNs;
             const int f = g_rtWaits + 1;
             st->predictedDisplayTime = tick + g_rtOff + (g_rtSteady ? 0 : f % 7 == 0 ? 6500000 : f % 11 == 0 ? -6500000 : 0);
@@ -2231,8 +2231,7 @@ int main(int argc, char** argv) {
         std::atomic<int> ahead{1};
         std::atomic<int> drawMs{4};
         std::atomic<int> workMs{2};             // the waiting thread's own work in each frame
-        // Every 5th frame gives the GPU this many ms more to do ([pacing] max_wait_auto
-        // makes room for such frames, late_room.h).
+        // Every frame gives the GPU this many ms more to do (t_delta.h makes room for that).
         std::atomic<int> gpuHitMs{0};
         ComPtr<ID3D11ComputeShader> busyCs;
         ComPtr<ID3D11UnorderedAccessView> busyUav;
@@ -2274,7 +2273,9 @@ int main(int argc, char** argv) {
             int n = 1;
             time(1);
             while (n < (1 << 20) && time(n) < 10) n *= 2;
-            busyPerMs = n / time(n);
+            double best = time(n);  // the fastest: other programs use the GPU, too
+            for (int i = 0; i < 8; i++) best = std::min(best, time(n));
+            busyPerMs = n / best;
             printf("loop: %.2f dispatches take the GPU 1 ms\n", busyPerMs);
         }
         std::atomic<int> hitMs{0}, hitEvery{0};  // now and then it calls xrWaitFrame that much later
@@ -2298,7 +2299,7 @@ int main(int argc, char** argv) {
                 XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
                 if (XR_FAILED(xrBeginFrame(session, &fbi))) failed++;
                 Sleep(drawMs);
-                if (const int ms = gpuHitMs; ms && ended % 5 == 0) gpuBusy(std::max(1, int(ms * busyPerMs)));
+                if (const int ms = gpuHitMs; ms) gpuBusy(std::max(1, int(ms * busyPerMs)));
                 XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
                 fei.displayTime = display;
                 if (XR_FAILED(xrEndFrame(session, &fei))) failed++;
@@ -2450,40 +2451,6 @@ int main(int argc, char** argv) {
         set("max_wait_auto", 1);
         runFor(quick ? 4000 : 12000, "auto wait grows, 4 ms", 65);
         CHECK(avgWait(quick ? 1000 : 2000, "auto wait, 4 ms", 68) > 5, "loop: the auto wait didn't grow");
-        // Its limit, live: lower, then more than a frame has room for.
-        if (part == 0 || part == 1) {
-        set("auto_max_ms", 3);
-        runFor(4500, "auto wait, at most 3 ms", 65);
-        {
-            const double avg = avgWait(1000, "auto wait, at most 3 ms", 68);
-            CHECK(avg > 2 && avg < 3.6, "loop: the auto wait is %.2f ms, at most 3 allowed", avg);
-            // Lowered while Auto sits below a limit it found itself (from late
-            // calls): down at once, and up again at once when raised.
-            set("auto_max_ms", 10);
-            set("auto_climb_ms", 2);
-            runFor(5000, "auto wait, at most 10 ms", 65);
-            hitMs = 11;
-            hitEvery = 20;
-            runFor(6500, "auto wait falls", 50);
-            hitEvery = 0;
-            runFor(2500, "auto wait, after the fall", 60);
-            const double fell = avgWait(500, "auto wait, after the fall", 60);
-            set("auto_max_ms", 2);
-            runFor(1000, "lowered to 2 ms", 60);
-            const double low = avgWait(500, "lowered to 2 ms", 60);
-            set("auto_max_ms", 10);
-            runFor(4500, "raised to 10 ms", 60);
-            const double up = avgWait(500, "raised to 10 ms", 60);
-            CHECK(fell > 2.5 && low < 2.6 && up > 3, "loop: a new limit confused the auto wait (%.1f, %.1f, %.1f ms)", fell, low, up);
-            set("auto_max_ms", 20);
-            set("auto_climb_ms", 5);
-            runFor(12000, "auto wait, at most 20 ms", 65);
-            CHECK(avgWait(1500, "auto wait, at most 20 ms", 66) > 5, "loop: the auto wait didn't grow with a limit of 20 ms");
-            set("auto_max_ms", 10);
-            set("auto_climb_ms", 0.5);
-            runFor(4500, "auto wait, at most 10 ms", 65);
-        }
-        }
         if (part == 0 || part == 2) {
             // However it got there, the app is at most a refresh ahead of the runtime.
             // Two frames open when it asks for the next, as DCS often has.
@@ -2499,11 +2466,10 @@ int main(int argc, char** argv) {
             runFor(1500, "gap closes", 60);
             ahead("how far ahead");
             // The t-delta asked for, live: more at once, and back down again.
-            set("auto_climb_ms", 5);
+            set("auto_down_ms", 14);
             for (const double want : {60.0, 16.0, 7.0, 3.9}) {
                 set("auto_t_delta_ms", want);
-                // Back from more than a refresh there is no wait left: it climbs again, 5 ms every 2 s.
-                runFor(want > 14 ? 3500 : want > 5 ? 7000 : 3000, "another t-delta", 60);
+                runFor(2000, "another t-delta", 60);
                 aheadNs = aheadN = 0;
                 runFor(700, "at that t-delta", 60);
                 const double ms = aheadNs / 1e6 / std::max<int>(1, aheadN);
@@ -2511,7 +2477,6 @@ int main(int argc, char** argv) {
                 // 60 is more than the app can call ahead: it is just never held.
                 CHECK(want > 20 ? ms > 12 && ms < 30 : std::fabs(ms - want) < 1, "loop: %.1f ms ahead, %.1f asked for", ms, want);
             }
-            set("auto_climb_ms", 0.5);
             // The runtime's display times jump by 5 ms, its answers don't. That isn't a
             // late GPU, and with steady_display_time the app's times hardly show it.
             for (const int steady : {0, 1}) {
@@ -2527,7 +2492,6 @@ int main(int argc, char** argv) {
                 CHECK(std::fabs(off) < 1, "loop: the app's display time is %.2f ms from the runtime's", off);
                 CHECK(ms < 5, "loop: %.1f ms ahead after the display times jumped", ms);
             }
-            set("steady_display_time", 0);
             runFor(500, "settings read again", 60);  // that may hold up a frame, which isn't the jump's doing
             // The runtime's answers move by a refresh. Later: the start rhythm stays for
             // a second, then the extra frame goes. Earlier: right again at once.
@@ -2549,6 +2513,7 @@ int main(int argc, char** argv) {
             runFor(1500, "too late for a while", 30);
             drawMs = 4;
             runFor(1500, "in time again", 50);
+            runFor(1200, "gap closes", 60);
             ahead("how far ahead after an overload");
             }
             g_rtLate = true;
@@ -2582,6 +2547,8 @@ int main(int argc, char** argv) {
         CHECK(avgWait(1000, "auto wait again, 4 ms", 68) > 1, "loop: the auto wait didn't grow again");
         }
         if (part == 0 || part == 3) {
+        set("auto_t_delta_ms", 3.9);
+        set("auto_down_ms", 14);
         drawMs = 16;  // every frame too late
         runFor(2000, "auto wait, frames too late", 30);
         waitJumps = 0;
@@ -2591,35 +2558,67 @@ int main(int argc, char** argv) {
         drawMs = 4;  // and back, with no climb from the bottom
         runFor(5500, "auto wait, in time again", 60);
         CHECK(avgWait(1000, "auto wait, in time again", 68) > 5, "loop: the auto wait didn't come back after an overload");
-        // The GPU finishes some frames 7 ms late: frames still come and start on
-        // time, but the wait makes room. And back once that is over.
-        set("auto_climb_ms", 2);
-        runFor(5000, "auto wait, at its most", 65);
-        const double most = avgWait(1000, "auto wait, at its most", 68);
-        gpuHitMs = 7;
-        runFor(4500, "auto wait, GPU late", 65);
-        const double roomy = avgWait(1500, "auto wait, GPU late", 68);
-        gpuHitMs = 0;
-        CHECK(roomy > 0.5 && roomy < most - 3, "loop: no room for late GPU frames (%.1f ms, %.1f before)", roomy, most);
-        runFor(13000, "auto wait, GPU in time again", 65);
-        const double again = avgWait(1000, "auto wait, GPU in time again", 68);
-        CHECK(again > most - 1.5, "loop: the wait didn't come back after late GPU frames (%.1f ms, %.1f before)", again, most);
-        // A higher refresh rate: the longest wait shrinks with it.
+        // A higher refresh rate: a shorter wait.
         for (const int hz : {90, 120}) {
             g_periodNs = 1000000000 / hz;
             drawMs = 3;
             workMs = 1;
             runFor(6000, hz == 90 ? "auto wait, 90 Hz" : "auto wait, 120 Hz", hz * 0.85);
             const double w = avgWait(1500, "auto wait, higher rate", hz * 0.93);
-            const double top = 10 * 72.0 / hz;
+            const double top = 1000.0 / hz - 3.9;
             // More than that only as far as frames would sit finished otherwise.
             CHECK(w > top * 0.5 && w < 1000.0 / hz - 1, "loop: the auto wait is %.1f ms at %d Hz (%.1f and time in hand)", w, hz, top);
         }
         g_periodNs = 13888889;
         drawMs = 4;
         workMs = 2;
-        set("auto_climb_ms", 0.5);
+        set("auto_t_delta_ms", 7);
+        set("auto_down_ms", 1.4);
         runFor(1500, "72 Hz again", 50);
+        }
+        if (part == 0 || part == 4) {
+            // The GPU gets more to do: further ahead at once, down slowly once that is over.
+            set("auto_t_delta_ms", 3.9);
+            set("auto_down_ms", 3);
+            set("auto_spare_ms", 12);  // so that it goes above one refresh
+            auto ms = [&](int forMs, const char* what) {
+                aheadNs = aheadN = 0;
+                runFor(forMs, what, 65);
+                const double v = aheadNs / 1e6 / std::max<int>(1, aheadN);
+                printf("loop     %.1f ms ahead\n", v);
+                return v;
+            };
+            runFor(2500, "GPU done early", 65);
+            const double low = ms(700, "GPU done early");
+            unevenStarts = 0;
+            gpuHitMs = 10;
+            runFor(1500, "GPU busier", 65);
+            const double busy = ms(700, "GPU busier");
+            gpuHitMs = 0;
+            runFor(700, "GPU done early again", 65);
+            const double soon = ms(300, "soon after");
+            runFor(3500, "GPU done early again", 65);
+            const double later = ms(700, "later");
+            CHECK(low < 5.5 && busy > low + 2 && busy < 20, "loop: %.1f ms ahead with a busier GPU, %.1f before", busy, low);
+            CHECK(soon > later + 0.8 && later < low + 0.7, "loop: %.1f ms ahead soon after a busy GPU, %.1f later, %.1f before", soon, later, low);
+            CHECK(unevenStarts <= 2, "loop: %d uneven starts while the t-delta moved", (int)unevenStarts);
+            // Far ahead, and then the app itself gets slower and still has each frame when it is
+            // let go for the next: back down, though the GPU is done with them no earlier. Not to
+            // the lowest: aim() keeps frames from coming 9 ms after the runtime's answer.
+            gpuHitMs = 10;
+            runFor(1500, "GPU busier", 65);
+            const double top = ms(300, "GPU busier");
+            gpuHitMs = 0;
+            drawMs = 12;
+            workMs = 4;
+            runFor(3500, "slower app", 60);
+            const double over = ms(500, "slower app");
+            drawMs = 4;
+            workMs = 2;
+            CHECK(top > low + 2 && over < top - 5, "loop: %.1f ms ahead with a slower app, %.1f before", over, top);
+            set("auto_t_delta_ms", 7);
+            set("auto_spare_ms", 5.5);
+            set("auto_down_ms", 1.4);
         }
         set("max_wait_auto", 0);
         set("return_immediately", 0);

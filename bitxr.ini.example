@@ -219,35 +219,34 @@ lights_size_max=1570
 ; 1 = the Pacing page shows every switch instead: measuring, recording, and a
 ; wait set by hand. BitXR.exe's Install and Update keep this one.
 debug=0
-; Experimental, for small stutters. With each frame DCS is told when it will be seen
+; For small stutters. With each frame DCS is told when it will be seen
 ; in the headset. Virtual Desktop corrects that time now and then by a few ms, which
 ; may make the view hitch. 1 = DCS gets evenly spaced times that follow the
 ; corrections slowly. Works while Pacing is on. A change counts at once.
-steady_display_time=0
-; The next five are for the wait BitXR picks by itself.
-; BitXR lets DCS start each frame a little before your headset's software is ready
-; for it. This is how long before, in ms (the "t-delta"). Less means less delay
-; between your controls and the picture, but also less in hand when a frame is
-; slow, so it may stutter. When there is trouble, BitXR uses more by itself for a
-; while. At least 1. More than one refresh (13.9 ms at 72 Hz) lets DCS get further
-; ahead, if it can, for more delay. A change works while you
-; fly: more counts at once, going back to less takes up to a minute.
-auto_t_delta_ms=3.9
-; The longest it may get, in ms, at 72 Hz. At a higher refresh rate it is shorter
-; by as much as a refresh is: 10 ms become 8 at 90 Hz and 6 at 120 Hz. A longer wait means less delay between your
-; controls and the picture, but leaves DCS less of each frame for its own work.
-; 0 to 20.
-auto_max_ms=10
-; When frames start unevenly, the wait falls to this percent of itself. Lower is
-; safer, but adds more delay after each fall. 10 to 99.
-auto_fall_percent=90
-; How much longer the wait gets every 2 seconds while all is well, in ms. More
-; finds the best wait sooner, but overshoots more. 0.05 to 5.
-auto_climb_ms=0.5
-; After a fall the wait stays put for this many seconds before it tries a longer
-; one again. If that fails too, it waits twice as long before the next try (up to
-; 8 times this). 2 to 3600.
-auto_retry_sec=60
+steady_display_time=1
+; The next five are for how early BitXR lets DCS start each frame. It starts a
+; little before your headset's software is ready for it. How long before is the
+; "t-delta", in ms. Less means less delay between your controls and the picture. More
+; gives DCS and the graphics card more time for each frame. BitXR raises it when the
+; graphics card gets close to being late, and lowers it again when there is time to
+; spare. It doesn't raise it while DCS is still busy with the frame before: starting
+; the next one earlier wouldn't help then. The overlay shows it, and how long before a
+; frame is needed the graphics card is done with it: "On, 7.0 ms / 6.4 ms". Changes
+; count while you fly.
+;
+; The least it may be, in ms. BitXR goes above it only when the graphics card needs
+; more time to meet auto_spare_ms, and no further than DCS is early enough for. 1 to 100.
+auto_t_delta_ms=7
+; The graphics card should be done with a frame this many ms before it is needed.
+; Less means less delay, but single slow frames come too late sooner. 0 to 12.
+auto_spare_ms=5.5
+; How many of every 100 frames should be done by then. Higher is safer, with more
+; delay. 10 to 99.
+auto_percentile=75
+; How fast the t-delta may go up and down, in ms per second. Up is fast, so that it
+; helps in time. Down is slow, so that it doesn't swing. 0.1 to 14.
+auto_up_ms=14
+auto_down_ms=1.4
 
 ; --------------------------------------------------------- keyboard shortcuts
 ; NOT read from this file but from keyboard.ini next to it, which installs leave

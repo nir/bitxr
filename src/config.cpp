@@ -259,16 +259,15 @@ Config loadConfig() {
     cfg.pacingReturnNow = readString(file, L"return_immediately", "0", L"pacing") != "0";
     cfg.pacingMaxWaitMs = std::clamp((float)atof(readString(file, L"max_wait_ms", "0", L"pacing").c_str()), 0.0f, 10.0f);
     cfg.pacingMaxWaitAuto = readString(file, L"max_wait_auto", "0", L"pacing") != "0";
-    cfg.pacingAutoMaxMs = std::clamp((float)atof(readString(file, L"auto_max_ms", "10", L"pacing").c_str()), 0.0f, 20.0f);
-    cfg.pacingAutoTDeltaMs =
-        std::clamp((float)atof(readString(file, L"auto_t_delta_ms", "3.9", L"pacing").c_str()), 1.0f, 100.0f);
-    cfg.pacingSteadyDisplay = readString(file, L"steady_display_time", "0", L"pacing") != "0";
-    cfg.pacingAutoFall =
-        std::clamp((float)atof(readString(file, L"auto_fall_percent", "90", L"pacing").c_str()), 10.0f, 99.0f) / 100;
-    cfg.pacingAutoClimbMs =
-        std::clamp((float)atof(readString(file, L"auto_climb_ms", "0.5", L"pacing").c_str()), 0.05f, 5.0f);
-    cfg.pacingAutoRetrySec =
-        std::clamp((float)atof(readString(file, L"auto_retry_sec", "60", L"pacing").c_str()), 2.0f, 3600.0f);
+    auto pacingNumber = [&](const wchar_t* key, const char* def, float lo, float hi) {
+        return std::clamp((float)atof(readString(file, key, def, L"pacing").c_str()), lo, hi);
+    };
+    cfg.pacingAutoTDeltaMs = pacingNumber(L"auto_t_delta_ms", "7", 1, 100);
+    cfg.pacingAutoSpareMs = pacingNumber(L"auto_spare_ms", "5.5", 0, 12);
+    cfg.pacingAutoPercentile = pacingNumber(L"auto_percentile", "75", 10, 99);
+    cfg.pacingAutoUpMs = pacingNumber(L"auto_up_ms", "14", 0.1f, 14);
+    cfg.pacingAutoDownMs = pacingNumber(L"auto_down_ms", "1.4", 0.1f, 14);
+    cfg.pacingSteadyDisplay = readString(file, L"steady_display_time", "1", L"pacing") != "0";
     if (readString(file, L"shifts", "0", L"pacing") != "0") {
         cfg.pacingWaitShiftMs =
             std::clamp((float)atof(readString(file, L"wait_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);
