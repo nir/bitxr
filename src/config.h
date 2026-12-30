@@ -11,6 +11,14 @@ namespace bitxr {
 // 1x2 = full rate horizontally, half vertically (one shade per 1 wide x 2 tall).
 enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4, k4x2, k2x4 };
 
+// [tilt], for tilt.h.
+struct TiltSettings {
+    bool on[2] = {};             // left, right
+    float rangeDeg = 30;         // this far from the centre is the thumbstick's end
+    float centerForwardDeg = 0;  // the centre: this far forward from upright...
+    float centerInwardDeg = 0;   // ...and towards the other hand
+};
+
 struct Config {
     // Case-insensitive substrings matched against the exe file name and the
     // OpenXR applicationName. Empty list matches nothing.
@@ -161,6 +169,8 @@ struct Config {
     // from VD's display times, plus this many ms, instead of VD's own display
     // time. -10..10, 0 = off (VD's times pass through; the clock learns).
     float pacingDisplayShiftMs = 0;
+    // A controller's tilt instead of its thumbstick ([tilt], live; tilt.h).
+    TiltSettings tilt;
     // Push-to-talk from the VR controllers ([ptt], live): while the aircraft's
     // "COMM Push to talk (VOIP)" buttons are held, hold down this keyboard key.
     bool ptt = false;

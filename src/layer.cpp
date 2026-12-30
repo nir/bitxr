@@ -11,6 +11,7 @@
 //   xrAcquire/ReleaseSwapchainImage    with vrs_debug, tint the image by rate before release
 //   xrLocateViews                      eye centres from the FOV, for the VRS rings
 //   xrSyncActions                      with [ptt] on, watch the controller buttons (ptt.h)
+//   xrGetActionStateFloat/Vector2f     with [tilt] on, the controller's tilt as its thumbstick (tilt.h)
 //   xrEndFrame                         per-eye image size from the projection views;
 //                                      refresh the shading-rate images; downsample; stats
 
@@ -43,6 +44,7 @@
 #include "display_shift.h"
 #include "wait_shift.h"
 #include "ptt.h"
+#include "tilt.h"
 #include "stats_panel.h"
 #include "key_message.h"
 #include "vrs.h"
@@ -79,6 +81,11 @@ struct Next {
     PFN_xrDestroyActionSet DestroyActionSet = nullptr;
     PFN_xrSuggestInteractionProfileBindings SuggestInteractionProfileBindings = nullptr;
     PFN_xrSyncActions SyncActions = nullptr;
+    // Controller tilt.
+    PFN_xrCreateActionSpace CreateActionSpace = nullptr;
+    PFN_xrDestroySpace DestroySpace = nullptr;
+    PFN_xrGetActionStateFloat GetActionStateFloat = nullptr;
+    PFN_xrGetActionStateVector2f GetActionStateVector2f = nullptr;
     PFN_xrEndSession EndSession = nullptr;
 };
 
@@ -345,6 +352,7 @@ void destroyOutput(Session* s, Swapchain& sc) {
 
 XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
     ptt::onDestroySession();
+    tilt::onDestroySession();
     {
         std::lock_guard lock(g.mutex);
         auto it = g.sessions.find(session);
@@ -546,6 +554,7 @@ void applyLiveConfig(const Config& n) {
     DisplayShift::get().setMs(c.pacingDisplayShiftMs);
     calls::setTrace(c.pacingTrace);
     ptt::configure(c.ptt, c.pttKey, c.pttAircraft);
+    tilt::configure(c.tilt);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -608,6 +617,7 @@ XrResult XRAPI_CALL hook_xrWaitFrame(XrSession session, const XrFrameWaitInfo* i
         if (Pacing::get().on())
             Pacing::get().onWait(t0.QuadPart, release, state->predictedDisplayTime, state->predictedDisplayPeriod);
         g.displayPeriodMs = double(state->predictedDisplayPeriod) / 1e6;
+        tilt::onWaitFrame(state->predictedDisplayTime);
     }
     return res;
 }
@@ -1197,12 +1207,16 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
 // runtime unchanged.
 XrResult XRAPI_CALL hook_xrCreateAction(XrActionSet set, const XrActionCreateInfo* info, XrAction* action) {
     XrResult res = g.next.CreateAction(set, info, action);
-    if (XR_SUCCEEDED(res)) ptt::onCreateAction(set, info, *action);
+    if (XR_SUCCEEDED(res)) {
+        ptt::onCreateAction(set, info, *action);
+        tilt::onCreateAction(info, *action);
+    }
     return res;
 }
 
 XrResult XRAPI_CALL hook_xrDestroyAction(XrAction action) {
     ptt::onDestroyAction(action);
+    tilt::onDestroyAction(action);
     return g.next.DestroyAction(action);
 }
 
@@ -1214,19 +1228,53 @@ XrResult XRAPI_CALL hook_xrDestroyActionSet(XrActionSet set) {
 XrResult XRAPI_CALL hook_xrSuggestInteractionProfileBindings(XrInstance instance,
                                                              const XrInteractionProfileSuggestedBinding* suggested) {
     XrResult res = g.next.SuggestInteractionProfileBindings(instance, suggested);
-    if (XR_SUCCEEDED(res)) ptt::onSuggestBindings(suggested);
+    if (XR_SUCCEEDED(res)) {
+        ptt::onSuggestBindings(suggested);
+        tilt::onSuggestBindings(suggested);
+    }
     return res;
 }
 
 XrResult XRAPI_CALL hook_xrSyncActions(XrSession session, const XrActionsSyncInfo* info) {
     XrResult res = g.next.SyncActions(session, info);
-    if (XR_SUCCEEDED(res)) ptt::onSync(session, info, res);
+    if (XR_SUCCEEDED(res)) {
+        ptt::onSync(session, info, res);
+        tilt::onSync(session);
+    }
+    return res;
+}
+
+// Controller tilt (tilt.h): the app's pose spaces are noted, and its thumbstick
+// values replaced where that is on.
+XrResult XRAPI_CALL hook_xrCreateActionSpace(XrSession session, const XrActionSpaceCreateInfo* info, XrSpace* space) {
+    XrResult res = g.next.CreateActionSpace(session, info, space);
+    if (XR_SUCCEEDED(res)) tilt::onCreateActionSpace(session, info, *space);
+    return res;
+}
+
+XrResult XRAPI_CALL hook_xrDestroySpace(XrSpace space) {
+    tilt::onDestroySpace(space);
+    return g.next.DestroySpace(space);
+}
+
+XrResult XRAPI_CALL hook_xrGetActionStateFloat(XrSession session, const XrActionStateGetInfo* info,
+                                               XrActionStateFloat* state) {
+    XrResult res = g.next.GetActionStateFloat(session, info, state);
+    if (XR_SUCCEEDED(res)) tilt::onState(info, state);
+    return res;
+}
+
+XrResult XRAPI_CALL hook_xrGetActionStateVector2f(XrSession session, const XrActionStateGetInfo* info,
+                                                  XrActionStateVector2f* state) {
+    XrResult res = g.next.GetActionStateVector2f(session, info, state);
+    if (XR_SUCCEEDED(res)) tilt::onState(info, state);
     return res;
 }
 
 XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
     g.watcher.stop();
     ptt::shutdown();
+    tilt::shutdown();
     {
         std::lock_guard lock(g.mutex);
         StatsPanel::get().shutdown();
@@ -1268,6 +1316,10 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
     BITXR_HOOK(DestroyActionSet)
     BITXR_HOOK(SuggestInteractionProfileBindings)
     BITXR_HOOK(SyncActions)
+    BITXR_HOOK(CreateActionSpace)
+    BITXR_HOOK(DestroySpace)
+    BITXR_HOOK(GetActionStateFloat)
+    BITXR_HOOK(GetActionStateVector2f)
     BITXR_HOOK(EndSession)
 #undef BITXR_HOOK
     *function = calls::wrapApp(name, *function);  // not BitXR's business, except to note the call
@@ -1348,6 +1400,10 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     BITXR_NEXT(DestroyActionSet)
     BITXR_NEXT(SuggestInteractionProfileBindings)
     BITXR_NEXT(SyncActions)
+    BITXR_NEXT(CreateActionSpace)
+    BITXR_NEXT(DestroySpace)
+    BITXR_NEXT(GetActionStateFloat)
+    BITXR_NEXT(GetActionStateVector2f)
     BITXR_NEXT(EndSession)
 #undef BITXR_NEXT
     if (appHasExt || addedExt)
@@ -1374,6 +1430,8 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     }
     ptt::init(*instance, nextGipa);
     ptt::configure(g.cfg.ptt, g.cfg.pttKey, g.cfg.pttAircraft);
+    tilt::init(*instance, nextGipa);
+    tilt::configure(g.cfg.tilt);
     g.seenConfigGen = 0;
     g.watcher.start(g.cfg);
     return res;

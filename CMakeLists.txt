@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(bitxr VERSION 0.7.5 LANGUAGES C CXX)
+project(bitxr VERSION 0.7.9 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +84,7 @@ add_library(bitxr SHARED
   src/call_trace.cpp
   src/dump.cpp
   src/ptt.cpp
+  src/tilt.cpp
   src/dcs_binding.cpp
   src/d3d11_offsets.c
   src/bitxr.def

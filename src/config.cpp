@@ -279,6 +279,14 @@ Config loadConfig() {
     for (int i = kKeysInApp; i < kKeyActions; i++)
         for (int j = 0; j < kKeysInApp; j++)
             if (cfg.hotkeys[i] == cfg.hotkeys[j]) cfg.hotkeys[i] = {};
+    cfg.tilt.on[0] = readString(file, L"left", "0", L"tilt") != "0";
+    cfg.tilt.on[1] = readString(file, L"right", "0", L"tilt") != "0";
+    auto tiltDeg = [&](const wchar_t* key, const char* def, float lo, float hi) {
+        return std::clamp((float)atof(readString(file, key, def, L"tilt").c_str()), lo, hi);
+    };
+    cfg.tilt.rangeDeg = tiltDeg(L"range_deg", "30", 5, 90);
+    cfg.tilt.centerForwardDeg = tiltDeg(L"center_forward_deg", "0", -90, 90);
+    cfg.tilt.centerInwardDeg = tiltDeg(L"center_inward_deg", "0", -90, 90);
     const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
     cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";
     cfg.pttKey = pttKey(trim(readString(pttFile, L"key", "Space", L"ptt")).c_str()).name;

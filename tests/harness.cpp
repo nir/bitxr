@@ -310,6 +310,43 @@ XrResult XRAPI_CALL rt_GetActionStateFloat(XrSession, const XrActionStateGetInfo
     return XR_SUCCESS;
 }
 
+// BITXR_HARNESS_TILT: controllers that lean, for [tilt].
+XrQuaternionf quatMul(const XrQuaternionf& a, const XrQuaternionf& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+XrQuaternionf quatAbout(char axis, float deg) {
+    const float s = std::sin(deg / 114.59156f), c = std::cos(deg / 114.59156f);
+    return {axis == 'x' ? s : 0, axis == 'y' ? s : 0, axis == 'z' ? s : 0, c};
+}
+struct FakeSpace {
+    int hand;
+    XrQuaternionf offset;
+};
+std::vector<FakeSpace*> g_actionSpaces;
+XrQuaternionf g_grip[2] = {{0, 0, 0, 1}, {0, 0, 0, 1}};  // where the grip poses point
+bool g_tracked = true;
+XrVector2f g_thumb[2] = {};  // the real thumbsticks
+XrResult XRAPI_CALL rt_CreateActionSpace(XrSession, const XrActionSpaceCreateInfo* i, XrSpace* s) {
+    g_spaces++;
+    g_actionSpaces.push_back(new FakeSpace{g_paths[i->subactionPath] == "/user/hand/right", i->poseInActionSpace.orientation});
+    *s = (XrSpace)g_actionSpaces.back();
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_LocateSpace(XrSpace s, XrSpace, XrTime, XrSpaceLocation* l) {
+    if (std::find(g_actionSpaces.begin(), g_actionSpaces.end(), (FakeSpace*)s) == g_actionSpaces.end()) return XR_ERROR_HANDLE_INVALID;
+    const auto* f = (FakeSpace*)s;
+    l->locationFlags = g_tracked ? XR_SPACE_LOCATION_ORIENTATION_VALID_BIT : 0;
+    l->pose.orientation = quatMul(g_grip[f->hand], f->offset);
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_GetActionStateVector2f(XrSession, const XrActionStateGetInfo* i, XrActionStateVector2f* st) {
+    if (((FakeAction*)i->action)->type != XR_ACTION_TYPE_VECTOR2F_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    st->isActive = g_focused;
+    st->currentState = g_thumb[g_paths[i->subactionPath] == "/user/hand/right"];
+    return XR_SUCCESS;
+}
+
 XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrVoidFunction* fn) {
 #define RT(f)                                                   \
     if (strcmp(name, "xr" #f) == 0) {                           \
@@ -323,7 +360,8 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(EnumerateSwapchainFormats) RT(CreateReferenceSpace) RT(DestroySpace)
     RT(StringToPath) RT(PathToString) RT(CreateAction) RT(DestroyAction) RT(DestroyActionSet)
     RT(SuggestInteractionProfileBindings) RT(SyncActions) RT(GetCurrentInteractionProfile)
-    RT(GetActionStateBoolean) RT(GetActionStateFloat)
+    RT(GetActionStateBoolean) RT(GetActionStateFloat) RT(GetActionStateVector2f)
+    RT(CreateActionSpace) RT(LocateSpace)
 #undef RT
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
@@ -460,7 +498,7 @@ int main(int argc, char** argv) {
     const std::string dcsDir = outDir + "\\dcs";  // its log and bindings
     SetEnvironmentVariableA("BITXR_DCS_DIR", dcsDir.c_str());
     // BITXR_HARNESS_PANEL: the stats panel, switched on and off live.
-    if (getenv("BITXR_HARNESS_PANEL") || getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
+    if (getenv("BITXR_HARNESS_PANEL") || getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TILT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
         writeIni(0);
         SetEnvironmentVariableA("BITXR_CONFIG", timingIni.c_str());
     }
@@ -2181,6 +2219,117 @@ int main(int argc, char** argv) {
             printf("ptt: %u events\n", sh->eventCount);
 #undef EXPECT
         }
+    }
+
+    if (getenv("BITXR_HARNESS_TILT")) {
+#define GET(f)                 \
+    PFN_xr##f xr##f = nullptr; \
+    gipa(instance, "xr" #f, (PFN_xrVoidFunction*)&xr##f);
+        GET(StringToPath) GET(CreateAction) GET(SuggestInteractionProfileBindings) GET(SyncActions) GET(CreateActionSpace)
+        GET(DestroySpace) GET(GetActionStateFloat) GET(GetActionStateVector2f) GET(WaitFrame)
+#undef GET
+        auto path = [&](const char* s) {
+            XrPath p;
+            xrStringToPath(instance, s, &p);
+            return p;
+        };
+        const XrPath hands[2] = {path("/user/hand/left"), path("/user/hand/right")};
+        auto action = [&](XrActionType type) {
+            XrActionCreateInfo ci{XR_TYPE_ACTION_CREATE_INFO};
+            ci.actionType = type;
+            ci.countSubactionPaths = 2;
+            ci.subactionPaths = hands;
+            XrAction a;
+            xrCreateAction((XrActionSet)(uintptr_t)0xAC5, &ci, &a);
+            return a;
+        };
+        const XrAction x = action(XR_ACTION_TYPE_FLOAT_INPUT), y = action(XR_ACTION_TYPE_FLOAT_INPUT), both = action(XR_ACTION_TYPE_VECTOR2F_INPUT),
+                       trigger = action(XR_ACTION_TYPE_FLOAT_INPUT), pose = action(XR_ACTION_TYPE_POSE_INPUT);
+        std::vector<XrActionSuggestedBinding> sb;
+        for (const std::string h : {"/user/hand/left/input/", "/user/hand/right/input/"})
+            for (auto& [a, in] : {std::pair{x, "thumbstick/x"}, {y, "thumbstick/y"}, {both, "thumbstick"}, {trigger, "trigger/value"}, {pose, "grip/pose"}})
+                sb.push_back({a, path((h + in).c_str())});
+        XrInteractionProfileSuggestedBinding ps{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        ps.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
+        ps.countSuggestedBindings = (uint32_t)sb.size();
+        ps.suggestedBindings = sb.data();
+        CHECK(XR_SUCCEEDED(xrSuggestInteractionProfileBindings(instance, &ps)), "suggest failed");
+        XrSpace spaces[2];
+        for (int h = 0; h < 2; h++) {
+            XrActionSpaceCreateInfo ci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+            ci.action = pose;
+            ci.subactionPath = hands[h];
+            ci.poseInActionSpace.orientation = quatMul(quatAbout('x', 35), quatAbout('y', 20));  // the app's own, to be taken out
+            CHECK(XR_SUCCEEDED(xrCreateActionSpace(session, &ci, &spaces[h])), "no action space");
+        }
+        // Upright: the grip's -Z points up. Then forward, then to the right.
+        auto lean = [&](int h, float right, float forward) {
+            g_grip[h] = quatMul(quatAbout('z', -right), quatMul(quatAbout('x', -forward), quatAbout('x', 90)));
+        };
+        struct Got {
+            float x, y, vx, vy, trigger;
+        };
+        auto read = [&](int h) {
+            XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
+            XrFrameState fs{XR_TYPE_FRAME_STATE};
+            xrWaitFrame(session, &wi, &fs);
+            XrActiveActionSet as{(XrActionSet)(uintptr_t)0xAC5};
+            XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO, nullptr, 1, &as};
+            xrSyncActions(session, &si);
+            Got g{};
+            auto one = [&](XrAction a) {
+                XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, a, hands[h]};
+                XrActionStateFloat st{XR_TYPE_ACTION_STATE_FLOAT};
+                CHECK(XR_SUCCEEDED(xrGetActionStateFloat(session, &gi, &st)), "no float state");
+                return st.currentState;
+            };
+            g.x = one(x), g.y = one(y), g.trigger = one(trigger);
+            XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, both, hands[h]};
+            XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
+            CHECK(XR_SUCCEEDED(xrGetActionStateVector2f(session, &gi, &v)), "no vector state");
+            g.vx = v.currentState.x, g.vy = v.currentState.y;
+            return g;
+        };
+        auto expect = [&](const char* what, int h, float wx, float wy) {
+            const Got g = read(h);
+            printf("tilt: %-34s %s %.2f %.2f\n", what, h ? "right" : "left ", g.x, g.y);
+            CHECK(std::fabs(g.x - wx) < 0.02f && std::fabs(g.y - wy) < 0.02f, "tilt: %s: %.2f %.2f, not %.2f %.2f", what, g.x, g.y, wx, wy);
+            CHECK(std::fabs(g.vx - wx) < 0.02f && std::fabs(g.vy - wy) < 0.02f, "tilt: %s: as a vector %.2f %.2f", what, g.vx, g.vy);
+            CHECK(g.trigger == 0, "tilt: the trigger moved");
+        };
+        auto live = [&](const char* tilt) {
+            writeIni(0, 0, false, tilt);
+            Sleep(900);  // the layer's ini watcher settles
+            XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+            xrEndFrame(session, &fei);
+        };
+        lean(0, 15, 0), lean(1, 15, 0);
+        expect("off", 1, 0, 0);
+        live("[tilt]\nright=1\n");
+        expect("half way to the right", 1, 0.5f, 0);
+        expect("the other hand stays", 0, 0, 0);
+        lean(1, -15, 0), expect("left", 1, -0.5f, 0);
+        lean(1, 0, 15), expect("forward", 1, 0, 0.5f);
+        lean(1, 0, -45), expect("far back", 1, 0, -1);
+        lean(1, 6, 0), expect("a little", 1, 0.2f, 0);
+        g_thumb[0] = g_thumb[1] = {0.7f, 0};
+        CHECK(std::fabs(read(1).vx - 0.2f) < 0.02f && read(0).vx == 0.7f, "tilt: the real thumbsticks: right %.2f, left %.2f", read(1).vx, read(0).vx);
+        g_tracked = false;
+        CHECK(read(1).vx == 0.7f, "tilt: not tracked, but %.2f instead of the thumbstick", read(1).vx);
+        g_tracked = true;
+        g_thumb[0] = g_thumb[1] = {};
+        live("[tilt]\nleft=1\nright=1\nrange_deg=20\ncenter_forward_deg=30\ncenter_inward_deg=10\n");
+        lean(0, 10, 30), lean(1, -10, 30);  // both lean inwards
+        expect("both centred", 0, 0, 0);
+        expect("both centred", 1, 0, 0);
+        lean(0, 20, 40);
+        expect("left from its centre", 0, 0.5f, 0.5f);
+        xrDestroySpace(spaces[1]);
+        g_thumb[1] = {0.3f, 0};
+        CHECK(read(1).vx == 0.3f, "tilt: %.2f with the pose gone", read(1).vx);
+        live("");
+        CHECK(read(0).vx == 0, "tilt: still on: %.2f", read(0).vx);
+        xrDestroySpace(spaces[0]);
     }
 
     // BITXR_HARNESS_LOOP=<ini>: DCS's frame loop, on two threads like DCS (one

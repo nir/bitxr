@@ -251,6 +251,24 @@ auto_retry_sec=60
 ;   Num 9, Num ., Num /, Num *, Num -, Num +, Left, Right, Up, Down, Insert,
 ;   Delete, Home, End, Page Up or Page Down. DCS gets the keys too.
 
+; ------------------------------------------------------------- controller tilt
+; An experiment. Fly an axis by tilting a VR controller, the rudder for example: DCS
+; gets how far you tilt it as if you moved its thumbstick. Bind the axis in DCS to
+; the controller's joystick X (side to side) or Y (forward and back). While it is on,
+; DCS doesn't get the real thumbstick; pressing it in still works. Live: save this file
+; while DCS runs.
+[tilt]
+; 1 = on for that controller.
+left=0
+right=0
+; How many degrees of tilt are the thumbstick's full way. 5 to 90.
+range_deg=30
+; The position that counts as centred, in degrees from holding the handle upright:
+; leaning forward, and leaning towards your other hand. -90 to 90. bitxr.log shows the
+; controller's angles every 5 seconds, on lines with "tilt:".
+center_forward_deg=0
+center_inward_deg=0
+
 ; -------------------------------------------------------------- push-to-talk
 ; For SRS, which can't see VR controllers. Its settings are NOT read from this
 ; file but from push-to-talk.ini next to it, which installs leave alone. The app

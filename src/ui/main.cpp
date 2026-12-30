@@ -602,7 +602,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kTips, kAbout };
+enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kThumb, kTips, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -718,6 +718,8 @@ void writeIni(App& a) {
         writeKey(L"pacing", L"max_wait_auto", c.pacingMaxWaitAuto ? "1" : "0");
     for (int i = 0; i < kKeyActions; i++)
         if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
+    if (c.tilt.on[0] != disk.tilt.on[0]) writeKey(L"tilt", L"left", c.tilt.on[0] ? "1" : "0");
+    if (c.tilt.on[1] != disk.tilt.on[1]) writeKey(L"tilt", L"right", c.tilt.on[1] ? "1" : "0");
     if (c.ptt != disk.ptt) writePttKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
     if (c.pttKey != disk.pttKey) writePttKey(L"ptt", L"key", c.pttKey.c_str());
     for (auto& [name, on] : c.pttAircraft) {
@@ -1975,6 +1977,36 @@ void pageKeys(App& a, float width) {
     layerNotice(a);
 }
 
+// ---------------------------------------------------------------- thumbstick
+// [tilt]: a controller's tilt goes to DCS as its thumbstick (../tilt.h).
+void pageThumb(App& a, float width) {
+    Config& c = a.cfg;
+    CardScope card = beginCard(width);
+    const float inner = width - 2 * padX();
+    const bool layerOn = a.reg.found && a.reg.enabled;
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Thumbstick");
+    ImGui::PopFont();
+    softText("Tilt a VR controller to move an axis in DCS, such as the rudder. DCS gets the tilt as if you had moved "
+             "that controller's thumbstick.");
+    softText("Hold the controller upright, like a joystick handle, for the centre. In the DCS controls, assign the axis "
+             "to that controller's joystick: X is left and right, Y is forward and back.");
+    softText("While this is on, DCS doesn't get the thumbstick's own movement. Pressing the thumbstick in still works. "
+             "This is experimental.");
+    divider(inner);
+    if (switchRow("##tiltleft", "Left controller", "Use its tilt instead of the left thumbstick.", c.tilt.on[0], inner, layerOn)) {
+        c.tilt.on[0] = !c.tilt.on[0];
+        writeIni(a);
+    }
+    if (switchRow("##tiltright", "Right controller", "Use its tilt instead of the right thumbstick.", c.tilt.on[1], inner,
+                  layerOn)) {
+        c.tilt.on[1] = !c.tilt.on[1];
+        writeIni(a);
+    }
+    endCard(card);
+    layerNotice(a);
+}
+
 void navItem(App& a, const char* label, Page page, float width, float h) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(label);
@@ -2165,6 +2197,7 @@ void drawFrame(App& a) {
                  {"Push-to-talk", Page::kPtt},
                  {"Overlay", Page::kOverlay},
                  {"Keyboard", Page::kKeys},
+                 {"Thumbstick", Page::kThumb},
                  {"Tips", Page::kTips},
                  {"About", Page::kAbout}};
     // Closer together when the window is short, so the menu ends above the version.
@@ -2207,6 +2240,8 @@ void drawFrame(App& a) {
         pageOverlay(a, w);
     else if (a.page == Page::kKeys)
         pageKeys(a, w);
+    else if (a.page == Page::kThumb)
+        pageThumb(a, w);
     else if (a.page == Page::kPtt)
         pagePtt(a, w);
     else if (a.page == Page::kPacing)
@@ -2406,6 +2441,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
             if (!wcscmp(argv[i], L"overlay")) startPage = Page::kOverlay;
             if (!wcscmp(argv[i], L"keyboard")) startPage = Page::kKeys;
+            if (!wcscmp(argv[i], L"thumbstick")) startPage = Page::kThumb;
             if (!wcscmp(argv[i], L"ptt")) startPage = Page::kPtt;
             if (!wcscmp(argv[i], L"pacing")) startPage = Page::kPacing;
             if (!wcscmp(argv[i], L"tips")) startPage = Page::kTips;
