@@ -150,7 +150,6 @@ struct Config {
     float pacingMaxWaitMs = 0;
     bool pacingMaxWaitAuto = false;  // BitXR picks that wait
     // How far ahead of the runtime BitXR lets the app go (t_delta.h).
-    float pacingAutoTDeltaMs = 7;     // at least this, ms
     float pacingAutoSpareMs = 5.5f;   // the GPU done this long before the deadline...
     float pacingAutoPercentile = 75;  // ...for this share of the frames
     float pacingAutoUpMs = 14, pacingAutoDownMs = 1.4f;  // ms per second

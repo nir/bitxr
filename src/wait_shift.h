@@ -78,6 +78,8 @@ public:
     void setMaxWait(float ms, bool automatic);  // with setImmediate; ms clamped to 0..10
     // For the automatic wait: see t_delta.h.
     void setAuto(const TDelta::Params& p);
+    // The GPU load is about to go up by this share of a refresh: Adaptive brings the full effects back.
+    void expectLoad(double share) { m_expect = float(share); }
     // How far ahead of the runtime's answer the app is let go, ms; < 0: not picked by Auto.
     float aheadNow() const;
     // How long before the deadline the GPU is done with most frames, ms (t_delta.h). false: not known.
@@ -125,6 +127,7 @@ private:
     int64_t beat(int64_t called);  // when to let the app go (QPC); m_mutex held
     void watchOverload(int64_t called);  // m_mutex held
     void gpuDone(uint64_t frame, int64_t qpc);
+    void holdForGpu(uint64_t frame, std::unique_lock<std::mutex>& lock);
     int64_t shown(uint64_t frame, int64_t display, int64_t periodNs);  // the display time for the app; m_mutex held
     void setPeriod();               // from m_last; m_mutex held
     void answered(uint64_t frame, int64_t t);      // the runtime let that frame go; m_mutex held
@@ -138,7 +141,7 @@ private:
     std::atomic<bool> m_auto{false};
     TDelta m_tDelta;
     bool m_autoSet = false;
-    std::atomic<float> m_ahead{7};     // what it picked
+    std::atomic<float> m_ahead{0};     // what it picked
     std::atomic<float> m_margin{NAN};  // the GPU's time to spare with that
     std::atomic<float> m_scale{1};  // the headset's refresh / 72 Hz's, at most 1
     std::atomic<float> m_periodMs{1000.0f / 72};
@@ -191,6 +194,16 @@ private:
     AutoWaitShared* m_shm = nullptr;  // pacing_shared.h
     uint64_t m_marked[16] = {};  // the frames with a GPU marker, by number % 16
     int m_hz = 72;
+    // holdForGpu(): when the GPU was done with each frame, how long the app takes from being
+    // let go to its xrEndFrame, and how much later each frame was let go because of that.
+    std::atomic<float> m_expect{0};
+    int m_busy = 0;             // was the GPU still at k-2 when k was due? The last 16 frames, a bit each
+    int64_t m_gpuQpc[16] = {};  // by frame number % 16; 0: not known
+    LastSecond m_toEnd;
+    double m_heldMs[16] = {};
+    LastSecond m_toDone;        // from when the app would have been let go without that until the GPU is done
+    int m_gpuHeld = 0;          // for the log
+    double m_gpuHeldMs = 0;
     // For the log.
     int m_gpuN = 0, m_missed = 0, m_uneven = 0;
     // beat(): when the last frame was due to start, and how long before its beat

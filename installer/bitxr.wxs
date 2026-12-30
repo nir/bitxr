@@ -49,7 +49,11 @@
            UpgradeCode="$(var.UpgradeCode)">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
              Platform="x64" Description="BitXR: foveated rendering for DCS in VR" Manufacturer="Nir Aides" />
-    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of BitXR is already installed." />
+    <!-- An update installs over the old version, which goes only afterwards. The other way round
+         (the default) the layer's registry value would be deleted and made again, and so end
+         up last: OpenXR runs its layers in the order of those values. This needs every
+         component to keep its Guid. -->
+    <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of BitXR is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Overwrite files of equal version too: another build of the same version. -->

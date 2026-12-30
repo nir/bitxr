@@ -262,7 +262,6 @@ Config loadConfig() {
     auto pacingNumber = [&](const wchar_t* key, const char* def, float lo, float hi) {
         return std::clamp((float)atof(readString(file, key, def, L"pacing").c_str()), lo, hi);
     };
-    cfg.pacingAutoTDeltaMs = pacingNumber(L"auto_t_delta_ms", "7", 1, 100);
     cfg.pacingAutoSpareMs = pacingNumber(L"auto_spare_ms", "5.5", 0, 12);
     cfg.pacingAutoPercentile = pacingNumber(L"auto_percentile", "75", 10, 99);
     cfg.pacingAutoUpMs = pacingNumber(L"auto_up_ms", "14", 0.1f, 14);

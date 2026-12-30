@@ -224,27 +224,25 @@ debug=0
 ; may make the view hitch. 1 = DCS gets evenly spaced times that follow the
 ; corrections slowly. Works while Pacing is on. A change counts at once.
 steady_display_time=1
-; The next five are for how early BitXR lets DCS start each frame. It starts a
+; The next four are for how early BitXR lets DCS start each frame. It starts a
 ; little before your headset's software is ready for it. How long before is the
 ; "t-delta", in ms. Less means less delay between your controls and the picture. More
-; gives DCS and the graphics card more time for each frame. BitXR raises it when the
-; graphics card gets close to being late, and lowers it again when there is time to
-; spare. It doesn't raise it while DCS is still busy with the frame before: starting
+; gives DCS and the graphics card more time for each frame. BitXR picks it: it goes up at
+; once when the graphics card gets close to being late, say because you look around, and
+; comes down slowly when there is time to spare. It doesn't raise it while DCS is still busy with the frame before: starting
 ; the next one earlier wouldn't help then. The overlay shows it, and how long before a
 ; frame is needed the graphics card is done with it: "On, 7.0 ms / 6.4 ms". Changes
 ; count while you fly.
 ;
-; The least it may be, in ms. BitXR goes above it only when the graphics card needs
-; more time to meet auto_spare_ms, and no further than DCS is early enough for. 1 to 100.
-auto_t_delta_ms=7
 ; The graphics card should be done with a frame this many ms before it is needed.
 ; Less means less delay, but single slow frames come too late sooner. 0 to 12.
 auto_spare_ms=5.5
 ; How many of every 100 frames should be done by then. Higher is safer, with more
 ; delay. 10 to 99.
 auto_percentile=75
-; How fast the t-delta may go up and down, in ms per second. Up is fast, so that it
-; helps in time. Down is slow, so that it doesn't swing. 0.1 to 14.
+; How fast the t-delta moves, in ms per second. Up counts only for small changes: when 3
+; frames in a row miss the time above, it goes up in one step. Down is slow, so that it
+; doesn't swing. 0.1 to 14.
 auto_up_ms=14
 auto_down_ms=1.4
 

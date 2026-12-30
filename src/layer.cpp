@@ -524,7 +524,7 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
 }
 
 TDelta::Params tDeltaParams(const Config& c) {
-    return {c.pacingAutoTDeltaMs, c.pacingAutoSpareMs, c.pacingAutoPercentile / 100, c.pacingAutoUpMs, c.pacingAutoDownMs};
+    return {c.pacingAutoSpareMs, c.pacingAutoPercentile / 100, c.pacingAutoUpMs, c.pacingAutoDownMs};
 }
 
 // Called with g.mutex held, only when the watcher published a new config.

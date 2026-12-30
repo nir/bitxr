@@ -20,6 +20,7 @@
 
 #include "log.h"
 #include "vrs.h"
+#include "wait_shift.h"
 
 namespace bitxr {
 
@@ -466,6 +467,7 @@ void Vrs::loadSample(double pct) {
         const unsigned long long q = m_skipSaving < 0 ? 0 : quietFor(m_skipSince + 1000, m_skipSaving, low, now);
         if (q >= quietMs) {
             m_adaptSkip = false;
+            WaitShift::get().expectLoad(m_skipSaving / 100);  // pacing makes room for it now
             m_lastUnskip = now;
             m_watchFrom = now + 1000;
             m_rawN = 0;
@@ -479,6 +481,7 @@ void Vrs::loadSample(double pct) {
         m_saving < 0 ? 0 : quietFor(std::max(m_downSince, m_lastUnskip) + 1000, m_saving, low, now);
     if (q >= quietMs) {
         m_stepDown = false;
+        WaitShift::get().expectLoad(m_saving / 100);
         fxWindow(0, now, 1000);  // full rate again, for the next step down
         logf("effects: performance mode off (GPU load %.0f%% + %.1f saving, under %.0f%% for %.1f s)", mean, m_saving,
              low, q / 1000.0);

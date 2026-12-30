@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -62,10 +63,10 @@ void WaitShift::setSteady(bool on) {
 void WaitShift::setAuto(const TDelta::Params& p) {
     std::lock_guard lock(m_mutex);
     const TDelta::Params& o = m_tDelta.params();
-    if (!m_autoSet || p.low != o.low || p.spare != o.spare || p.share != o.share || p.up != o.up || p.down != o.down)
-        logf("pacing: t-delta at least %.1f ms; %.0f%% of the frames done on the GPU %.1f ms before the deadline; up by %.1f, down by "
+    if (!m_autoSet || p.spare != o.spare || p.share != o.share || p.up != o.up || p.down != o.down)
+        logf("pacing: %.0f%% of the frames done on the GPU %.1f ms before the deadline; up by %.1f, down by "
              "%.1f ms a second",
-             p.low, 100 * p.share, p.spare, p.up, p.down);
+             100 * p.share, p.spare, p.up, p.down);
     m_autoSet = true;
     m_tDelta.set(p, m_periodMs);
     m_ahead = float(m_tDelta.now());
@@ -116,18 +117,58 @@ void WaitShift::markGpu(ID3D11DeviceContext* context) {
         k = m_beginSeq;
         if (!immediate() || !m_auto || k <= m_endSeq || !isEarly(k)) return;
         m_marked[k % 16] = k;
+        m_gpuQpc[k % 16] = 0;
     }
-    GpuDone::get().mark(context, k, [](uint64_t frame, int64_t qpc) { get().gpuDone(frame, qpc); });
+    if (GpuDone::get().mark(context, k, [](uint64_t frame, int64_t qpc) { get().gpuDone(frame, qpc); })) return;
+    std::lock_guard lock(m_mutex);
+    if (m_marked[k % 16] == k) m_marked[k % 16] = 0;  // nobody may wait for it
 }
 
 void WaitShift::gpuDone(uint64_t frame, int64_t qpc) {
     std::lock_guard lock(m_mutex);
     if (m_marked[frame % 16] != frame) return;
     m_marked[frame % 16] = 0;
+    m_gpuQpc[frame % 16] = qpc;
+    m_cv.notify_all();
     const int64_t start = m_releaseQpc[frame % 16];
     if (!start || !isEarly(frame)) return;
     m_gpuN++;
-    if (!m_overload) m_tDelta.add(double(qpc - start) * 1000.0 / double(m_freq), m_hz);
+    const double work = double(qpc - start) * 1000.0 / double(m_freq);
+    m_toDone.add(work + m_heldMs[frame % 16], m_tDelta.params().share, m_hz);
+    if (!m_overload) m_tDelta.add(work, m_hz);
+}
+
+// Auto: the app is about to be let go for frame k. While the GPU still works on k-2, it
+// has k-1 to do after that, so k's draws would only wait. So k waits here until
+//   the GPU is done with k-2, + one refresh - the time from letting the app go to its xrEndFrame:
+// k is then handed in one refresh after that. The queue can't grow, and if the GPU
+// can't keep up, the app runs as fast as the GPU does.
+//   If the app takes longer than a refresh for that, it goes as soon as k-2 is done. So it
+// does, too, unless the GPU was still at k-2 for most of the last 16 frames: after a single slow
+// frame there is no queue, and k would only start late.
+void WaitShift::holdForGpu(uint64_t k, std::unique_lock<std::mutex>& lock) {
+    const int i = (k - 2) % 16;
+    if (k < 3 || !isEarly(k - 2)) return;
+    const int64_t from = qpcNow();
+    m_busy = (m_busy << 1 | (m_marked[i] == k - 2)) & 0xffff;
+    const bool queue = std::popcount(unsigned(m_busy)) > 8;
+    // The limit is only for a GPU that has stopped.
+    if (!m_cv.wait_for(lock, std::chrono::milliseconds(100), [&] { return m_marked[i] != k - 2; })) return;
+    const double toEnd = m_toEnd.value(), periodMs = double(m_last.predictedDisplayPeriod) / 1e6;
+    if (queue && m_gpuQpc[i] && toEnd > 0 && periodMs > toEnd) {
+        const int64_t until = std::min(m_gpuQpc[i] + int64_t((periodMs - toEnd) * double(m_freq) / 1000.0),
+                                       from + int64_t(periodMs * 2 * double(m_freq) / 1000.0));
+        if (until > qpcNow()) {
+            lock.unlock();
+            napUntil(until, 0);
+            lock.lock();
+        }
+    }
+    const double held = double(qpcNow() - from) * 1000.0 / double(m_freq);
+    if (held < 0.1) return;
+    m_heldMs[k % 16] = held;
+    m_gpuHeld++;
+    m_gpuHeldMs += held;
 }
 
 // One frame handed in.
@@ -142,6 +183,8 @@ void WaitShift::autoFrame(uint64_t k, int64_t display, int64_t now) {
     if (!immediate() || !m_auto || !lastEnd || double(now - lastEnd) > 0.1 * double(m_freq)) {
         // Off, or the app stopped for a while (loading, a menu): the frames so far say nothing.
         m_tDelta.clear();
+        m_toEnd.clear();
+        m_toDone.clear();
         return;
     }
     const double period = double(m_last.predictedDisplayPeriod);
@@ -378,12 +421,15 @@ int64_t WaitShift::aim(uint64_t k, int64_t called) {
         if (m_aim) m_aim += period;
         return called;
     }
-    // Up only while the app waits a little: later than its call it can't start.
+    // Up only while the app waits a little: later than its call it can't start. Nor
+    // can it start earlier than holdForGpu() lets it.
+    double up = 0;  // in one step
+    if (const float share = m_expect.exchange(0); share > 0) m_tDelta.expect(share * periodMs);
     if (m_overload) m_tDelta.overload(periodMs);
-    else m_tDelta.step(periodMs, std::min(m_aimWait, m_aimLeft) > 2);
+    else up = m_tDelta.step(periodMs, std::min(m_aimWait, m_aimLeft) > 2 && m_heldMs[(k - 1) % 16] == 0, m_aimLeft);
     const double ahead = m_tDelta.now();
     m_ahead = float(ahead);
-    m_margin = m_tDelta.work() > 0 ? float(periodMs + ahead - m_tDelta.work()) : NAN;
+    m_margin = m_toDone.value() > 0 ? float(periodMs + ahead - m_toDone.value()) : NAN;
     const int64_t target = m_grid + int64_t(k - m_gridFrame) * period - int64_t(ahead * perMs);
     int64_t next;
     if (!m_aim || called - m_aim > 3 * period) {
@@ -391,6 +437,10 @@ int64_t WaitShift::aim(uint64_t k, int64_t called) {
         m_aimWait = 0;
     } else {
         next = m_aim + period;
+        if (up > 0) {
+            up = std::clamp(double(next - std::max(called, target)) / perMs, 0.0, up);
+            next -= int64_t(up * perMs);
+        }
         const double gap = double(target - next) / perMs;  // > 0: too far ahead
         if (gap < -periodMs / 2) {
             next = target;
@@ -421,12 +471,13 @@ int64_t WaitShift::aim(uint64_t k, int64_t called) {
 
 // VD corrects its display times once a second, now and then by several ms. The
 // headset's refreshes don't move like that, so with setSteady the app gets one refresh
-// after its last time, moved a little towards `display`. More than half a refresh
-// off is a real change (a missed refresh): taken over at once.
+// after its last time, moved a little towards `display`. About a whole refresh off (90%
+// of one) is a real change, a missed refresh: taken over at once. If the runtime gets there
+// over a few frames, that adds up here, as the app's times hardly follow meanwhile.
 int64_t WaitShift::shown(uint64_t k, int64_t display, int64_t periodNs) {
     if (m_steady && m_shown && k == m_shownFrame + 1 && periodNs > 0) {
         const int64_t next = m_shown + periodNs, off = display - next;
-        if (std::llabs(off) < periodNs / 2) display = next + std::clamp<int64_t>(off, -100000, 100000);
+        if (std::llabs(off) < periodNs * 9 / 10) display = next + std::clamp<int64_t>(off, -100000, 100000);
     }
     m_shownFrame = k;
     m_shown = display;
@@ -548,6 +599,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
     m_early[k % 16] = 0;
     m_given[k % 16] = {};
     m_releaseQpc[k % 16] = 0;
+    m_heldMs[k % 16] = 0;
     m_callQpc[k % 16] = called;
     if (!now0) {
         m_beat = m_aim = m_lastCall = 0;
@@ -625,6 +677,7 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
             napUntil(until, k);
             lock.lock();
         }
+        if (automatic) holdForGpu(k, lock);
     } else if (!earlier && mine) {
         // Leaving a minus shift, with nothing left that the runtime could need.
         m_cv.wait(lock, [&] { return m_tok != kRunning; });
@@ -674,16 +727,13 @@ XrResult WaitShift::wait(WaitFn next, XrSession session, const XrFrameWaitInfo* 
         state->shouldRender = m_tokState.shouldRender;
         if (now0) state->predictedDisplayTime = shown(k, state->predictedDisplayTime, state->predictedDisplayPeriod);
     } else {
-        // The runtime's last display time + the time between the starts of that
-        // frame and this one (one interval, or two if the app is further ahead).
-        // Not between the app's calls: the beat takes their lateness away, and the
-        // display times must be as even as the starts.
+        // The runtime's last display time + one refresh for each frame since. When the
+        // app starts doesn't count: however early or late, the frame is for the same refresh.
+        // With a wait shift set by hand: + the time between the app's calls.
         const bool known = k > m_lastFrame && k - m_lastFrame < 16;
-        const int64_t fromStart = known && now0 ? m_releaseQpc[m_lastFrame % 16] : 0;
-        const int64_t fromCall = known ? m_callQpc[m_lastFrame % 16] : 0;
-        const int64_t interval = fromStart  ? int64_t(double(t - fromStart) * 1e9 / double(m_freq))
-                                 : fromCall ? int64_t(double(called - fromCall) * 1e9 / double(m_freq))
-                                            : m_last.predictedDisplayPeriod;
+        const int64_t fromCall = known && !now0 ? m_callQpc[m_lastFrame % 16] : 0;
+        const int64_t interval = fromCall ? int64_t(double(called - fromCall) * 1e9 / double(m_freq))
+                                          : (known ? int64_t(k - m_lastFrame) : 1) * m_last.predictedDisplayPeriod;
         state->predictedDisplayTime = m_last.predictedDisplayTime + interval;
         state->predictedDisplayPeriod = m_last.predictedDisplayPeriod;
         state->shouldRender = m_last.shouldRender;
@@ -734,6 +784,8 @@ WaitShift::End WaitShift::beforeEnd(BeginFn next, const std::function<void()>& b
     m_endCalled = k;
     if (m_tok == kNone) startWait(k);
     const int64_t t0 = qpcNow();
+    if (m_releaseQpc[k % 16])
+        m_toEnd.add(double(t0 - m_releaseQpc[k % 16]) * 1000.0 / double(m_freq), m_tDelta.params().share, m_hz);
     if (m_tok == kRunning) {
         lock.unlock();
         if (beforeBlocking) beforeBlocking();
@@ -809,7 +861,11 @@ void WaitShift::drain() {
     m_overload = false;
     m_lastCall = m_overloadEnd = 0;
     std::fill(std::begin(m_marked), std::end(m_marked), 0);
+    std::fill(std::begin(m_gpuQpc), std::end(m_gpuQpc), 0);
+    m_busy = 0;
     m_tDelta.clear();
+    m_toEnd.clear();
+    m_toDone.clear();
     GpuDone::get().reset();
     m_beginSeq = m_endCalled = m_endSeq = m_endSent = m_waitSeq;
 }
@@ -855,9 +911,14 @@ void WaitShift::maybeLog(int64_t now) {
         if (m_gpuN)
             logf("pacing: GPU these 10 s: %d frames timed; %.0f%% of the last ones done within %.1f ms of their start, %.1f ms before "
                  "the deadline; %d uneven starts, %d missed refreshes",
-                 m_gpuN, 100 * m_tDelta.params().share, m_tDelta.work(), m_periodMs + aheadNow() - m_tDelta.work(), m_uneven, m_missed);
+                 m_gpuN, 100 * m_tDelta.params().share, m_tDelta.work(), double(m_margin.load()), m_uneven, m_missed);
+        if (m_gpuHeld)
+            logf("pacing: %d frames these 10 s let go later, %.1f ms on average, as the GPU still had two to do; xrEndFrame comes "
+                 "%.1f ms after the start",
+                 m_gpuHeld, m_gpuHeldMs / m_gpuHeld, m_toEnd.value());
     }
-    m_gpuN = m_uneven = m_missed = 0;
+    m_gpuN = m_uneven = m_missed = m_gpuHeld = 0;
+    m_gpuHeldMs = 0;
     m_windowStart = now;
     m_frames = m_late = m_earlyN = m_heldN = m_endWaits = m_off = m_handed = m_drops = 0;
     m_lateMs = m_endWaitMs = m_headMs = 0;

@@ -13,8 +13,8 @@ GpuDone& GpuDone::get() {
     return s;
 }
 
-void GpuDone::mark(ID3D11DeviceContext* context, uint64_t frame, Fn fn) {
-    if (!context) return;
+bool GpuDone::mark(ID3D11DeviceContext* context, uint64_t frame, Fn fn) {
+    if (!context) return false;
     std::lock_guard lock(m_mutex);
     ComPtr<ID3D11Device> device;
     context->GetDevice(&device);
@@ -27,14 +27,15 @@ void GpuDone::mark(ID3D11DeviceContext* context, uint64_t frame, Fn fn) {
             logf("pacing: no GPU fence, so late frames on the GPU don't count");
     }
     ComPtr<ID3D11DeviceContext4> c4;
-    if (!m_fence || m_jobs.size() > 8 || FAILED(context->QueryInterface(IID_PPV_ARGS(&c4)))) return;
-    if (FAILED(c4->Signal(m_fence.Get(), ++m_value))) return;
+    if (!m_fence || m_jobs.size() > 8 || FAILED(context->QueryInterface(IID_PPV_ARGS(&c4)))) return false;
+    if (FAILED(c4->Signal(m_fence.Get(), ++m_value))) return false;
     if (!m_started) {
         std::thread([this] { worker(); }).detach();
         m_started = true;
     }
     m_jobs.push_back({m_fence, m_value, frame, fn});
     m_cv.notify_one();
+    return true;
 }
 
 void GpuDone::reset() {
