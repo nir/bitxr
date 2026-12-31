@@ -25,10 +25,30 @@ struct TiltSettings {
     float centerForwardDeg[2] = {10, 10}, centerRightDeg[2] = {};
 };
 
+// What BitXR can do in a game: one for each page of the settings app that has something to switch on.
+enum Feature : unsigned {
+    kCanFov = 1, kCanGeometry = 2, kCanEffects = 4, kCanPacing = 8, kCanPushToTalk = 16, kCanOverlay = 32, kCanKeyboard = 64, kCanThumbstick = 128,
+};
+inline constexpr unsigned kDcsOnly = kCanGeometry | kCanEffects;  // they know DCS's own rendering
+inline constexpr unsigned kAllFeatures = 255;
+struct FeatureName {
+    unsigned feature;
+    const char* name;  // in [games], any case
+};
+inline constexpr FeatureName kFeatureNames[] = {
+    {kCanFov, "field of view"}, {kCanGeometry, "geometry"}, {kCanEffects, "effects"},   {kCanPacing, "pacing"},
+    {kCanPushToTalk, "push-to-talk"}, {kCanOverlay, "overlay"}, {kCanKeyboard, "keyboard"}, {kCanThumbstick, "thumbstick"},
+};
+// A line of [games]: name=features.
+struct Game {
+    std::string name;  // lower case: part of the exe name or the OpenXR application name; * = any other game
+    unsigned features = 0;
+    bool operator==(const Game&) const = default;
+};
+
 struct Config {
-    // Case-insensitive substrings matched against the exe file name and the
-    // OpenXR applicationName. Empty list matches nothing.
-    std::vector<std::string> apps = {"DCS"};
+    // [games]: where BitXR works, and with what. In any other game it does nothing.
+    std::vector<Game> games = {{"dcs", kAllFeatures}};
     // Seconds between stats lines in the log; 0 = off (no GPU queries issued).
     float statsIntervalSec = 0.0f;
 
@@ -198,7 +218,10 @@ Config loadConfig();
 // aside to the new one. (Installs leave bitxr.ini alone now; see ini_merge.h.)
 void carrySettings(const std::wstring& from, const std::wstring& to);
 
-bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName);
+// The features of the game with this exe or OpenXR application name; 0 when it isn't in [games].
+unsigned gameFeatures(const Config& cfg, const std::string& exeName, const std::string& appName);
+// Switches off whatever isn't in features. What the settings app shows and saves doesn't go through this.
+void keepOnly(Config& cfg, unsigned features);
 
 // Paths of the inis that loadConfig() reads: bitxr.ini, and the push-to-talk
 // settings, which are in a file of their own, never merged (ini_merge.h).

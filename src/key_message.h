@@ -20,7 +20,7 @@ public:
     void show(const std::string& text);  // replaces the one showing
     bool active() const { return m_wanted || m_until; }
     // The message to submit with this frame, or null.
-    const XrCompositionLayerBaseHeader* layer(XrSession session, ID3D11DeviceContext* imm);
+    const XrCompositionLayerBaseHeader* layer(XrSession session, const QuadGpu& gpu);
     void refused(XrResult res);
     void sessionOver();  // before xrDestroySession
     void shutdown();     // stops the worker

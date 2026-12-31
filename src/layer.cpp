@@ -17,8 +17,13 @@
 
 #include <windows.h>
 #include <d3d11_1.h>
+#include <d3d12.h>
+
+#include "vulkan_copy.h"
 
 #define XR_NO_PROTOTYPES
+#define XR_USE_GRAPHICS_API_D3D12  // and D3D11, in CMakeLists.txt
+#define XR_USE_GRAPHICS_API_VULKAN
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <openxr/openxr_loader_negotiation.h>
@@ -122,7 +127,13 @@ struct Swapchain {
 struct Session {
     ComPtr<ID3D11Device> device;
     Gpu gpu;
-    bool ok = false;
+    bool ok = false;  // Direct3D 11: everything works
+    // Direct3D 12 or Vulkan: only the overlay is drawn (and the view cut, which draws nothing).
+    ComPtr<ID3D12Device> device12;
+    ComPtr<ID3D12CommandQueue> queue12;
+    VulkanGpu vulkan;
+    bool overlayOnly() const { return queue12 || vulkan.device; }
+    QuadGpu overlayGpu() const { return {nullptr, device12.Get(), queue12.Get(), vulkan.device ? &vulkan : nullptr}; }
     uint64_t frames = 0;
 
     // Stats window (only used when stats_interval_sec > 0).
@@ -157,6 +168,7 @@ struct State {
     Next next;
     XrInstance instance = XR_NULL_HANDLE;
     Config cfg;
+    unsigned features = 0;  // of this game ([games])
     ConfigWatcher watcher;
     uint64_t seenConfigGen = 0;
     bool active = false;  // app matched
@@ -278,9 +290,13 @@ XrResult XRAPI_CALL hook_xrEnumerateViewConfigurationViews(XrInstance instance, 
                 widen(t[i][0], t[i][1], h[i][0], h[i][1], (W - px[i][0]) / dens[i][0]);
                 widen(t[i][3], t[i][2], h[i][3], h[i][2], (H - px[i][1]) / dens[i][1]);
                 memcpy(g.fovTan[i], t[i], sizeof(t[i]));
-                logf("fov: %s eye's picture %ux%u instead of %ux%u; tangents %.3f/%.3f/%.3f/%.3f", i ? "right" : "left", W, H,
-                     views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight, t[i][0], t[i][1], t[i][2],
-                     t[i][3]);
+                // Some games ask on every frame: only what's new goes to the log.
+                static std::string logged[2];
+                char line[192];
+                snprintf(line, sizeof(line), "fov: %s eye's picture %ux%u instead of %ux%u; tangents %.3f/%.3f/%.3f/%.3f",
+                         i ? "right" : "left", W, H, views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight,
+                         t[i][0], t[i][1], t[i][2], t[i][3]);
+                if (logged[i] != line) logf("%s", (logged[i] = line).c_str());
                 views[i].recommendedImageRectWidth = W;
                 views[i].recommendedImageRectHeight = H;
             }
@@ -290,7 +306,9 @@ XrResult XRAPI_CALL hook_xrEnumerateViewConfigurationViews(XrInstance instance, 
             g.fovTanSet = true;
         }
         for (uint32_t i = 0; i < *count && i < capacity && i < 2; i++) {
-            if (g.fovOn && !g.headsetKnown) {
+            static bool told = false;
+            if (g.fovOn && !g.headsetKnown && !told) {
+                told = true;
                 logf("fov: the headset's own view isn't known yet (open the headset setup in the app once): "
                      "full-size pictures this time");
             }
@@ -308,7 +326,22 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
 
     auto* binding = findInChain<XrGraphicsBindingD3D11KHR>(createInfo->next, XR_TYPE_GRAPHICS_BINDING_D3D11_KHR);
     if (!binding) {
-        logf("session created without a D3D11 binding; BitXR stays passive");
+        auto* b12 = findInChain<XrGraphicsBindingD3D12KHR>(createInfo->next, XR_TYPE_GRAPHICS_BINDING_D3D12_KHR);
+        // XR_KHR_vulkan_enable and _enable2 have the same structure and number.
+        auto* bVk = findInChain<XrGraphicsBindingVulkanKHR>(createInfo->next, XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR);
+        auto s = std::make_unique<Session>();
+        if (b12) {
+            s->device12 = b12->device;
+            s->queue12 = b12->queue;
+        } else if (!bVk || !s->vulkan.open(bVk->instance, bVk->physicalDevice, bVk->device, bVk->queueFamilyIndex, bVk->queueIndex)) {
+            logf(bVk ? "session created, but its Vulkan lacks a function; BitXR draws nothing in it"
+                     : "session created with neither Direct3D 11, 12 nor Vulkan; BitXR draws nothing in it");
+            return res;
+        }
+        logf("session %p created, %s: only the overlay is drawn", (void*)*session, s->overlayGpu().name());
+        Vrs::get().init(nullptr, false);  // for the GPU load
+        std::lock_guard lock(g.mutex);
+        g.sessions[*session] = std::move(s);
         return res;
     }
 
@@ -318,7 +351,7 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     bool vrs = false;
     {
         Vrs::Bypass bypass;
-        vrs = Vrs::get().init(binding->device);
+        vrs = Vrs::get().init(binding->device, (g.features & kDcsOnly) != 0);
         if (vrs) Vrs::get().configure(g.cfg);
     }
     QueryPerformanceCounter(&s->windowStart);
@@ -535,18 +568,17 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
 // Called with g.mutex held, only when the watcher published a new config.
 void applyLiveConfig(const Config& n) {
     Config& c = g.cfg;
-    if (n.apps != c.apps) logf("config: apps changed; takes effect next session");
+    if (n.games != c.games) logf("config: [games] changed; takes effect the next time the game starts");
     bool statsWasOn = c.statsIntervalSec > 0.0f;
     if (n.dumpFrame != 0 && n.dumpFrame != c.dumpFrame) g.dumpPending = true;
     if (n.downsample != c.downsample || n.downsampleScale != c.downsampleScale)
         logf("config: live now downsample=%d downsample_scale=%.3f", n.downsample, n.downsampleScale);
-    std::vector<std::string> apps = c.apps;
     c = n;
-    c.apps = apps;
+    keepOnly(c, g.features);
     if (g.fovTanSet) slideFov();
     Vrs::get().configure(c);
     StatsPanel::get().configure(c);
-    Vrs::get().wantLights(c.panelShow, c.panelLightsMin, c.panelLightsMax);
+    Vrs::get().wantLights(c.panelShow && (g.features & kDcsOnly), c.panelLightsMin, c.panelLightsMax);
     Pacing::get().configure(c.pacingOn, c.pacingLive, c.pacingRecord);
     WaitShift::get().setMs(c.pacingWaitShiftMs);
     WaitShift::get().setImmediate(c.pacingReturnNow);
@@ -1041,6 +1073,46 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     return true;
 }
 
+// The overlay and the key message for this frame, as layers of their own. shown: the frame has
+// layers. g.mutex held.
+void overlayLayers(XrSession session, Session& s, const QuadGpu& gpu, bool shown, const XrCompositionLayerBaseHeader*& panel,
+                   const XrCompositionLayerBaseHeader*& message) {
+    if (StatsPanel& p = StatsPanel::get(); p.on()) {
+        Vrs::Bypass bypass;
+        if (p.onEnd()) {
+            StatsPanel::Status st;
+            st.gpuLoad = Vrs::get().readGpuLoad();
+            st.pacingWait = WaitShift::get().maxWaitNow();
+            st.geometry = g.cfg.vrs && Vrs::get().supported();
+            st.effects = (g.cfg.ssaoFoveate || g.cfg.xFoveate) && Vrs::get().supported();
+            st.ssaoOff = g.cfg.ssaoOff;
+            st.adaptive = g.cfg.adaptive;
+            st.stepDown = Vrs::get().stepDown();
+            st.perfForce = g.cfg.fxPerfForce;
+            st.ssaoSkipped = Vrs::get().ssaoSkipped();
+            // The step that prepares the lights is about 1 / 1.6 of what they cost (0.65 of 1.04 ms, traced), less with many on.
+            if (const double ms = Vrs::get().lightsMs(); ms >= 0 && g.displayPeriodMs > 0)
+                st.floodLights = ms * 1.6 / g.displayPeriodMs * 100;
+            if (g.fovOn && g.cfg.fovSmear > 0 && !s.smearHist.empty()) {
+                std::vector<float> h(s.smearHist.begin(), s.smearHist.end());
+                std::nth_element(h.begin(), h.begin() + h.size() / 2, h.end());
+                st.smearMs = h[h.size() / 2];
+            } else if (!(g.fovOn && g.cfg.fovSmear > 0)) {
+                s.smearHist.clear();
+                s.smearPair = 0;
+                s.smearPairN = 0;
+            }
+            p.onStatus(st);
+        }
+        // Not on a frame without layers (nothing is shown then).
+        if (shown) panel = p.layer(session, gpu);
+    }
+    if (KeyMessage& m = KeyMessage::get(); m.active() && shown) {
+        Vrs::Bypass bypass;
+        message = m.layer(session, gpu);
+    }
+}
+
 // Without downsampling, frames go to the runtime unchanged; this only reads
 // the projection views.
 XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* frameEndInfo) {
@@ -1103,40 +1175,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 Vrs::get().prepare();  // shading-rate images for the next frame's eye passes
             }
             Vrs::get().endFrame();  // per-pass GPU timing (vrs_trace=3 only)
-            if (StatsPanel& p = StatsPanel::get(); p.on()) {
-                Vrs::Bypass bypass;
-                if (p.onEnd()) {
-                    StatsPanel::Status st;
-                    st.gpuLoad = Vrs::get().readGpuLoad();
-                    st.pacingWait = WaitShift::get().maxWaitNow();
-                    st.geometry = g.cfg.vrs && Vrs::get().supported();
-                    st.effects = (g.cfg.ssaoFoveate || g.cfg.xFoveate) && Vrs::get().supported();
-                    st.ssaoOff = g.cfg.ssaoOff;
-                    st.adaptive = g.cfg.adaptive;
-                    st.stepDown = Vrs::get().stepDown();
-                    st.perfForce = g.cfg.fxPerfForce;
-                    st.ssaoSkipped = Vrs::get().ssaoSkipped();
-                    // The step that prepares the lights is about 1 / 1.6 of what they cost (0.65 of 1.04 ms, traced), less with many on.
-                    if (const double ms = Vrs::get().lightsMs(); ms >= 0 && g.displayPeriodMs > 0)
-                        st.floodLights = ms * 1.6 / g.displayPeriodMs * 100;
-                    if (g.fovOn && g.cfg.fovSmear > 0 && !s.smearHist.empty()) {
-                        std::vector<float> h(s.smearHist.begin(), s.smearHist.end());
-                        std::nth_element(h.begin(), h.begin() + h.size() / 2, h.end());
-                        st.smearMs = h[h.size() / 2];
-                    } else if (!(g.fovOn && g.cfg.fovSmear > 0)) {
-                        s.smearHist.clear();
-                        s.smearPair = 0;
-                        s.smearPairN = 0;
-                    }
-                    p.onStatus(st);
-                }
-                // Not on a frame without layers (nothing is shown then).
-                if (frameEndInfo->layerCount) panel = p.layer(session, context);
-            }
-            if (KeyMessage& m = KeyMessage::get(); m.active() && frameEndInfo->layerCount) {
-                Vrs::Bypass bypass;
-                message = m.layer(session, context);
-            }
+            overlayLayers(session, s, {context}, frameEndInfo->layerCount > 0, panel, message);
             const bool dump = g.dumpPending;
             g.dumpPending = false;
             if (g.cfg.downsample) rewritten = downsampleFrame(s, frameEndInfo, rewrite, dump);
@@ -1162,6 +1201,10 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 double elapsed = secondsSince(s.windowStart);
                 if (elapsed >= g.cfg.statsIntervalSec) logStats(s, elapsed);
             }
+        } else if (sit != g.sessions.end() && sit->second->overlayOnly()) {
+            Session& s = *sit->second;
+            if (s.frames++ == 0) logf("first frame, %s", s.overlayGpu().name());
+            overlayLayers(session, s, s.overlayGpu(), frameEndInfo->layerCount > 0, panel, message);
         }
     }
     // [pacing] wait_shift_ms < 0: waits here for VD to let the frame go (with the
@@ -1348,7 +1391,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
         appHasExt |= strcmp(info->enabledExtensionNames[i], kQpcExt) == 0;
     XrResult res = XR_ERROR_INITIALIZATION_FAILED;
-    if (!appHasExt && appMatches(loadConfig(), exeName(), info->applicationInfo.applicationName)) {
+    if (!appHasExt && gameFeatures(loadConfig(), exeName(), info->applicationInfo.applicationName)) {
         std::vector<const char*> exts(info->enabledExtensionNames, info->enabledExtensionNames + info->enabledExtensionCount);
         exts.push_back(kQpcExt);
         XrInstanceCreateInfo withExt = *info;
@@ -1368,7 +1411,8 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
 
     std::string exe = exeName();
     std::string app = info->applicationInfo.applicationName;
-    g.active = appMatches(g.cfg, exe, app);
+    g.features = gameFeatures(g.cfg, exe, app);
+    g.active = g.features != 0;
     if (!g.active) return res;
 
     logInit();
@@ -1376,6 +1420,12 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
          info->applicationInfo.engineName);
     for (const std::string& line : updateIni(layerDir())) logf("%s", line.c_str());
     g.cfg = loadConfig();  // again, now that the log file is open
+    if (const unsigned now = gameFeatures(g.cfg, exe, app)) g.features = now;  // the ini may just have been updated
+    keepOnly(g.cfg, g.features);
+    std::string can;
+    for (const FeatureName& f : kFeatureNames)
+        if (g.features & f.feature) can += (can.empty() ? "" : ", ") + std::string(f.name);
+    logf("game: %s can use %s", exe.c_str(), can.c_str());
     g.fovOn = g.cfg.fovOn;
     g.headsetKnown = g.fovOn && fov::readHeadsetView(g.headset);
     if (g.fovOn)
@@ -1421,7 +1471,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     StatsPanel::get().setInstance(*instance, nextGipa);
     KeyMessage::get().setInstance(*instance, nextGipa);
     StatsPanel::get().configure(g.cfg);
-    Vrs::get().wantLights(g.cfg.panelShow, g.cfg.panelLightsMin, g.cfg.panelLightsMax);
+    Vrs::get().wantLights(g.cfg.panelShow && (g.features & kDcsOnly), g.cfg.panelLightsMin, g.cfg.panelLightsMax);
     Pacing::get().setToQpc(xrTimeToQpc);
     Pacing::get().configure(g.cfg.pacingOn, g.cfg.pacingLive, g.cfg.pacingRecord);
     WaitShift::get().setMs(g.cfg.pacingWaitShiftMs);

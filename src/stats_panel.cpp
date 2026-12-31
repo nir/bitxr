@@ -292,8 +292,8 @@ void StatsPanel::draw(const Text& t, const MemInfo::Reading& mem, const Warning&
 
 // ------------------------------------------------------------ OpenXR
 
-const XrCompositionLayerBaseHeader* StatsPanel::layer(XrSession session, ID3D11DeviceContext* imm) {
-    if (!m_on || !imm || !m_quad.create(session)) return nullptr;
+const XrCompositionLayerBaseHeader* StatsPanel::layer(XrSession session, const QuadGpu& gpu) {
+    if (!m_on || !gpu || !m_quad.create(session, gpu)) return nullptr;
     std::vector<uint32_t> px;
     int pxH = kH;
     {
@@ -301,7 +301,7 @@ const XrCompositionLayerBaseHeader* StatsPanel::layer(XrSession session, ID3D11D
         if (m_havePx || m_quad.pending()) px = m_px, pxH = m_pxH;
         m_havePx = false;
     }
-    if (!px.empty() && m_quad.upload(imm, px)) m_quad.setShown(pxH, kH);
+    if (!px.empty() && m_quad.upload(gpu, px)) m_quad.setShown(pxH, kH);
     return m_quad.at(m_xDeg, m_yDeg, kWidth * m_scale);
 }
 

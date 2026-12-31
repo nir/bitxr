@@ -89,6 +89,34 @@ void renameOldKeys(std::vector<Line>& lines) {
     }
 }
 
+// [bitxr] apps, a list of names, became [games], a line for each. Each name keeps every feature.
+void appsToGames(std::vector<Line>& lines) {
+    const auto have = values(lines);
+    const auto apps = have.find({"bitxr", "apps"});
+    if (apps == have.end()) return;
+    std::erase_if(lines, [](const Line& l) { return l.kind == Line::kKey && idOf(l) == Id{"bitxr", "apps"}; });
+    for (const Line& l : lines)
+        if (lowered(l.section) == "games") return;
+    auto add = [&](const std::string& name, const char* features) {
+        Line l;
+        l.kind = Line::kKey;
+        l.section = "games";
+        l.key = name;
+        l.value = features;
+        lines.push_back(l);
+    };
+    bool dcs = false;
+    for (size_t start = 0; start <= apps->second.size();) {
+        const size_t comma = std::min(apps->second.find(',', start), apps->second.size());
+        const std::string name = lowered(trimmed(apps->second.substr(start, comma - start)));
+        start = comma + 1;
+        if (name.empty()) continue;
+        dcs |= name == "*" || name.find("dcs") != std::string::npos;
+        if (name.find("dcs") == std::string::npos) add(name, "all");
+    }
+    add("dcs", dcs ? "all" : "");
+}
+
 bool readFile(const std::wstring& path, std::string& out) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, 0, nullptr);
@@ -132,6 +160,8 @@ IniMerge mergeIni(const std::string& user, const std::string* base, const std::s
     std::vector<Line> mine = parse(user), old = base ? parse(*base) : std::vector<Line>();
     renameOldKeys(mine);
     renameOldKeys(old);
+    appsToGames(mine);
+    appsToGames(old);
     std::vector<Line> out = parse(example);
     const auto was = values(mine), before = values(old), now = values(out);
 

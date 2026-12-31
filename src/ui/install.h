@@ -1,6 +1,8 @@
 #pragma once
 #include <string>
 
+#include "../config.h"
+
 namespace bitxr {
 
 // The settings app carries the layer (DLL, manifest, example ini) as resources
@@ -35,6 +37,9 @@ void updateSettings(const LayerReg& r);
 bool setLayerEnabled(const LayerReg& r, bool on);
 int setPcLayer(bool on);  // in that process: an exit code
 bool dcsRunning();
+// The game of [games] that runs now, by its exe: its name to show ("DCS", "Kayak VR") and its features.
+// Empty when none does.
+std::string runningGame(const Config& cfg, unsigned& features);
 
 struct InstallState {
     bool installed = false;        // the OpenXR layer is registered

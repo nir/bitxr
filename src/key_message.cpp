@@ -63,9 +63,9 @@ void KeyMessage::worker() {
     }
 }
 
-const XrCompositionLayerBaseHeader* KeyMessage::layer(XrSession session, ID3D11DeviceContext* imm) {
-    if (!active() || !imm) return nullptr;
-    if (!m_quad.create(session)) {
+const XrCompositionLayerBaseHeader* KeyMessage::layer(XrSession session, const QuadGpu& gpu) {
+    if (!active() || !gpu) return nullptr;
+    if (!m_quad.create(session, gpu)) {
         m_wanted = false;
         m_until = 0;
         return nullptr;
@@ -77,7 +77,7 @@ const XrCompositionLayerBaseHeader* KeyMessage::layer(XrSession session, ID3D11D
             if (m_havePx) m_upload.swap(m_px);
             m_havePx = false;
         }
-        if (!m_upload.empty() && m_quad.upload(imm, m_upload)) {
+        if (!m_upload.empty() && m_quad.upload(gpu, m_upload)) {
             m_upload.clear();
             m_wanted = false;
             m_until = now + kShowMs;

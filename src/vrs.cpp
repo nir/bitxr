@@ -218,7 +218,7 @@ Vrs& Vrs::get() {
     return instance;
 }
 
-bool Vrs::init(ID3D11Device* device) {
+bool Vrs::init(ID3D11Device* device, bool wanted) {
     std::lock_guard lock(m_mutex);
     m_device = device;
     m_supported = false;
@@ -231,6 +231,7 @@ bool Vrs::init(ID3D11Device* device) {
         }
         m_nvapiReady = true;
     }
+    if (!wanted) return false;  // the overlay still reads the GPU load
     NV_D3D1x_GRAPHICS_CAPS caps = {};
     NvAPI_Status st = NvAPI_D3D1x_GetGraphicsCapabilities(device, NV_D3D1x_GRAPHICS_CAPS_VER, &caps);
     if (st != NVAPI_OK || !caps.bVariablePixelRateShadingSupported) {

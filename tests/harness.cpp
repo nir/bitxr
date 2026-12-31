@@ -558,7 +558,8 @@ int main(int argc, char** argv) {
     lci.nextInfo = &next;
 
     XrInstanceCreateInfo ici{XR_TYPE_INSTANCE_CREATE_INFO};
-    strcpy_s(ici.applicationInfo.applicationName, "DCS World");
+    const char* appName = getenv("BITXR_HARNESS_APP");  // a game other than DCS, for [games]
+    strcpy_s(ici.applicationInfo.applicationName, appName ? appName : "DCS World");
     strcpy_s(ici.applicationInfo.engineName, "DCS");
     ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
     XrInstance instance;

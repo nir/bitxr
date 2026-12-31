@@ -617,6 +617,8 @@ struct App {
     InstallState inst;
     bool deleteSelf = false;  // uninstalled from the installed copy: its exe goes when the app closes
     bool dcs = false;
+    std::string playing;      // the game of [games] that runs now, as shown; empty: none
+    unsigned playingCan = 0;  // its features
     LogState log;
     double lastPoll = -10;
     // Pacing page: the layer's live numbers ([pacing] live), from shared memory.
@@ -638,6 +640,27 @@ struct App {
     std::string previewKey;
     float share[2][3] = {};
 };
+
+// The feature a page is for; 0: it is for any game.
+unsigned featureOf(Page p) {
+    switch (p) {
+        case Page::kView: return kCanFov;
+        case Page::kFoveation: return kCanGeometry;
+        case Page::kEffects: return kCanEffects;
+        case Page::kPacing: return kCanPacing;
+        case Page::kPtt: return kCanPushToTalk;
+        case Page::kOverlay: return kCanOverlay;
+        case Page::kKeys: return kCanKeyboard;
+        case Page::kThumb: return kCanThumbstick;
+        default: return 0;
+    }
+}
+
+// Does the game that runs now have what the page is for? With none running, every page counts.
+bool inThisGame(const App& a, Page p) { return a.playing.empty() || !featureOf(p) || (a.playingCan & featureOf(p)); }
+
+// The page's settings do something: the layer is on, and the game that runs has them.
+bool pageOn(const App& a) { return a.reg.found && a.reg.enabled && inThisGame(a, a.page); }
 
 double now() {
     using namespace std::chrono;
@@ -786,6 +809,7 @@ void poll(App& a) {
         a.inst = checkInstall(reg);
     a.reg = reg;
     a.dcs = dcsRunning();
+    a.playing = runningGame(a.cfg, a.playingCan);
     a.log = readLog();
 }
 
@@ -1112,8 +1136,18 @@ void noticeBox(const char* title, const char* line) {
 
 // With the OpenXR layer not installed or disabled, the Geometry and Effects switches do nothing in DCS,
 // so they are greyed out.
+// The same for a page that the running game doesn't have.
 void layerNotice(const App& a) {
-    if (a.reg.found && a.reg.enabled) return;
+    if (a.reg.found && a.reg.enabled) {
+        if (inThisGame(a, a.page)) return;
+        std::string title;
+        for (const FeatureName& f : kFeatureNames)
+            if (f.feature == featureOf(a.page)) title = f.name;
+        title[0] = (char)toupper((unsigned char)title[0]);
+        title += featureOf(a.page) & kDcsOnly ? " works only in DCS" : " isn't available in " + a.playing;
+        noticeBox(title.c_str(), (a.playing + " is running. Close it to use this page.").c_str());
+        return;
+    }
     noticeBox(a.reg.found ? "The BitXR OpenXR layer is disabled" : "The BitXR OpenXR layer isn't installed",
               a.reg.found   ? "Enable it on Home to use these settings."
               : kMsiBuild   ? "Run the BitXR MSI installer to use these settings."
@@ -1182,7 +1216,7 @@ void pageFoveation(App& a, float width) {
     ImGui::PopFont();
     // With the OpenXR layer off (or not installed) the switches do nothing in DCS: grey them out (layerNotice
     // says what to do).
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     const char* vrsLabel = "Turn on";
     if (labelledSwitch("##vrs", vrsLabel, c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
         c.vrs = !c.vrs;
@@ -1341,7 +1375,7 @@ void pageEffects(App& a, float width) {
     leadText(inner, "Water", "is drawn separately too.");
     // With the OpenXR layer off (or not installed) these switches do nothing in DCS: grey them out (layerNotice
     // says what to do), as on the Geometry page.
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     divider(inner);
     // One switch for both effects (the ini keeps a key for each).
     const bool fov = c.ssaoFoveate || c.xFoveate;
@@ -1451,7 +1485,7 @@ void pageOverlay(App& a, float width) {
     softText("A small panel that floats in your view in the headset. It shows your frame rate, how busy the graphics card "
              "is, frame times, and what BitXR is doing. Use it to see what BitXR saves: in flight, switch a BitXR setting "
              "off and on and compare the GPU load.");
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     divider(inner);
     if (switchRow("##panel", "Show the overlay in the headset", "", c.panelShow,
                   inner, layerOn)) {
@@ -1512,7 +1546,7 @@ void pagePacing(App& a, float width) {
     ImGui::TextUnformatted("Pacing");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     if (labelledSwitch("##pacing", "Turn on", c.pacingReturnNow, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr,
                        layerOn)) {
         c.pacingReturnNow = !c.pacingReturnNow;
@@ -1538,7 +1572,7 @@ void pagePacingDebug(App& a, float width) {
     ImGui::PopFont();
     softText("Experimental. When DCS gets to start each frame, and how close each frame comes to missing the "
              "headset's refresh. Nothing about the frames changes, except with the test switch below.");
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     divider(inner);
     if (switchRow("##pacingon", "Measure frame pacing",
                   "Times every frame and writes a summary to the log every 10 seconds.", c.pacingOn, inner, layerOn)) {
@@ -1818,7 +1852,7 @@ void pttLogBox(const Config& c, const PttShared* s, bool live, float width) {
 void pagePtt(App& a, float width) {
     Config& c = a.cfg;
     float inner = width - 2 * padX();
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     const PttShared* s = a.ptt && a.ptt->magic == kPttMagic ? a.ptt : nullptr;
     const bool live = c.ptt && s && a.pttAlive && s->enabled;
 
@@ -1930,7 +1964,7 @@ void pageKeys(App& a, float width) {
     Config& c = a.cfg;
     CardScope card = beginCard(width);
     const float inner = width - 2 * padX();
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Keyboard");
     ImGui::PopFont();
@@ -2018,7 +2052,7 @@ void pageThumb(App& a, float width) {
     Config& c = a.cfg;
     CardScope card = beginCard(width);
     const float inner = width - 2 * padX();
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a), inGame = !a.playing.empty();
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Thumbstick");
     ImGui::PopFont();
@@ -2045,8 +2079,8 @@ void pageThumb(App& a, float width) {
         std::string note = found.seen ? "Set the centre again, or adjust the tilt range, dampening and dead zone."
                                       : "Start here, with both controllers on. Hold each one as you would in flight and pull its "
                                         "trigger: that is its centre. The settings below unlock after this.";
-        if (a.dcs && !setup) note = found.seen ? "Close DCS to open the setup."
-                                               : "Start here. Close DCS first, then set up your controllers in the headset. The "
+        if (inGame && !setup) note = found.seen ? "Close " + a.playing + " to open the setup."
+                                               : "Start here. Close " + a.playing + " first, then set up your controllers in the headset. The "
                                                  "settings below unlock after this.";
         else if (setup && st == "The setup is showing in the headset.")
             note = "Hold a controller as you would in flight and pull its trigger to set its centre. Press Done when it feels right.";
@@ -2062,7 +2096,7 @@ void pageThumb(App& a, float width) {
         ImGui::EndGroup();
         const ImVec2 end = ImGui::GetCursorScreenPos();
         if (button("tiltsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)),
-                   layerOn && (setup || (!a.dcs && !vrsetup::running())), !setup)) {
+                   layerOn && (setup || (!inGame && !vrsetup::running())), !setup)) {
             if (setup) vrsetup::stop();
             else vrsetup::start(vrsetup::Mode::kTilt);
         }
@@ -2135,7 +2169,7 @@ void navItem(App& a, const char* label, Page page, float width, float h) {
     else if (hover)
         dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), mix(kNavBg, kInkSoft, 0.1f), S(kCtrlR));
     ImGui::PushFont(g_bodyBold);
-    dl->AddText(ImVec2(p.x + S(16), p.y + (h - ImGui::GetFontSize()) * 0.5f), cur ? kPineText : kInk, label);
+    dl->AddText(ImVec2(p.x + S(16), p.y + (h - ImGui::GetFontSize()) * 0.5f), cur ? kPineText : inThisGame(a, page) ? kInk : kGreyText, label);
     ImGui::PopFont();
     if (clicked) a.page = page;
 }
@@ -2150,8 +2184,8 @@ void pageView(App& a, float width) {
     ImGui::TextUnformatted("Field of view");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    const bool layerOn = a.reg.found && a.reg.enabled;
-    if (labelledSwitch("##fov", "Turn on", c.fovOn, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn && !a.dcs)) {
+    const bool layerOn = pageOn(a), inGame = !a.playing.empty();
+    if (labelledSwitch("##fov", "Turn on", c.fovOn, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn && !inGame)) {
         c.fovOn = !c.fovOn;
         writeIni(a);
     }
@@ -2167,7 +2201,7 @@ void pageView(App& a, float width) {
         const char* label = setup ? "Click to close VR setup" : "Click to set up in VR";
         const std::string st = vrsetup::status();
         std::string note = "Adjust the field of view while looking through your lenses.";
-        if (a.dcs && !setup && c.fovOn) note = "While DCS is running, you can change the offsets, soft edges and the nose-edge fix. Close DCS to change the rest.";
+        if (inGame && !setup && c.fovOn) note = "While " + a.playing + " is running, you can change the offsets, soft edges and the nose-edge fix. Close " + a.playing + " to change the rest.";
         else if (setup && st == "The setup is showing in the headset.") note = "Use the panel floating in front of you, then press Done.";
         else if (!st.empty() && st != "Closed." && st != "Done.") note = st;
         else if (!known) note = "Open this once to unlock the sliders.";
@@ -2182,7 +2216,7 @@ void pageView(App& a, float width) {
         ImGui::EndGroup();
         const ImVec2 end = ImGui::GetCursorScreenPos();
         if (button("vrsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)),
-                   layerOn && (setup || (!a.dcs && !vrsetup::running())), !setup)) {
+                   layerOn && (setup || (!inGame && !vrsetup::running())), !setup)) {
             if (setup) vrsetup::stop();
             else vrsetup::start(vrsetup::Mode::kView);
         }
@@ -2212,7 +2246,7 @@ void pageView(App& a, float width) {
             char id[16];
             snprintf(id, sizeof(id), "##fov%d", k);
             if (sliderRow(a, rows[k].name, rows[k].help, id, &v, lo, hi, step < 0.5f ? "%.2f\xC2\xB0" : "%.1f\xC2\xB0", inner,
-                          active && (!a.dcs || k >= 3))) {  // the offsets stay live in flight
+                          active && (!inGame || k >= 3))) {  // the offsets stay live in flight
                 fov::field(s, k) = v >= hi - 0.25f && k < 3 ? hi : std::round(v / step) * step;
                 fov::store(c, s, headset);
                 ch = true;
@@ -2280,9 +2314,9 @@ void pageView(App& a, float width) {
     endCard(card);
     layerNotice(a);
     if (layerOn && !c.fovOn && !setup)
-        noticeBox("Field of view is off", a.dcs ? "Close DCS to turn it on." : "Turn it on at the top of this page to use these settings.");
-    else if (layerOn && c.fovOn && a.dcs && a.log.fresh && a.log.attached && !a.log.fovTaken)
-        noticeBox("The new field of view starts the next time DCS starts", "DCS takes its view only when it starts.");
+        noticeBox("Field of view is off", inGame ? ("Close " + a.playing + " to turn it on.").c_str() : "Turn it on at the top of this page to use these settings.");
+    else if (layerOn && c.fovOn && inGame && a.log.fresh && a.log.attached && !a.log.fovTaken)
+        noticeBox(("The new field of view starts the next time " + a.playing + " starts").c_str(), (a.playing + " takes its view only when it starts.").c_str());
 }
 
 void drawFrame(App& a) {
