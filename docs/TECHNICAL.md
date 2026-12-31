@@ -343,7 +343,7 @@ no polling; the render thread checks one atomic counter per frame.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `[games]` | `dcs=all`, `kayak_vr=field of view, overlay` | A line per game: part of the exe or app name (`*` = any other game) = the features it gets, by the settings app's page names. Geometry and effects only ever run in DCS. Replaces `apps`, whose names carry over with `all`. |
+| `[games]` | `dcs=all` | A line per game: part of the exe or app name (`*` = any other game) = the features it gets, by the settings app's page names, such as `some_game=field of view, overlay`. Geometry and effects only ever run in DCS. Replaces `apps`, whose names carry over with `all`. |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 | `vrs` | `1` | Foveated VRS on the main eye passes. |
 | `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |

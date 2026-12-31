@@ -9,9 +9,6 @@
 ; thumbstick. Geometry and effects work only in DCS. A page's own switch must
 ; be on too. Read when the game starts.
 dcs=all
-kayak_vr=field of view, overlay
-x-plane=field of view, overlay, thumbstick
-flightsimulator2024=field of view, overlay, thumbstick
 
 [bitxr]
 ; Every N seconds, write one summary line to the log: per-eye resolution DCS
