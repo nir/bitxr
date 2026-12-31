@@ -27,7 +27,8 @@ using Settings = TiltSettings;  // config.h
 // Looks up the runtime functions needed. Call once per instance.
 void init(XrInstance instance, PFN_xrGetInstanceProcAddr next);
 void shutdown();
-void configure(const Settings& s);
+// tellsFlights: onNewFlight() will be called for this game.
+void configure(const Settings& s, bool tellsFlights = false);
 
 // What the app sets up; recorded also while off, since apps do it only once.
 void onCreateAction(const XrActionCreateInfo* info, XrAction action);
@@ -43,8 +44,20 @@ XrResult suggestBindings(XrInstance instance, const XrInteractionProfileSuggeste
 XrResult attachActionSets(XrSession session, const XrSessionActionSetsAttachInfo* info, PFN_xrAttachSessionActionSets next);
 XrResult syncActions(XrSession session, const XrActionsSyncInfo* info, PFN_xrSyncActions next);
 
-// "Left stick frozen" after a short touch of the freeze button, once; mostly empty.
-std::string takeMessage();
+// DCS put the user in an aircraft (flying), or a mission ended: tilt is frozen until the next touch of
+// the freeze button, as it is when the game starts. The hands aren't in place yet then.
+void onNewFlight(bool flying);
+
+// The right controller's tilt moves its thumbstick: on, set to tilt and not frozen.
+bool rightFlies();
+
+// "Left stick frozen" after a short touch of the freeze button or as a flight begins, once;
+// mostly empty. ms: how long to show it.
+struct Message {
+    std::string text;
+    uint32_t ms = 0;
+};
+Message takeMessage(int hand);
 
 void onWaitFrame(XrTime predictedDisplayTime);
 void onSync(XrSession session);  // after the app's successful xrSyncActions: reads the tilt

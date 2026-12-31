@@ -2267,10 +2267,10 @@ int main(int argc, char** argv) {
             return a;
         };
         const XrAction x = action(XR_ACTION_TYPE_FLOAT_INPUT), y = action(XR_ACTION_TYPE_FLOAT_INPUT), both = action(XR_ACTION_TYPE_VECTOR2F_INPUT),
-                       trigger = action(XR_ACTION_TYPE_FLOAT_INPUT), pose = action(XR_ACTION_TYPE_POSE_INPUT);
+                       trigger = action(XR_ACTION_TYPE_FLOAT_INPUT), pose = action(XR_ACTION_TYPE_POSE_INPUT), click = action(XR_ACTION_TYPE_BOOLEAN_INPUT);
         std::vector<XrActionSuggestedBinding> sb;
         for (const std::string h : {"/user/hand/left/input/", "/user/hand/right/input/"})
-            for (auto& [a, in] : {std::pair{x, "thumbstick/x"}, {y, "thumbstick/y"}, {both, "thumbstick"}, {trigger, "trigger/value"}, {pose, "grip/pose"}})
+            for (auto& [a, in] : {std::pair{x, "thumbstick/x"}, {y, "thumbstick/y"}, {both, "thumbstick"}, {trigger, "trigger/value"}, {pose, "grip/pose"}, {click, "thumbstick/click"}})
                 sb.push_back({a, path((h + in).c_str())});
         XrInteractionProfileSuggestedBinding ps{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         ps.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
@@ -2376,6 +2376,8 @@ int main(int argc, char** argv) {
             CHECK(px(kW / 2, 300) >> 24 == 0 && px(20, 300) >> 24 == 255, "tilt panel: the gap between the panels isn't clear");
         }
         lean(0, 15, 0), lean(1, 15, 0);
+        expect("the game starts, frozen", 0, 0, 0, false);
+        expect("the game starts, frozen", 1, 0, 0, false);
         live("");
         expect("off", 1, 0, 0);
         live("[tilt]\nright=1\n");
@@ -2540,6 +2542,121 @@ int main(int argc, char** argv) {
         printf("tilt: a stuttering thumbstick at 0.6 falls to %.2f\n", lowest);
         CHECK(lowest > 0.4f, "tilt: a stuttering thumbstick falls to %.2f", lowest);
         g_thumb[0] = {};
+        // DCS: frozen at each spawn, also in the same aircraft, and when the mission ends.
+        auto rows = [&](int ms) {  // hands frames in for that long; the rows of notices in the last one
+            XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+            const XrCompositionLayerBaseHeader* layers[] = {(const XrCompositionLayerBaseHeader*)&proj};
+            for (const uint64_t end = GetTickCount64() + ms; ms; Sleep(10)) {
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                fei.layerCount = 1, fei.layers = layers;
+                CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "tilt: the frame was refused");
+                if (GetTickCount64() >= end) break;
+            }
+            std::string got;
+            const float middle = -1.2f * std::sin(10 * 3.14159265f / 180);
+            for (auto& q : g_lastMessages)  // the rows next to each other, not over each other
+                got += (got.empty() ? "" : " ") + std::string(std::fabs(q.pose.position.y - middle) < q.size.height * 0.45f ? "middle" : q.pose.position.y > middle ? "left" : "right");
+            return got;
+        };
+        rows(2200);  // earlier ones go
+        live("[tilt]\nleft=1\nright=thumbstick\n");
+        CreateDirectoryA(dcsDir.c_str(), nullptr);
+        CreateDirectoryA((dcsDir + "\\Logs").c_str(), nullptr);
+        for (const char* line : {"MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA", "MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA", "Dispatcher (Main): Stop"}) {
+            lean(0, 15, 0);
+            for (int i = 0; i < 60; i++) read(0);
+            const float before = read(0).x;
+            CHECK(std::fabs(before - 0.5f) < 0.02f, "tilt: %.2f before \"%s\"", before, line);
+            if (FILE* f = fopen((dcsDir + "\\Logs\\dcs.log").c_str(), "ab")) fprintf(f, "2026-12-31 15:10:53.226 INFO    APP (Main): %s\r\n", line), fclose(f);
+            Sleep(400);  // the layer looks four times a second
+            g_thumb[1] = {0.3f, 0};
+            read(0);  // the centre, once
+            expect(line, 0, 0, 0, false);
+            expect("a real thumbstick isn't frozen", 1, 0.3f, 0);
+            // Only as a flight begins it is said, in the left's row; the freeze button's after it.
+            const bool flying = !strstr(line, "Stop");
+            CHECK(rows(200) == (flying ? "left" : ""), "tilt: notices after \"%s\": %s", line, rows(0).c_str());
+            if (flying) CHECK(rows(2300) == "left", "tilt: the notice as a flight begins is gone after 2.5 s");
+            lean(0, 0, 0);
+            read(0), touch();
+            for (int i = 0; i < 60; i++) read(0);
+            expect("a touch begins", 0, 0, 0);
+            CHECK(rows(200) == "left" && rows(2200).empty(), "tilt: the touch's notice doesn't show for 2 s");
+        }
+        live("[tilt]\nleft=1\nright=1\n");  // both buttons one right after the other: a notice each
+        read(0), read(1), touch();
+        g_pressed = {aPress}, read(1), g_pressed = {}, read(1);
+        CHECK(rows(300) == "left right", "tilt: notices for both hands: %s", rows(0).c_str());
+        rows(2200);
+        {  // The right trigger fires while tilt is unfrozen, by the key of what "Stick: Trigger" is on.
+            const std::string in = dcsDir + "\\Config\\Input\\P-51D";
+            auto put = [&](const std::string& file, const std::string& text, const char* mode) {
+                for (size_t i = dcsDir.size(); i != std::string::npos; i = file.find('\\', i + 1)) CreateDirectoryA(file.substr(0, i).c_str(), nullptr);
+                if (FILE* f = fopen(file.c_str(), mode)) fputs(text.c_str(), f), fclose(f);
+            };
+            auto diff = [](const std::string& entries) { return "local diff = {\n[\"keyDiffs\"] = {\n" + entries + "},\n}\nreturn diff"; };
+            auto entry = [](const char* id, const char* name, const std::string& key, const char* held = "") {
+                return std::string("[\"") + id + "\"] = {\n[\"added\"] = {\n[1] = {\n[\"key\"] = \"" + key + "\",\n" + (*held ? std::string("[\"reformers\"] = {\n[1] = \"") + held + "\",\n},\n" : "") +
+                       "},\n},\n[\"name\"] = \"" + name + "\",\n},\n";
+            };
+            const char *kGun = "d84pnilu85cdnilvdnilvpnilvunil", *kBomb = "d350pnilu351cdnilvdnilvpnilvunil";
+            put(in + "\\joystick\\Oculus Touch.diff.lua", diff(entry(kBomb, "Weapon release", "JOY_BTN11", "Left: Button X") + entry(kGun, "Gun fire", "JOY_BTN11")), "wb");
+            put(in + "\\keyboard\\Keyboard.diff.lua", diff(entry(kBomb, "Weapon release", "J") + entry(kGun, "Gun fire", "Num/")), "wb");
+            auto log = [&] {
+                Sleep(60);  // the key goes out on a thread of its own, and so does the log
+                std::string s;
+                char path[MAX_PATH] = "";
+                GetEnvironmentVariableA("BITXR_LOG", path, MAX_PATH);
+                if (FILE* f = fopen(path, "rb")) {
+                    char buf[4096];
+                    for (size_t n; (n = fread(buf, 1, sizeof(buf), f)) > 0;) s.append(buf, n);
+                    fclose(f);
+                }
+                return s;
+            };
+            auto count = [&](const char* what) {
+                const std::string s = log();
+                int n = 0;
+                for (size_t at = 0; (at = s.find(what, at)) != std::string::npos; at++) n++;
+                return n;
+            };
+            const std::string rt = "/user/hand/right/input/trigger/value", rs = "/user/hand/right/input/thumbstick/click", ls = "/user/hand/left/input/thumbstick/click";
+            const char *kDown = "fire: Num/ held down", *kUp = "fire: Num/ released";
+            auto hold = [&](std::vector<std::string> b) { g_pressed = b, read(1), read(1); };
+            live("[tilt]\nleft=thumbstick\nright=tilt\nright_trigger_fires=1\n");
+            put(dcsDir + "\\Logs\\dcs.log", "2026-12-31 15:10:53.226 INFO    APP (Main): MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA\r\n", "ab");
+            Sleep(500);
+            CHECK(count("is on \"Gun fire\", whose key is Num/") == 1, "fire: the key wasn't found");
+            hold({}), hold({rt}), hold({});
+            CHECK(count(kDown) == 0, "fire: fired while frozen");
+            hold({rt}), hold({rt, aPress}), hold({rt});  // unfrozen with the trigger held already
+            CHECK(count(kDown) == 0, "fire: a trigger held since before fired");
+            hold({}), hold({rt});
+            CHECK(count(kDown) == 1 && count(kUp) == 0, "fire: didn't fire");
+            hold({rt, rs});
+            CHECK(count(kUp) == 0, "fire: another button ended the burst");
+            hold({});
+            CHECK(count(kUp) == 1, "fire: the key wasn't released");
+            hold({rs}), hold({rs, rt}), hold({});
+            CHECK(count(kDown) == 1, "fire: fired with another button pressed");
+            hold({ls}), hold({ls, rt});
+            CHECK(count(kDown) == 2, "fire: the other controller's button stopped it");
+            hold({rt, aPress}), hold({rt});  // frozen again
+            CHECK(count(kUp) == 2, "fire: goes on while frozen");
+            hold({}), hold({aPress}), hold({}), hold({rt});
+            CHECK(count(kDown) == 3, "fire: didn't fire after unfreezing");
+            Sleep(800);  // no controller read
+            CHECK(count(kUp) == 3, "fire: goes on although the app hangs");
+            hold({});
+            put(in + "\\keyboard\\Keyboard.diff.lua", diff(entry(kGun, "Gun fire", "Space", "RAlt")), "wb");
+            Sleep(500);
+            CHECK(count("the trigger won't fire") >= 1, "fire: a key with another held counts");
+            hold({rt}), hold({});
+            CHECK(count(kDown) == 3, "fire: fired without a key");
+            printf("fire: %d bursts\n", count(kDown));
+        }
+        live("[tilt]\nleft=1\nright=thumbstick\n");  // lets go of the right one
+        for (int i = 0; i < 60; i++) read(1);  // on its way back
         xrDestroySpace(spaces[1]);
         g_thumb[1] = {0.3f, 0};
         CHECK(read(1).vx == 0.3f, "tilt: %.2f with the pose gone", read(1).vx);

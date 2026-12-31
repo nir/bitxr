@@ -168,6 +168,7 @@ struct State {
     Next next;
     XrInstance instance = XR_NULL_HANDLE;
     Config cfg;
+    bool dcs = false;       // this game is DCS
     unsigned features = 0;  // of this game ([games])
     ConfigWatcher watcher;
     uint64_t seenConfigGen = 0;
@@ -404,7 +405,7 @@ XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
             g.sessions.erase(it);
         }
         StatsPanel::get().sessionOver();
-        KeyMessage::get().sessionOver();
+        for (int r = 0; r < KeyMessage::kRows; r++) KeyMessage::get(r).sessionOver();
         Vrs::get().shutdown();
         Pacing::get().setDevice(nullptr);
     }
@@ -565,6 +566,14 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
     return g.next.ReleaseSwapchainImage(swapchain, info);
 }
 
+// In DCS it is frozen again at every flight.
+void configureTilt(const TiltSettings& t) {
+    tilt::configure(t, g.dcs);
+    const bool tilts = (t.on[0] && !t.useStick[0]) || (t.on[1] && !t.useStick[1]);
+    ptt::watchFlights(g.dcs && tilts ? tilt::onNewFlight : nullptr);
+    ptt::configureFire(g.dcs && t.triggerFires && t.on[1] && !t.useStick[1], tilt::rightFlies);
+}
+
 // Called with g.mutex held, only when the watcher published a new config.
 void applyLiveConfig(const Config& n) {
     Config& c = g.cfg;
@@ -587,7 +596,7 @@ void applyLiveConfig(const Config& n) {
     DisplayShift::get().setMs(c.pacingDisplayShiftMs);
     calls::setTrace(c.pacingTrace);
     ptt::configure(c.ptt, c.pttKey, c.pttAircraft);
-    tilt::configure(c.tilt);
+    configureTilt(c.tilt);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -1073,10 +1082,12 @@ bool smearFrame(Session& s, const XrFrameEndInfo* in, FrameRewrite& out) {
     return true;
 }
 
-// The overlay and the key message for this frame, as layers of their own. shown: the frame has
+using Messages = std::array<const XrCompositionLayerBaseHeader*, KeyMessage::kRows>;  // null: none in that row
+
+// The overlay and the key messages for this frame, as layers of their own. shown: the frame has
 // layers. g.mutex held.
 void overlayLayers(XrSession session, Session& s, const QuadGpu& gpu, bool shown, const XrCompositionLayerBaseHeader*& panel,
-                   const XrCompositionLayerBaseHeader*& message) {
+                   Messages& messages) {
     if (StatsPanel& p = StatsPanel::get(); p.on()) {
         Vrs::Bypass bypass;
         if (p.onEnd()) {
@@ -1107,10 +1118,11 @@ void overlayLayers(XrSession session, Session& s, const QuadGpu& gpu, bool shown
         // Not on a frame without layers (nothing is shown then).
         if (shown) panel = p.layer(session, gpu);
     }
-    if (KeyMessage& m = KeyMessage::get(); m.active() && shown) {
-        Vrs::Bypass bypass;
-        message = m.layer(session, gpu);
-    }
+    for (int r = 0; r < KeyMessage::kRows; r++)
+        if (KeyMessage& m = KeyMessage::get(r); m.active() && shown) {
+            Vrs::Bypass bypass;
+            messages[r] = m.layer(session, gpu);
+        }
 }
 
 // Without downsampling, frames go to the runtime unchanged; this only reads
@@ -1124,7 +1136,8 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     ID3D11DeviceContext* context = nullptr;
     FrameRewrite rewrite;
     bool rewritten = false;
-    const XrCompositionLayerBaseHeader *panel = nullptr, *message = nullptr;
+    const XrCompositionLayerBaseHeader* panel = nullptr;
+    Messages messages = {};
     {
         std::lock_guard lock(g.mutex);
         if (uint64_t gen = g.watcher.generation(); gen != g.seenConfigGen) {  // one atomic load per frame
@@ -1134,9 +1147,11 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
         Config c = g.cfg;
         if (const std::string said = pollHotkeys(c); !said.empty()) {
             applyLiveConfig(c);
-            KeyMessage::get().show(said);
+            KeyMessage::get(KeyMessage::kMiddle).show(said);
         }
-        if (const std::string said = tilt::takeMessage(); !said.empty()) KeyMessage::get().show(said);
+        for (int h = 0; h < 2; h++)
+            if (const tilt::Message m = tilt::takeMessage(h); !m.text.empty())
+                KeyMessage::get(h ? KeyMessage::kRight : KeyMessage::kLeft).show(m.text, m.ms);
         auto sit = g.sessions.find(session);
         if (sit != g.sessions.end() && sit->second->ok) context = sit->second->gpu.context();
         if (Pacing::get().on()) {
@@ -1175,7 +1190,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 Vrs::get().prepare();  // shading-rate images for the next frame's eye passes
             }
             Vrs::get().endFrame();  // per-pass GPU timing (vrs_trace=3 only)
-            overlayLayers(session, s, {context}, frameEndInfo->layerCount > 0, panel, message);
+            overlayLayers(session, s, {context}, frameEndInfo->layerCount > 0, panel, messages);
             const bool dump = g.dumpPending;
             g.dumpPending = false;
             if (g.cfg.downsample) rewritten = downsampleFrame(s, frameEndInfo, rewrite, dump);
@@ -1204,7 +1219,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
         } else if (sit != g.sessions.end() && sit->second->overlayOnly()) {
             Session& s = *sit->second;
             if (s.frames++ == 0) logf("first frame, %s", s.overlayGpu().name());
-            overlayLayers(session, s, s.overlayGpu(), frameEndInfo->layerCount > 0, panel, message);
+            overlayLayers(session, s, s.overlayGpu(), frameEndInfo->layerCount > 0, panel, messages);
         }
     }
     // [pacing] wait_shift_ms < 0: waits here for VD to let the frame go (with the
@@ -1212,10 +1227,12 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     XrFrameEndInfo out = rewritten ? rewrite.info : *frameEndInfo;
     const XrFrameEndInfo plain = out;
     std::vector<const XrCompositionLayerBaseHeader*> withPanel;
-    if (panel || message) {
+    const bool said = std::any_of(messages.begin(), messages.end(), [](auto* m) { return m != nullptr; });
+    if (panel || said) {
         withPanel.assign(out.layers, out.layers + out.layerCount);
         if (panel) withPanel.push_back(panel);
-        if (message) withPanel.push_back(message);  // over the panel
+        for (auto* m : messages)
+            if (m) withPanel.push_back(m);  // over the panel
         out.layers = withPanel.data();
         out.layerCount = (uint32_t)withPanel.size();
     }
@@ -1232,12 +1249,13 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
     if (!end.drop && XR_SUCCEEDED(res)) {
         out.displayTime = vdDisplay;
         res = g.next.EndFrame(session, &out);
-        if ((panel || message) && (res == XR_ERROR_LAYER_INVALID || res == XR_ERROR_LAYER_LIMIT_EXCEEDED ||
+        if ((panel || said) && (res == XR_ERROR_LAYER_INVALID || res == XR_ERROR_LAYER_LIMIT_EXCEEDED ||
                       res == XR_ERROR_VALIDATION_FAILURE || res == XR_ERROR_SWAPCHAIN_RECT_INVALID)) {
             {
                 std::lock_guard lock(g.mutex);
                 if (panel) StatsPanel::get().refused(res);
-                if (message) KeyMessage::get().refused(res);
+                for (int r = 0; r < KeyMessage::kRows; r++)
+                    if (messages[r]) KeyMessage::get(r).refused(res);
             }
             out.layers = plain.layers;  // hand the frame in again as the app made it
             out.layerCount = plain.layerCount;
@@ -1327,7 +1345,7 @@ XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
     {
         std::lock_guard lock(g.mutex);
         StatsPanel::get().shutdown();
-        KeyMessage::get().shutdown();
+        for (int r = 0; r < KeyMessage::kRows; r++) KeyMessage::get(r).shutdown();
         g.swapchains.clear();
         g.sessions.clear();
         g.active = false;
@@ -1411,6 +1429,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
 
     std::string exe = exeName();
     std::string app = info->applicationInfo.applicationName;
+    g.dcs = isDcs(exe, app);
     g.features = gameFeatures(g.cfg, exe, app);
     g.active = g.features != 0;
     if (!g.active) return res;
@@ -1469,7 +1488,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
                  reinterpret_cast<PFN_xrVoidFunction*>(&g.next.ConvertTimeToQpc));
     logf("pacing: runtime %s convert display times to QPC", g.next.ConvertTimeToQpc ? "can" : "can't");
     StatsPanel::get().setInstance(*instance, nextGipa);
-    KeyMessage::get().setInstance(*instance, nextGipa);
+    for (int r = 0; r < KeyMessage::kRows; r++) KeyMessage::get(r).setInstance(*instance, nextGipa);
     StatsPanel::get().configure(g.cfg);
     Vrs::get().wantLights(g.cfg.panelShow && (g.features & kDcsOnly), g.cfg.panelLightsMin, g.cfg.panelLightsMax);
     Pacing::get().setToQpc(xrTimeToQpc);
@@ -1489,7 +1508,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     ptt::init(*instance, nextGipa);
     ptt::configure(g.cfg.ptt, g.cfg.pttKey, g.cfg.pttAircraft);
     tilt::init(*instance, nextGipa);
-    tilt::configure(g.cfg.tilt);
+    configureTilt(g.cfg.tilt);
     g.seenConfigGen = 0;
     g.watcher.start(g.cfg);
     return res;

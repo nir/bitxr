@@ -8,6 +8,8 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "dcs_keys.h"
+
 namespace bitxr {
 namespace {
 
@@ -212,6 +214,7 @@ Profile profileFor(const std::wstring& inputs, const std::string& aircraft) {
 }
 
 std::wstring bindingsFile(const std::wstring& folder) { return folder + L"\\joystick\\" + wide(kDevice) + L".diff.lua"; }
+std::wstring keyboardFile(const std::wstring& folder) { return folder + L"\\keyboard\\Keyboard.diff.lua"; }
 std::wstring modifiersFile(const std::wstring& folder) { return folder + L"\\modifiers.lua"; }
 
 void readCombos(const std::wstring& folder, std::vector<ButtonCombo>& out) {
@@ -241,6 +244,38 @@ void readCombos(const std::wstring& folder, std::vector<ButtonCombo>& out) {
     }
 }
 
+// The keys added to a command that need nothing else held.
+std::vector<std::string> plainKeys(const Lua& entry) {
+    std::vector<std::string> out;
+    if (const Lua* added = entry.get("added"))
+        for (auto& [i, combo] : added->table) {
+            const Lua* held = combo.get("reformers");
+            if (!held || held->table.empty()) out.push_back(combo.str("key"));
+        }
+    return out;
+}
+
+// The first control on "Stick: Trigger" that has a keyboard key too; else the first on it.
+void readTrigger(const std::wstring& folder, DcsBinding& b) {
+    if (!b.triggerKey.empty()) return;
+    const Lua bindings = readLua(bindingsFile(folder)), keyboard = readLua(keyboardFile(folder));
+    const Lua *buttons = bindings.get("keyDiffs"), *keys = keyboard.get("keyDiffs");
+    if (!buttons) return;
+    for (auto& [command, entry] : buttons->table) {
+        const auto on = plainKeys(entry);
+        if (std::find(on.begin(), on.end(), "JOY_BTN11") == on.end()) continue;  // "Stick: Trigger"
+        if (b.trigger.empty()) b.trigger = entry.str("name");
+        const Lua* same = keys ? keys->get(command.c_str()) : nullptr;
+        if (!same) continue;
+        for (const std::string& key : plainKeys(*same))
+            if (dcsKey(key.c_str())) {
+                b.trigger = entry.str("name");
+                b.triggerKey = key;
+                return;
+            }
+    }
+}
+
 }  // namespace
 
 void DcsWatcher::readLog() {
@@ -256,8 +291,10 @@ void DcsWatcher::readLog() {
             if (at == std::string::npos) continue;
             aircraft_ = line.substr(at + 1);
             while (!aircraft_.empty() && std::isspace((unsigned char)aircraft_.back())) aircraft_.pop_back();
+            flights_++;
         } else if (line.find("Dispatcher (Main): Stop") != std::string::npos) {  // the mission ended
             aircraft_.clear();
+            flights_++;
         }
     }
     rest_.erase(0, start);
@@ -269,7 +306,10 @@ bool DcsWatcher::readBinding(DcsBinding& b) const {
     try {
         const Profile p = profileFor(inputs, b.aircraft);
         b.profile = p.name;
-        for (const std::string& folder : p.folders) readCombos(inputs + wide(folder), b.combos);
+        for (const std::string& folder : p.folders) {
+            readCombos(inputs + wide(folder), b.combos);
+            readTrigger(inputs + wide(folder), b);
+        }
     } catch (const std::exception&) {
         return false;
     }
@@ -294,6 +334,7 @@ bool DcsWatcher::poll() {
         for (const std::string& f : profileFor(inputs, aircraft_).folders) {
             stamps.push_back(stamp(bindingsFile(inputs + wide(f))));
             stamps.push_back(stamp(modifiersFile(inputs + wide(f))));
+            stamps.push_back(stamp(keyboardFile(inputs + wide(f))));
         }
         if (read_ && stamps == stamps_ && aircraft_ == cur_.aircraft) return false;
         if (!readBinding(b)) return false;

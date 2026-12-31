@@ -27,6 +27,16 @@ void shutdown();  // instance destroyed: forgets everything, releases the key
 // off for (DcsBinding::profile names; off for those not in it).
 void configure(bool on, const std::string& key, const std::map<std::string, bool>& aircraft);
 
+// In DCS ([tilt] right_trigger_fires): the right trigger, pulled while flying() and with no other
+// button of that controller pressed, holds the keyboard key of what "Stick: Trigger" is on in the
+// aircraft flown. DCS itself takes the trigger only with the virtual stick in hand. Works with
+// push-to-talk off. flying is asked at every controller read.
+void configureFire(bool on, bool (*flying)());
+
+// Calls this, on a thread of its own, within about a quarter of a second of DCS logging that it
+// put the user in an aircraft or that a mission ended. Works with push-to-talk off; null: stop.
+void watchFlights(void (*onFlight)(bool flying));
+
 // What the app sets up; recorded also while off, since apps do it only once.
 void onCreateAction(XrActionSet set, const XrActionCreateInfo* info, XrAction action);
 void onSuggestBindings(const XrInteractionProfileSuggestedBinding* suggested);

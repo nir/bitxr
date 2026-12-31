@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "dcs_binding.h"
+#include "dcs_keys.h"
 #include "log.h"
 #include "ptt_shared.h"
 
@@ -53,6 +54,7 @@ struct {
 
 std::mutex g_mutex;  // everything below up to the key worker
 std::atomic<bool> g_enabled{false};
+std::atomic<bool> g_reads{false};  // the controllers, for push-to-talk or for the trigger
 bool g_ready = false;
 XrInstance g_instance = XR_NULL_HANDLE;
 XrPath g_handPath[2] = {};
@@ -64,6 +66,10 @@ std::vector<std::string> g_held;  // in the order they were pressed
 DcsBinding g_binding;               // the aircraft and its push-to-talk
 std::map<std::string, bool> g_aircraft;  // on or off for each
 std::vector<std::string> g_talking;  // the buttons the key is held for: one for each binding in use
+// The trigger that fires.
+bool g_fire = false, g_firing = false;
+bool (*g_flying)() = nullptr;
+const PttKey* g_fireWith = nullptr;  // null: the aircraft has none
 uint64_t g_nextProfileCheck = 0;
 uint64_t g_syncs = 0;
 
@@ -72,15 +78,19 @@ PttShared* g_shared = nullptr;
 
 // The key is sent from a thread of its own: SendInput waits for every program
 // with a keyboard hook, which must not hold up the app's frames.
-std::mutex g_keyMutex;
-std::condition_variable g_keyCv;
-bool g_keyWanted = false, g_workerStarted = false;
-const PttKey* g_key = &kPttKeys[0];
+struct HeldKey {
+    std::mutex m;
+    std::condition_variable cv;
+    bool wanted = false, started = false;
+    const PttKey* key = nullptr;
+};
+HeldKey g_talkKey, g_fireKey;
 
 // The aircraft and its binding are read from files, on a thread of their own.
 std::mutex g_bindingMutex;
 std::condition_variable g_bindingCv;
-bool g_bindingOn = false, g_bindingStarted = false;
+bool g_bindingOn = false, g_fireBinding = false, g_bindingStarted = false;
+void (*g_onFlight)(bool flying) = nullptr;  // for others who follow the aircraft, also with push-to-talk off
 std::atomic<uint64_t> g_lastSync{0};
 
 void openShared() {
@@ -121,11 +131,16 @@ void event(const std::string& text, bool isKey = false) {
     g_shared->eventCount = n + 1;
 }
 
-void sendKey(const PttKey& key, bool down) {
+void sendKey(const PttKey& key, bool down, bool talk) {
     // Tests must not type into whatever window is in front.
     static const bool dry = GetEnvironmentVariableW(L"BITXR_PTT_NOKEY", nullptr, 0) > 0;
     const bool ok = dry || sendPttKey(key, down);
     const DWORD err = ok ? 0 : GetLastError();
+    if (!talk) {
+        if (ok) logf("fire: %s %s", key.name, down ? "held down" : "released");
+        else logf("fire: Windows refused the key %s (error %lu)", key.name, err);
+        return;
+    }
     if (g_shared) {
         if (down) strncpy_s(g_shared->key, key.name, _TRUNCATE);
         g_shared->keyDown = down && ok;
@@ -134,37 +149,45 @@ void sendKey(const PttKey& key, bool down) {
     else event("Windows refused the key " + std::string(key.name) + " (error " + std::to_string(err) + ")", true);
 }
 
-void keyWorker() {
+void keyWorker(HeldKey& k) {
     bool down = false;
     const PttKey* key = nullptr;  // the one pressed, to release the same
-    std::unique_lock lock(g_keyMutex);
+    std::unique_lock lock(k.m);
     for (;;) {
-        if (down) g_keyCv.wait_for(lock, std::chrono::milliseconds(100), [&] { return g_keyWanted != down; });
-        else g_keyCv.wait(lock, [&] { return g_keyWanted != down; });
+        if (down) k.cv.wait_for(lock, std::chrono::milliseconds(100), [&] { return k.wanted != down; });
+        else k.cv.wait(lock, [&] { return k.wanted != down; });
         bool stalled = false;
-        if (down && g_keyWanted && GetTickCount64() - g_lastSync.load() > kStallMs) {
-            g_keyWanted = false;
+        if (down && k.wanted && GetTickCount64() - g_lastSync.load() > kStallMs) {
+            k.wanted = false;
             stalled = true;
         }
-        if (g_keyWanted == down) continue;
-        down = g_keyWanted;
-        if (down) key = g_key;
+        if (k.wanted == down) continue;
+        down = k.wanted;
+        if (down) key = k.key;
         lock.unlock();
-        if (stalled) event("DCS stopped reading the controllers");
-        sendKey(*key, down);
+        const bool talk = &k == &g_talkKey;
+        if (stalled && talk) event("DCS stopped reading the controllers");
+        else if (stalled) logf("fire: DCS stopped reading the controllers");
+        sendKey(*key, down, talk);
         lock.lock();
     }
 }
 
-void wantKey(bool down) {
-    std::lock_guard lock(g_keyMutex);
-    if (!g_workerStarted) {
+void wantKey(HeldKey& k, bool down) {
+    std::lock_guard lock(k.m);
+    if (!k.started) {
         if (!down) return;
-        g_workerStarted = true;
-        std::thread(keyWorker).detach();  // logInit pinned the DLL, so it never unloads under the thread
+        k.started = true;
+        std::thread([&k] { keyWorker(k); }).detach();  // logInit pinned the DLL, so it never unloads under the thread
     }
-    g_keyWanted = down;
-    g_keyCv.notify_one();
+    k.wanted = down;
+    k.cv.notify_one();
+}
+
+void holdFire() {  // g_mutex held
+    if (!g_firing) return;
+    g_firing = false;
+    wantKey(g_fireKey, false);
 }
 
 std::string pathString(XrPath path) {
@@ -208,8 +231,9 @@ void releaseAll() {  // g_mutex held
     for (auto& c : g_controls) c.down = false;
     if (!g_talking.empty()) {
         g_talking.clear();
-        wantKey(false);
+        wantKey(g_talkKey, false);
     }
+    holdFire();
     g_held.clear();
     publishHeld();
 }
@@ -223,7 +247,17 @@ bool onHere() {  // g_mutex held
 void endCombo() {  // g_mutex held
     if (g_talking.empty()) return;
     g_talking.clear();
-    wantKey(false);
+    wantKey(g_talkKey, false);
+}
+
+void applyFire(const DcsBinding& b) {
+    std::lock_guard lock(g_mutex);
+    const PttKey* key = dcsKey(b.triggerKey.c_str());
+    if (key != g_fireWith) holdFire();
+    g_fireWith = key;
+    if (b.state == DcsBinding::kNoAircraft) return;
+    logf("fire: %s: \"Stick: Trigger\" is on %s, %s%s", b.aircraft.c_str(), b.trigger.empty() ? "nothing" : ("\"" + b.trigger + "\"").c_str(),
+         key ? "whose key is " : "with no key of its own on the keyboard: the trigger won't fire", key ? key->name : "");
 }
 
 void applyBinding(const DcsBinding& b) {
@@ -247,24 +281,45 @@ void applyBinding(const DcsBinding& b) {
 void bindingWorker() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     DcsWatcher watcher;
+    bool news = false, fireNews = false, following = false;
+    uint32_t flights = 0;
+    auto idle = [] { return !g_bindingOn && !g_fireBinding && !g_onFlight; };
     std::unique_lock lock(g_bindingMutex);
     for (;;) {
-        g_bindingCv.wait(lock, [] { return g_bindingOn; });
+        g_bindingCv.wait(lock, [&] { return !idle(); });
+        const bool binding = g_bindingOn, fire = g_fireBinding;
+        const auto onFlight = g_onFlight;
         lock.unlock();
-        if (watcher.poll()) applyBinding(watcher.current());
+        if (watcher.poll()) news = fireNews = true;
+        if (binding && news) applyBinding(watcher.current()), news = false;
+        if (fire && fireNews) applyFire(watcher.current()), fireNews = false;
+        // Not for what was in the log before it was asked for.
+        if (onFlight && following && watcher.flights() != flights) onFlight(watcher.flying());
+        following = onFlight != nullptr;
+        flights = watcher.flights();
         lock.lock();
-        g_bindingCv.wait_for(lock, std::chrono::seconds(1), [] { return !g_bindingOn; });
+        g_bindingCv.wait_for(lock, std::chrono::milliseconds(onFlight ? 250 : 1000), idle);
     }
+}
+
+void startBindingWorker() {  // g_bindingMutex held
+    if (!g_bindingStarted) {
+        g_bindingStarted = true;
+        std::thread(bindingWorker).detach();
+    }
+    g_bindingCv.notify_one();
 }
 
 void followBinding(bool on) {
     std::lock_guard lock(g_bindingMutex);
     g_bindingOn = on;
-    if (on && !g_bindingStarted) {
-        g_bindingStarted = true;
-        std::thread(bindingWorker).detach();
-    }
-    g_bindingCv.notify_one();
+    if (on) startBindingWorker();
+}
+
+void followFire(bool on) {
+    std::lock_guard lock(g_bindingMutex);
+    g_fireBinding = on;
+    if (on) startBindingWorker();
 }
 
 void rebuildControls() {  // g_mutex held
@@ -337,17 +392,26 @@ void init(XrInstance instance, PFN_xrGetInstanceProcAddr next) {
 }
 
 void shutdown() {
+    watchFlights(nullptr);
     std::lock_guard lock(g_mutex);
     releaseAll();
-    wantKey(false);
+    wantKey(g_talkKey, false);
     followBinding(false);
-    g_enabled = false;
+    followFire(false);
+    g_enabled = g_reads = g_fire = false;
     g_ready = false;
     g_controls.clear();
     g_actions.clear();
     g_bindings.clear();
     g_profile[0] = g_profile[1] = XR_NULL_PATH;
     if (g_shared) g_shared->enabled = 0, g_shared->controls = 0;
+}
+
+void watchFlights(void (*onFlight)(bool flying)) {
+    std::lock_guard lock(g_bindingMutex);
+    if (onFlight == g_onFlight) return;
+    g_onFlight = onFlight;
+    if (onFlight) startBindingWorker();
 }
 
 void configure(bool on, const std::string& keyName, const std::map<std::string, bool>& aircraft) {
@@ -361,9 +425,9 @@ void configure(bool on, const std::string& keyName, const std::map<std::string, 
     const PttKey* key = &pttKey(keyName.c_str());
     bool changed;
     {
-        std::lock_guard keyLock(g_keyMutex);
-        changed = key != g_key;
-        g_key = key;
+        std::lock_guard keyLock(g_talkKey.m);
+        changed = key != g_talkKey.key;
+        g_talkKey.key = key;
     }
     if (changed) releaseAll();  // a held key is let go; the next press holds the new one
     on = on && g_ready;
@@ -379,9 +443,27 @@ void configure(bool on, const std::string& keyName, const std::map<std::string, 
         releaseAll();
     }
     g_enabled = on;
+    g_reads = on || g_fire;
     followBinding(on);
     if (g_shared) g_shared->enabled = on;
     event(on ? "Push-to-talk on" : "Push-to-talk off");
+}
+
+void configureFire(bool on, bool (*flying)()) {
+    std::lock_guard lock(g_mutex);
+    g_flying = flying;
+    on = on && g_ready && flying;
+    if (on == g_fire) return;
+    if (on && !g_enabled) {  // found again at the next sync
+        g_nextProfileCheck = 0;
+        g_profile[0] = g_profile[1] = XR_NULL_PATH;
+        g_controls.clear();
+    }
+    if (!on) holdFire();
+    g_fire = on;
+    g_reads = on || g_enabled;
+    followFire(on);
+    logf("fire: the right trigger %s without the stick in hand", on ? "fires" : "doesn't fire");
 }
 
 void onCreateAction(XrActionSet set, const XrActionCreateInfo* info, XrAction action) {
@@ -449,16 +531,16 @@ void onDestroySession() {
 }
 
 void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
-    if (!g_enabled.load(std::memory_order_relaxed)) return;
+    if (!g_reads.load(std::memory_order_relaxed)) return;
     std::lock_guard lock(g_mutex);
-    if (!g_enabled) return;
+    if (!g_reads) return;
     const uint64_t t = GetTickCount64();
     g_lastSync = t;
     if (g_shared) g_shared->lastSyncMs = t;
     if (g_syncs++ == 0) logf("ptt: first controller read, %u action set(s)", info->countActiveActionSets);
     if (result == XR_SESSION_NOT_FOCUSED) {  // e.g. the headset's menu is open
         if (!g_held.empty()) {
-            event("Released: DCS lost the controllers to the headset");
+            if (g_enabled) event("Released: DCS lost the controllers to the headset");
             releaseAll();
         }
         return;
@@ -477,10 +559,10 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
         if (down) {
             g_held.push_back(c.name);
             newlyDown.push_back(c.name);
-            event(c.name + " pressed" + (g_held.size() > 1 ? "  (holding " + join(g_held) + ")" : ""));
+            if (g_enabled) event(c.name + " pressed" + (g_held.size() > 1 ? "  (holding " + join(g_held) + ")" : ""));
         } else {
             std::erase(g_held, c.name);
-            event(c.name + " released" + (g_held.empty() ? "" : "  (still holding " + join(g_held) + ")"));
+            if (g_enabled) event(c.name + " released" + (g_held.empty() ? "" : "  (still holding " + join(g_held) + ")"));
         }
         publishHeld();
     }
@@ -494,13 +576,26 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
     const bool wasTalking = !g_talking.empty();
     std::erase_if(g_talking, [&](const std::string& b) { return !has(g_held, b); });
     for (const ButtonCombo& c : g_binding.combos) {
-        if (!onHere()) break;
+        if (!g_enabled || !onHere()) break;
         if (has(newlyDown, c.button) &&
             std::all_of(c.modifiers.begin(), c.modifiers.end(), [&](auto& m) { return has(g_held, m); })) {
             if (!has(g_talking, c.button)) g_talking.push_back(c.button);
         }
     }
-    if (g_talking.empty() == wasTalking) wantKey(!wasTalking);
+    if (g_talking.empty() == wasTalking) wantKey(g_talkKey, !wasTalking);
+
+    // A pull counts only as it begins; other buttons pressed later don't end it.
+    const std::string trigger = "Right trigger";
+    if (g_firing && (!has(g_held, trigger) || !g_flying())) holdFire();
+    if (g_fire && !g_firing && g_fireWith && has(newlyDown, trigger) && g_flying() &&
+        std::none_of(g_held.begin(), g_held.end(), [&](auto& b) { return b != trigger && b.rfind("Right ", 0) == 0; })) {
+        g_firing = true;
+        {
+            std::lock_guard keyLock(g_fireKey.m);
+            g_fireKey.key = g_fireWith;
+        }
+        wantKey(g_fireKey, true);
+    }
 }
 
 }  // namespace bitxr::ptt

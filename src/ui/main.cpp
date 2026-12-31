@@ -747,6 +747,7 @@ void writeIni(App& a) {
     if (c.tilt.deadZonePct != disk.tilt.deadZonePct)
         writeKey(L"tilt", L"dead_zone_percent", fmt("%.0f", c.tilt.deadZonePct));
     if (c.tilt.rangeDeg != disk.tilt.rangeDeg) writeKey(L"tilt", L"range_deg", fmt("%.0f", c.tilt.rangeDeg));
+    if (c.tilt.triggerFires != disk.tilt.triggerFires) writeKey(L"tilt", L"right_trigger_fires", c.tilt.triggerFires ? "1" : "0");
     for (int h = 0; h < 2; h++) {
         if (c.tilt.on[h] != disk.tilt.on[h] || c.tilt.useStick[h] != disk.tilt.useStick[h])
             writeKey(L"tilt", h ? L"right" : L"left", !c.tilt.on[h] ? "0" : c.tilt.useStick[h] ? "thumbstick" : "tilt");
@@ -2104,9 +2105,10 @@ void pageThumb(App& a, float width) {
         ImGui::Dummy(ImVec2(0, S(4)));
     }
     const bool usable = layerOn && found.seen;
-    leadText(inner, "Freeze button:", "Need your hand for a switch or a knob? Tap the freeze button. The stick returns to its "
-                                      "centre and stays there. Tap again to carry on: however you hold the controller at that "
-                                      "moment is the new centre.");
+    leadText(inner, "Freeze button:", "In DCS, tilt starts every flight frozen, so the plane doesn't move before your hands are "
+                                      "in place. Tap the freeze button to begin. Need your hand for a switch or a knob? Tap "
+                                      "again: the stick returns to its centre and stays there until the next tap. However you "
+                                      "hold the controller when you tap to begin or carry on is the new centre.");
     softText("Only a quick tap counts, so you can rest a finger on the button. DCS sees it too, so pick one you don't use "
              "there. The thumb rest, the flat spot beside the thumbstick, is ideal. A new choice takes effect the next time "
              "DCS starts.");
@@ -2150,6 +2152,17 @@ void pageThumb(App& a, float width) {
         }
         ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(42))));
         ImGui::Dummy(ImVec2(0, 0));
+        if (h) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(usable ? kInk : kInkSoft));
+            if (switchRow("##fires", "Fire with the trigger",
+                          "Shoot without holding the cockpit stick while tilt is unfrozen. Needs a keyboard key on your guns in "
+                          "DCS, which BitXR presses for you.",
+                          c.tilt.triggerFires, freezes, inner)) {
+                c.tilt.triggerFires = !c.tilt.triggerFires;
+                writeIni(a);
+            }
+            ImGui::PopStyleColor();
+        }
         ImGui::PopID();
     }
     endCard(card);

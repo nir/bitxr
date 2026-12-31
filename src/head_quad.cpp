@@ -14,7 +14,6 @@
 namespace bitxr {
 namespace {
 
-constexpr float kDistance = 1.2f;  // metres
 
 }  // namespace
 

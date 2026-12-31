@@ -80,8 +80,9 @@ bool g_frozen[2] = {};       // held at the centre
 XrTime g_moveAt[2] = {};     // since when it moves gently to the centre, or back to the hand; 0 = it doesn't
 XrVector2f g_from[2] = {};
 bool g_recentre[2] = {};     // the next pose is the new centre
-std::string g_message;
-std::atomic<bool> g_haveMessage{false};
+Message g_message[2];
+std::atomic<bool> g_haveMessage[2] = {};
+bool g_tellsFlights = false;  // onNewFlight() is called in this game
 int g_state[2] = {-1, -1};  // for the log: 0 no pose, 1 no tracking, 2 reading its aim pose, 3 its grip pose, 4 its real thumbstick
 uint64_t g_nextLog = 0;
 
@@ -117,6 +118,27 @@ void unfreeze(int hand) {  // g_mutex held
     g_recentre[hand] = false;
     g_touched[hand] = true;
     g_touchedAt[hand] = 0;
+}
+
+// As after a touch, but at once: DCS gets the centre until the first touch lets go. Only with a
+// freeze button the runtime took, or nothing could.
+void startFrozen(const char* when, bool say) {  // g_mutex held
+    if (!g_on || g_restSession == XR_NULL_HANDLE) return;
+    for (int h = 0; h < 2; h++) {
+        if (!g_set.on[h] || g_set.useStick[h]) continue;
+        g_frozen[h] = true;
+        g_recentre[h] = false;
+        g_moveAt[h] = 0;
+        g_touched[h] = true;
+        g_touchedAt[h] = 0;
+        g_damper[h].reset();
+        g_tilt[h].known = true;  // the centre, tracked or not
+        logf("tilt: %s stick starts frozen: %s", h ? "right" : "left", when);
+        if (say) {
+            g_message[h] = {std::string(h ? "Right" : "Left") + " stick frozen. Tap to unfreeze", 5000};
+            g_haveMessage[h] = true;
+        }
+    }
 }
 
 // On the way to a position, which may be moving itself. It starts and ends gently.
@@ -161,9 +183,9 @@ void checkFreezeButton(XrSession session, int hand) {  // g_mutex held
     g_frozen[hand] = !g_frozen[hand];
     if (g_frozen[hand]) startMove(hand);
     else g_recentre[hand] = true;  // on its way to the centre still, it goes on from there
-    g_message = std::string(hand ? "Right" : "Left") + " stick " + (g_frozen[hand] ? "frozen" : "unfreezing and centering");
-    g_haveMessage = true;
-    logf("tilt: %s for %.0f ms. %s", g_button[hand]->id, float(now - since) / 1e6f, g_message.c_str());
+    g_message[hand] = {std::string(hand ? "Right" : "Left") + " stick " + (g_frozen[hand] ? "frozen" : "unfreezing and centering"), 2000};
+    g_haveMessage[hand] = true;
+    logf("tilt: %s for %.0f ms. %s", g_button[hand]->id, float(now - since) / 1e6f, g_message[hand].text.c_str());
 }
 
 // The hand's real thumbstick, from the app's own actions for it.
@@ -238,8 +260,9 @@ void shutdown() {
     for (int h = 0; h < 2; h++) unfreeze(h);
 }
 
-void configure(const Settings& s) {
+void configure(const Settings& s, bool tellsFlights) {
     std::lock_guard lock(g_mutex);
+    g_tellsFlights = tellsFlights;
     const Settings& o = g_set;
     bool changed = s.rangeDeg != o.rangeDeg || s.dampeningMs != o.dampeningMs || s.freezeMs != o.freezeMs || s.deadZonePct != o.deadZonePct;
     for (int h = 0; h < 2; h++)
@@ -393,7 +416,9 @@ XrResult attachActionSets(XrSession session, const XrSessionActionSetsAttachInfo
         with.actionSets = sets.data();
         const XrResult res = next(session, &with);
         if (XR_SUCCEEDED(res)) {
+            std::lock_guard lock(g_mutex);
             g_restSession = session;
+            startFrozen("the game starts", !g_tellsFlights);
             return res;
         }
         logf("tilt: the runtime wouldn't attach the freeze button (%d)", (int)res);
@@ -411,11 +436,21 @@ XrResult syncActions(XrSession session, const XrActionsSyncInfo* info, PFN_xrSyn
     return next(session, &with);
 }
 
-std::string takeMessage() {
-    if (!g_haveMessage.load(std::memory_order_relaxed)) return {};
+bool rightFlies() {
     std::lock_guard lock(g_mutex);
-    g_haveMessage = false;
-    return std::move(g_message);
+    return g_on && g_set.on[1] && !g_set.useStick[1] && !g_frozen[1] && g_tilt[1].known;
+}
+
+Message takeMessage(int hand) {
+    if (!g_haveMessage[hand].load(std::memory_order_relaxed)) return {};
+    std::lock_guard lock(g_mutex);
+    g_haveMessage[hand] = false;
+    return std::move(g_message[hand]);
+}
+
+void onNewFlight(bool flying) {
+    std::lock_guard lock(g_mutex);
+    startFrozen(flying ? "a flight begins" : "the mission ended", flying);
 }
 
 void onWaitFrame(XrTime t) { g_time = t; }

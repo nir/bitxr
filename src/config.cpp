@@ -339,6 +339,7 @@ Config loadConfig() {
     cfg.tilt.deadZonePct = tiltDeg(L"dead_zone_percent", "0", 0, 50);
     cfg.tilt.freezeButton[0] = readString(file, L"left_freeze_button", "thumbrest_touch", L"tilt");
     cfg.tilt.freezeButton[1] = readString(file, L"right_freeze_button", "thumbrest_touch", L"tilt");
+    cfg.tilt.triggerFires = atoi(readString(file, L"right_trigger_fires", "0", L"tilt").c_str()) != 0;
     cfg.tilt.freezeMs = tiltDeg(L"freeze_ms", "500", 0, 5000);
     cfg.tilt.dampeningMs = tiltDeg(L"dampening_ms", "80", 0, 200);
     cfg.tilt.centerForwardDeg[0] = tiltDeg(L"left_center_forward_deg", "10", -90, 90);
@@ -499,12 +500,16 @@ void ConfigWatcher::run() {
     FindCloseChangeNotification(change);
 }
 
+bool isDcs(const std::string& exeName, const std::string& appName) {
+    return (lower(exeName) + "\n" + lower(appName)).find("dcs") != std::string::npos;
+}
+
 unsigned gameFeatures(const Config& cfg, const std::string& exeName, const std::string& appName) {
     const std::string exe = lower(exeName), app = lower(appName);
     auto in = [&](const std::string& name) {
         return exe.find(name) != std::string::npos || app.find(name) != std::string::npos;
     };
-    const unsigned can = in("dcs") ? kAllFeatures : kAllFeatures & ~kDcsOnly;
+    const unsigned can = isDcs(exeName, appName) ? kAllFeatures : kAllFeatures & ~kDcsOnly;
     for (const Game& game : cfg.games)
         if (game.name != "*" && in(game.name)) return game.features & can;
     for (const Game& game : cfg.games)

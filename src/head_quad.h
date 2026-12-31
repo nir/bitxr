@@ -70,6 +70,7 @@ private:
 // Render thread, with the layer's mutex held.
 class HeadQuad {
 public:
+    static constexpr float kDistance = 1.2f;  // metres from the head
     HeadQuad(const char* name, int w, int h) : m_name(name), m_w(w), m_h(h) {}
     void setInstance(XrInstance instance, PFN_xrGetInstanceProcAddr gipa) {
         m_instance = instance;

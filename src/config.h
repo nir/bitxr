@@ -18,6 +18,7 @@ struct TiltSettings {
     bool useStick[2] = {true, true};  // the real thumbstick, steadied; false: the tilt
     // For each controller: a short touch of this holds it centred, the next lets go.
     std::string freezeButton[2] = {"thumbrest_touch", "thumbrest_touch"};  // tilt_buttons.h; read when the app sets up its controllers
+    bool triggerFires = false;   // the right trigger, without the virtual stick in hand; only in DCS
     float freezeMs = 500;        // it moves to the centre in this time
     float dampeningMs = 80;      // how slowly the position follows the hand, against a shaky wrist
     float deadZonePct = 0;       // this much of the way from the centre counts as centred, on each axis
@@ -218,6 +219,7 @@ Config loadConfig();
 // aside to the new one. (Installs leave bitxr.ini alone now; see ini_merge.h.)
 void carrySettings(const std::wstring& from, const std::wstring& to);
 
+bool isDcs(const std::string& exeName, const std::string& appName);
 // The features of the game with this exe or OpenXR application name; 0 when it isn't in [games].
 unsigned gameFeatures(const Config& cfg, const std::string& exeName, const std::string& appName);
 // Switches off whatever isn't in features. What the settings app shows and saves doesn't go through this.
