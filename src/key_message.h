@@ -1,5 +1,5 @@
 #pragma once
-// The answer to a keyboard shortcut (hotkeys.h): one line in the headset that
+// The answer to a keyboard shortcut (hotkeys.h) or the freeze button (tilt.h): one line in the headset that
 // says what the switch is now, for two seconds, a bit below straight ahead. It
 // shows whether or not the stats panel does. The text is drawn on a thread of
 // its own. All calls are made with the layer's mutex held.

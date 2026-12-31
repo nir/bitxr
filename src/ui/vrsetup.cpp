@@ -27,6 +27,7 @@
 #include "fov.h"
 #include "mask.h"
 #include "vrpanel.h"
+#include "tilt_buttons.h"
 #include "tiltpanel.h"
 #include "tilt_math.h"
 
@@ -304,6 +305,7 @@ struct Xr {
     XRF(xrSyncActions);
     XRF(xrGetActionStateFloat);
     XRF(xrGetActionStateBoolean);
+    XRF(xrGetActionStateVector2f);
     XRF(xrCreateActionSpace);
     XRF(xrLocateSpace);
     XRF(xrGetCurrentInteractionProfile);
@@ -364,7 +366,7 @@ void run() {
     GET(xrWaitSwapchainImage), GET(xrReleaseSwapchainImage), GET(xrCreateReferenceSpace), GET(xrDestroySpace);
     GET(xrWaitFrame), GET(xrBeginFrame), GET(xrEndFrame), GET(xrLocateViews);
     GET(xrStringToPath), GET(xrCreateActionSet), GET(xrCreateAction), GET(xrSuggestInteractionProfileBindings);
-    GET(xrAttachSessionActionSets), GET(xrSyncActions), GET(xrGetActionStateFloat), GET(xrGetActionStateBoolean);
+    GET(xrAttachSessionActionSets), GET(xrSyncActions), GET(xrGetActionStateFloat), GET(xrGetActionStateBoolean), GET(xrGetActionStateVector2f);
     GET(xrCreateActionSpace), GET(xrLocateSpace), GET(xrGetCurrentInteractionProfile), GET(xrPathToString);
 #undef GET
 
@@ -510,7 +512,10 @@ void run() {
     };
     const XrPath hands[2] = {path("/user/hand/left"), path("/user/hand/right")};
     XrActionSet set = XR_NULL_HANDLE;
-    XrAction aAim = XR_NULL_HANDLE, aGrip = XR_NULL_HANDLE, aTrigger = XR_NULL_HANDLE;
+    XrAction aAim = XR_NULL_HANDLE, aGrip = XR_NULL_HANDLE, aTrigger = XR_NULL_HANDLE, aStick = XR_NULL_HANDLE;
+    XrAction aButton[tilt::kButtonCount] = {};  // those the runtime knows, for the page's drop-down
+    unsigned buttonsFound[2] = {};              // and those of a controller that is on
+    bool foundSaved = false;
     {
         XrActionSetCreateInfo sci2{XR_TYPE_ACTION_SET_CREATE_INFO};
         strcpy_s(sci2.actionSetName, "setup");
@@ -528,15 +533,34 @@ void run() {
         action("aim", XR_ACTION_TYPE_POSE_INPUT, aAim);
         action("grip", XR_ACTION_TYPE_POSE_INPUT, aGrip);
         action("select", XR_ACTION_TYPE_FLOAT_INPUT, aTrigger);
+        action("thumbstick", XR_ACTION_TYPE_VECTOR2F_INPUT, aStick);
+        // One by one: a call with an input the runtime doesn't know is refused as a whole. The
+        // last call for a profile replaces the earlier ones.
+        std::vector<XrActionSuggestedBinding> buttons;
+        for (int i = 0; tilting && i < tilt::kButtonCount; i++) {
+            const tilt::Button& bt = tilt::kButtons[i];
+            action(bt.id, XR_ACTION_TYPE_BOOLEAN_INPUT, aButton[i]);
+            std::vector<XrActionSuggestedBinding> one;
+            for (int h = 0; h < 2; h++)
+                if (bt.hands >> h & 1) one.push_back({aButton[i], path(tilt::inputPath(h, bt.input).c_str())});
+            XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+            sb.interactionProfile = path(tilt::kTouchProfile);
+            sb.countSuggestedBindings = (uint32_t)one.size();
+            sb.suggestedBindings = one.data();
+            const XrResult br = aButton[i] ? x.xrSuggestInteractionProfileBindings(inst, &sb) : XR_ERROR_HANDLE_INVALID;
+            slog("button %s: %d", bt.id, (int)br);
+            if (XR_SUCCEEDED(br)) buttons.insert(buttons.end(), one.begin(), one.end());
+        }
         struct Profile {
             const char *name, *trigger;
+            bool stick;
         };
         const Profile profiles[] = {
-            {"/interaction_profiles/oculus/touch_controller", "trigger/value"},
-            {"/interaction_profiles/valve/index_controller", "trigger/value"},
-            {"/interaction_profiles/microsoft/motion_controller", "trigger/value"},
-            {"/interaction_profiles/htc/vive_controller", "trigger/value"},
-            {"/interaction_profiles/khr/simple_controller", "select/click"},
+            {"/interaction_profiles/oculus/touch_controller", "trigger/value", true},
+            {"/interaction_profiles/valve/index_controller", "trigger/value", true},
+            {"/interaction_profiles/microsoft/motion_controller", "trigger/value", true},
+            {"/interaction_profiles/htc/vive_controller", "trigger/value", false},
+            {"/interaction_profiles/khr/simple_controller", "select/click", false},
         };
         for (const Profile& pr : profiles) {
             std::vector<XrActionSuggestedBinding> b;
@@ -545,12 +569,23 @@ void run() {
                 b.push_back({aAim, path((hand + "aim/pose").c_str())});
                 b.push_back({aGrip, path((hand + "grip/pose").c_str())});
                 b.push_back({aTrigger, path((hand + pr.trigger).c_str())});
+                if (pr.stick) b.push_back({aStick, path((hand + "thumbstick").c_str())});
             }
             XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
             sb.interactionProfile = path(pr.name);
             sb.countSuggestedBindings = (uint32_t)b.size();
             sb.suggestedBindings = b.data();
-            const XrResult br = x.xrSuggestInteractionProfileBindings(inst, &sb);
+            XrResult br = XR_ERROR_PATH_UNSUPPORTED;
+            if (!buttons.empty() && !strcmp(pr.name, tilt::kTouchProfile)) {
+                auto all = b;
+                all.insert(all.end(), buttons.begin(), buttons.end());
+                XrInteractionProfileSuggestedBinding with = sb;
+                with.countSuggestedBindings = (uint32_t)all.size();
+                with.suggestedBindings = all.data();
+                br = x.xrSuggestInteractionProfileBindings(inst, &with);
+                slog("with %zu button inputs: %d", buttons.size(), (int)br);
+            }
+            if (XR_FAILED(br)) br = x.xrSuggestInteractionProfileBindings(inst, &sb);
             slog("bindings for %s: %d", pr.name, (int)br);
         }
         XrSessionActionSetsAttachInfo ai{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
@@ -612,6 +647,9 @@ void run() {
     float pointerX = 0, pointerY = 0;
     tilt::Lean leans[2];  // each controller's, and since when its centre is set
     bool leanSeen[2] = {};
+    bool stickSeen[2] = {};  // the real thumbsticks
+    XrVector2f sticks[2] = {};
+    tilt::Damper dampers[2];
     ULONGLONG centreSetAt[2] = {};
     while (!exiting) {
         if (g_stop && !requested) {
@@ -678,6 +716,21 @@ void run() {
             si.countActiveActionSets = 1;
             si.activeActionSets = &as;
             x.xrSyncActions(session, &si);
+            bool more = tilting && !foundSaved && (leanSeen[0] || leanSeen[1]);  // also one whose buttons aren't known
+            for (int i = 0; tilting && i < tilt::kButtonCount; i++)
+                for (int h = 0; h < 2; h++) {
+                    if (!aButton[i] || !(tilt::kButtons[i].hands >> h & 1) || buttonsFound[h] >> i & 1) continue;
+                    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, aButton[i], hands[h]};
+                    XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
+                    if (XR_FAILED(x.xrGetActionStateBoolean(session, &gi, &st)) || !st.isActive) continue;
+                    buttonsFound[h] |= 1u << i;
+                    more = true;
+                    slog("the %s controller has %s", h ? "right" : "left", tilt::kButtons[i].id);
+                }
+            if (more) {
+                foundSaved = true;
+                tilt::writeFound(buttonsFound);
+            }
             bool trig[2] = {};
             for (int h = 0; h < 2 && tilting; h++) {
                 XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
@@ -685,6 +738,10 @@ void run() {
                               XR_SUCCEEDED(x.xrLocateSpace(gripSpace[h], space, fs.predictedDisplayTime, &loc)) &&
                               (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
                 if (leanSeen[h]) leans[h] = tilt::lean(loc.pose.orientation, true);
+                XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, aStick, hands[h]};
+                XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
+                stickSeen[h] = XR_SUCCEEDED(x.xrGetActionStateVector2f(session, &gi, &v)) && v.isActive;
+                if (stickSeen[h]) sticks[h] = v.currentState;
             }
             for (int h = 0; h < 2; h++) {
                 XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -739,23 +796,39 @@ void run() {
         };
         if (located && tilting) {
             TiltSettings& t = edges.tilt;
-            over = pointerSeen ? tiltpanel::hit((pointerX / halfW * 0.5f + 0.5f) * picW,
-                                                (0.5f - (pointerY - kPanelY) / halfH * 0.5f) * picH)
-                               : tiltpanel::kNone;
+            float* const values[tiltpanel::kSliders] = {&t.rangeDeg, &t.dampeningMs, &t.deadZonePct};
+            const float px = (pointerX / halfW * 0.5f + 0.5f) * picW, py = (0.5f - (pointerY - kPanelY) / halfH * 0.5f) * picH;
+            over = pointerSeen ? tiltpanel::hit(px, py) : tiltpanel::kNone;
             const bool down = triggerWas[hand], pressed = down && !triggerHeld;
             triggerHeld = down;
             bool edited = pressed;
             const ULONGLONG ms = GetTickCount64();
-            if (!pressed) {
-            } else if (over == tiltpanel::kLess || over == tiltpanel::kMore) {
-                t.rangeDeg = std::clamp(std::round(t.rangeDeg / 5) * 5 + (over == tiltpanel::kMore ? 5 : -5), 5.0f, 90.0f);
+            if (!down || pressed) held = -1;
+            if (pressed && over >= tiltpanel::kTrack && over < tiltpanel::kLess) held = over - tiltpanel::kTrack;
+            if (held >= 0) {
+                over = tiltpanel::kTrack + held;
+                const float v = pointerSeen ? tiltpanel::valueAt(held, px) : *values[held];
+                edited = v != *values[held];
+                *values[held] = v;
+            } else if (!pressed || over == tiltpanel::kBar) {
+                edited = false;
+            } else if (over >= tiltpanel::kLess && over < tiltpanel::kReset) {
+                const int k = (over - tiltpanel::kLess) % tiltpanel::kSliders;
+                const tiltpanel::Slider& sl = tiltpanel::kSlider[k];
+                *values[k] = std::clamp(*values[k] + (over >= tiltpanel::kMore ? sl.step : -sl.step), sl.lo, sl.hi);
             } else if (over == tiltpanel::kReset) {
-                t.rangeDeg = TiltSettings{}.rangeDeg;
-                for (int h = 0; h < 2; h++) t.centerForwardDeg[h] = t.centerRightDeg[h] = 0;
+                const TiltSettings d;
+                t.rangeDeg = d.rangeDeg, t.dampeningMs = d.dampeningMs, t.deadZonePct = d.deadZonePct;
+                for (int h = 0; h < 2; h++) t.centerForwardDeg[h] = d.centerForwardDeg[h], t.centerRightDeg[h] = d.centerRightDeg[h];
             } else if (over == tiltpanel::kDone) {
                 edited = false;
                 finish();
-            } else if (leanSeen[hand]) {  // not on a button: this is how the controller is held
+            } else if (over == tiltpanel::kMode || over == tiltpanel::kMode + 1) {
+                const int h = over - tiltpanel::kMode;
+                t.useStick[h] = !t.useStick[h];
+                dampers[h].reset();
+                slog("%s controller: %s", h ? "right" : "left", t.useStick[h] ? "its real thumbstick" : "its tilt");
+            } else if (leanSeen[hand] && !t.useStick[hand]) {  // not on a button: this is how the controller is held
                 t.centerForwardDeg[hand] = std::clamp(std::round(leans[hand].forward) + 0.0f, -90.0f, 90.0f);  // + 0: no "-0"
                 t.centerRightDeg[hand] = std::clamp(std::round(leans[hand].right) + 0.0f, -90.0f, 90.0f);
                 centreSetAt[hand] = ms;
@@ -771,14 +844,18 @@ void run() {
             }
             tiltpanel::State st{};
             for (int h = 0; h < 2; h++) {
-                const XrVector2f v = tilt::stick(t, h, leans[h]);
-                st.hand[h] = {leanSeen[h], v.x, v.y, centreSetAt[h] && ms - centreSetAt[h] < 1500};
+                const bool stick = t.useStick[h], seen = stick ? stickSeen[h] : leanSeen[h];
+                if (!seen) dampers[h].reset();
+                XrVector2f v = dampers[h].follow(stick ? sticks[h] : tilt::fromCenter(t, h, leans[h]), fs.predictedDisplayTime, t.dampeningMs);
+                v = tilt::deadZone(t, stick ? v : tilt::stick(t, v));
+                st.hand[h] = {seen, v.x, v.y, centreSetAt[h] && ms - centreSetAt[h] < 1500, stick};
             }
-            st.range = t.rangeDeg, st.over = over;
-            char key[128];
-            snprintf(key, sizeof(key), "%d %.2f %.2f %d %d %.2f %.2f %d %.0f %d", st.hand[0].tracked, st.hand[0].x,
+            for (int k = 0; k < tiltpanel::kSliders; k++) st.value[k] = *values[k];
+            st.over = over;
+            char key[160];
+            snprintf(key, sizeof(key), "%d %.2f %.2f %d %d %.2f %.2f %d %.0f %.0f %.0f %d %d%d", st.hand[0].tracked, st.hand[0].x,
                      st.hand[0].y, st.hand[0].justSet, st.hand[1].tracked, st.hand[1].x, st.hand[1].y, st.hand[1].justSet,
-                     st.range, st.over);
+                     st.value[0], st.value[1], st.value[2], st.over, st.hand[0].useStick, st.hand[1].useStick);
             if (shown != key) {
                 shown = key;
                 std::vector<uint32_t> pix;
@@ -991,6 +1068,16 @@ void run() {
         }
         x.xrEndFrame(session, &fei);
     }
+    for (int h = 0; h < 2 && tilting; h++) {  // a freeze button this controller doesn't have: another
+        if (!buttonsFound[h]) continue;
+        std::lock_guard lock(g_mutex);
+        std::string& set = g_edges.tilt.freezeButton[h];
+        const std::string pick = tilt::pickButton(h, buttonsFound[h], set);
+        if (pick == set) continue;
+        slog("%s controller: no %s, so its freeze button is now %s", h ? "right" : "left", set.c_str(), pick.c_str());
+        set = pick;
+        g_edited = true;
+    }
     cleanup();
     setStatus("Closed.");
 }
@@ -1029,9 +1116,9 @@ bool takeEdits(Config& c) {
     g_edited = false;
     if (g_mode == Mode::kTilt) {  // the switches are the page's
         const TiltSettings& t = g_edges.tilt;
-        c.tilt.rangeDeg = t.rangeDeg;
+        c.tilt.rangeDeg = t.rangeDeg, c.tilt.dampeningMs = t.dampeningMs, c.tilt.deadZonePct = t.deadZonePct;
         for (int h = 0; h < 2; h++)
-            c.tilt.centerForwardDeg[h] = t.centerForwardDeg[h], c.tilt.centerRightDeg[h] = t.centerRightDeg[h];
+            c.tilt.useStick[h] = t.useStick[h], c.tilt.freezeButton[h] = t.freezeButton[h], c.tilt.centerForwardDeg[h] = t.centerForwardDeg[h], c.tilt.centerRightDeg[h] = t.centerRightDeg[h];
         return true;
     }
     c.fovH = g_edges.fovH, c.fovOverlap = g_edges.fovOverlap, c.fovV = g_edges.fovV;

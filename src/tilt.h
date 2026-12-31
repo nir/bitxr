@@ -6,12 +6,17 @@
 // It works on the values OpenXR hands the app, below anything DCS does with them: it is
 // the same whether DCS counts the hand as free, on the stick or on the throttle.
 //
-// No action or binding of its own: the tilt comes from the space the app made for its
-// own grip (or aim) pose action.
+// The tilt comes from the space the app made for its own grip (or aim) pose action. Only
+// for the freeze button (Settings::freezeButton), which DCS may not ask OpenXR for, are
+// there actions of BitXR's own, in a set of its own, added to what the app hands the runtime.
+// That can only be done while the app sets up its controllers, and is only done if freeze
+// is on then; if the runtime refuses it, the app's own call is made unchanged.
 #pragma once
 
 #define XR_NO_PROTOTYPES
 #include <openxr/openxr.h>
+
+#include <string>
 
 #include "config.h"
 
@@ -31,6 +36,15 @@ void onSuggestBindings(const XrInteractionProfileSuggestedBinding* suggested);
 void onCreateActionSpace(XrSession session, const XrActionSpaceCreateInfo* info, XrSpace space);
 void onDestroySpace(XrSpace space);
 void onDestroySession();  // before the runtime destroys it
+
+// The app's calls, made with the freeze button added where it is wanted.
+XrResult suggestBindings(XrInstance instance, const XrInteractionProfileSuggestedBinding* suggested,
+                         PFN_xrSuggestInteractionProfileBindings next);
+XrResult attachActionSets(XrSession session, const XrSessionActionSetsAttachInfo* info, PFN_xrAttachSessionActionSets next);
+XrResult syncActions(XrSession session, const XrActionsSyncInfo* info, PFN_xrSyncActions next);
+
+// "Left stick frozen" after a short touch of the freeze button, once; mostly empty.
+std::string takeMessage();
 
 void onWaitFrame(XrTime predictedDisplayTime);
 void onSync(XrSession session);  // after the app's successful xrSyncActions: reads the tilt

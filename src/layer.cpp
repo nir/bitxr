@@ -81,6 +81,7 @@ struct Next {
     PFN_xrDestroyActionSet DestroyActionSet = nullptr;
     PFN_xrSuggestInteractionProfileBindings SuggestInteractionProfileBindings = nullptr;
     PFN_xrSyncActions SyncActions = nullptr;
+    PFN_xrAttachSessionActionSets AttachSessionActionSets = nullptr;
     // Controller tilt.
     PFN_xrCreateActionSpace CreateActionSpace = nullptr;
     PFN_xrDestroySpace DestroySpace = nullptr;
@@ -1063,6 +1064,7 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             applyLiveConfig(c);
             KeyMessage::get().show(said);
         }
+        if (const std::string said = tilt::takeMessage(); !said.empty()) KeyMessage::get().show(said);
         auto sit = g.sessions.find(session);
         if (sit != g.sessions.end() && sit->second->ok) context = sit->second->gpu.context();
         if (Pacing::get().on()) {
@@ -1227,7 +1229,7 @@ XrResult XRAPI_CALL hook_xrDestroyActionSet(XrActionSet set) {
 
 XrResult XRAPI_CALL hook_xrSuggestInteractionProfileBindings(XrInstance instance,
                                                              const XrInteractionProfileSuggestedBinding* suggested) {
-    XrResult res = g.next.SuggestInteractionProfileBindings(instance, suggested);
+    XrResult res = tilt::suggestBindings(instance, suggested, g.next.SuggestInteractionProfileBindings);
     if (XR_SUCCEEDED(res)) {
         ptt::onSuggestBindings(suggested);
         tilt::onSuggestBindings(suggested);
@@ -1235,8 +1237,12 @@ XrResult XRAPI_CALL hook_xrSuggestInteractionProfileBindings(XrInstance instance
     return res;
 }
 
+XrResult XRAPI_CALL hook_xrAttachSessionActionSets(XrSession session, const XrSessionActionSetsAttachInfo* info) {
+    return tilt::attachActionSets(session, info, g.next.AttachSessionActionSets);
+}
+
 XrResult XRAPI_CALL hook_xrSyncActions(XrSession session, const XrActionsSyncInfo* info) {
-    XrResult res = g.next.SyncActions(session, info);
+    XrResult res = tilt::syncActions(session, info, g.next.SyncActions);
     if (XR_SUCCEEDED(res)) {
         ptt::onSync(session, info, res);
         tilt::onSync(session);
@@ -1316,6 +1322,7 @@ XrResult XRAPI_CALL hook_xrGetInstanceProcAddr(XrInstance instance, const char* 
     BITXR_HOOK(DestroyActionSet)
     BITXR_HOOK(SuggestInteractionProfileBindings)
     BITXR_HOOK(SyncActions)
+    BITXR_HOOK(AttachSessionActionSets)
     BITXR_HOOK(CreateActionSpace)
     BITXR_HOOK(DestroySpace)
     BITXR_HOOK(GetActionStateFloat)
@@ -1400,6 +1407,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     BITXR_NEXT(DestroyActionSet)
     BITXR_NEXT(SuggestInteractionProfileBindings)
     BITXR_NEXT(SyncActions)
+    BITXR_NEXT(AttachSessionActionSets)
     BITXR_NEXT(CreateActionSpace)
     BITXR_NEXT(DestroySpace)
     BITXR_NEXT(GetActionStateFloat)

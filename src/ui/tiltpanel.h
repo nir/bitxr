@@ -1,6 +1,7 @@
 // The headset setup's panels for controller tilt ([tilt]): one for each controller, side by
 // side, with a square and a cross in it that shows the thumbstick position DCS would get;
-// below them the range, Reset and Done. Where things are (pixels of the picture), and drawing it.
+// a button that switches between its tilt and its real thumbstick;
+// below them, on a bar, the sliders, Reset and Done. Where things are (pixels of the picture), and drawing it.
 #pragma once
 
 #include <windows.h>
@@ -13,26 +14,58 @@
 
 namespace bitxr::tiltpanel {
 
-constexpr int kW = 1500, kH = 960;
-constexpr int kPanelW = 710, kPanelH = 800;  // each controller's panel; between them the scene shows
+constexpr int kW = 1500, kH = 1360;
+constexpr int kPanelW = 710, kPanelH = 890;  // each controller's panel; between them the scene shows
 constexpr int kSquare = 480, kSquareY = 100;
 
-enum { kNone = -1, kLess, kMore, kReset, kDone };
+// The sliders, for both controllers.
+struct Slider {
+    const wchar_t* name;
+    float lo, hi, step;
+    const wchar_t* unit;
+};
+constexpr int kSliders = 3;
+constexpr Slider kSlider[kSliders] = {
+    {L"Tilt range", 5, 90, 1, L"\u00B0"}, {L"Dampening", 0, 200, 10, L" ms"}, {L"Dead zone", 0, 50, 1, L"%"}};
+constexpr int kRowY = 936, kRowH = 94, kTrackX0 = 560, kTrackX1 = 1010;
+
+// What can be pointed at. A slider's track, its - and its +: kTrack + k, kLess + k, kMore + k.
+// kMode + hand: tilt or thumbstick.
+// kBar: the bar itself, where a pull of the trigger does nothing.
+enum { kNone = -1, kTrack = 0, kLess = kSliders, kMore = 2 * kSliders, kReset = 3 * kSliders, kDone, kMode, kBar = kMode + 2 };
 
 inline RECT rectOf(int id) {
-    if (id == kLess) return {360, 848, 440, 932};
-    if (id == kMore) return {600, 848, 680, 932};
-    if (id == kReset) return {810, 848, 1040, 932};
-    if (id == kDone) return {1070, 848, 1300, 932};
+    if (id >= kTrack && id < kLess) {
+        const int y = kRowY + (id - kTrack) * kRowH;
+        return {kTrackX0 - 24, y, kTrackX1 + 24, y + 76};
+    }
+    if (id >= kLess && id < kReset) {
+        const int y = kRowY + (id - kLess) % kSliders * kRowH, x = id < kMore ? 450 : 1050;
+        return {x, y + 4, x + 74, y + 72};
+    }
+    if (id == kReset) return {490, 1236, 730, 1324};
+    if (id == kDone) return {770, 1236, 1010, 1324};
+    if (id == kMode || id == kMode + 1) {
+        const int mx = (id == kMode ? 0 : kW - kPanelW) + kPanelW / 2;
+        return {mx - 240, 660, mx + 240, 736};
+    }
+    if (id == kBar) return {180, 916, kW - 180, 1346};
     return {0, 0, 0, 0};
 }
 
 inline int hit(float x, float y) {
-    for (int id = 0; id <= kDone; id++) {
+    for (int id = 0; id <= kBar; id++) {  // the bar last: the others are on it
         const RECT r = rectOf(id);
         if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return id;
     }
     return kNone;
+}
+
+// The slider's value where x is on its track, in its steps.
+inline float valueAt(int k, float x) {
+    const Slider& s = kSlider[k];
+    const float t = std::clamp((x - kTrackX0) / float(kTrackX1 - kTrackX0), 0.0f, 1.0f);
+    return std::clamp(std::round((s.lo + t * (s.hi - s.lo)) / s.step) * s.step, s.lo, s.hi);
 }
 
 // What the panels show; drawn again when it changes.
@@ -41,9 +74,10 @@ struct State {
         bool tracked;
         float x, y;  // the thumbstick position: right and forward are +, -1 to 1
         bool justSet;  // its centre, a moment ago
+        bool useStick;  // the real thumbstick, not the tilt
     } hand[2];
-    float range;
-    int over;  // the control pointed at
+    float value[kSliders];
+    int over;  // the control pointed at, or held
 };
 
 // The picture, RGBA, kW x kH; alpha 0 outside the panels.
@@ -67,7 +101,7 @@ inline void draw(const State& st, std::vector<uint32_t>& out) {
     SetBkMode(dc, TRANSPARENT);
     // Outside is a hair off the panels' colour, so that smoothing leaves no coloured rim.
     const COLORREF kOutside = RGB(24, 24, 23), kBack = RGB(24, 24, 24), kText = RGB(228, 224, 204),
-                   kMuted = RGB(160, 158, 146), kField = RGB(44, 44, 44), kRail = RGB(92, 92, 92), kButton = RGB(56, 56, 56),
+                   kMuted = RGB(160, 158, 146), kField = RGB(44, 44, 44), kRail = RGB(110, 110, 110), kButton = RGB(56, 56, 56),
                    kOver = RGB(92, 92, 92), kOn = RGB(56, 132, 84), kOnOver = RGB(76, 166, 108), kCross = RGB(255, 255, 255);
     auto box = [&](const RECT& r, COLORREF c, int round) {
         HBRUSH b = CreateSolidBrush(c);
@@ -76,10 +110,10 @@ inline void draw(const State& st, std::vector<uint32_t>& out) {
         SelectObject(dc, ob), SelectObject(dc, op);
         DeleteObject(b);
     };
-    auto text = [&](const wchar_t* t, RECT r, HFONT f, COLORREF c) {
+    auto text = [&](const wchar_t* t, RECT r, HFONT f, COLORREF c, UINT align = DT_CENTER) {
         SelectObject(dc, f);
         SetTextColor(dc, c);
-        DrawTextW(dc, t, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(dc, t, -1, &r, align | DT_VCENTER | DT_SINGLELINE);
     };
     box({0, 0, kW, kH}, kOutside, 0);
     wchar_t w[120];
@@ -100,23 +134,39 @@ inline void draw(const State& st, std::vector<uint32_t>& out) {
             swprintf_s(w, L"Not tracked");
         }
         text(w, {x0, 596, x0 + kPanelW, 650}, tiny, kText);
+        const RECT m = rectOf(kMode + h);
+        box(m, st.over == kMode + h ? kOver : kButton, 20);
+        const RECT halves[2] = {{m.left, m.top, mx, m.bottom}, {mx, m.top, m.right, m.bottom}};
+        box(halves[!s.useStick], st.over == kMode + h ? kOnOver : kOn, 20);
+        text(L"Tilt", halves[1], mid, s.useStick ? kMuted : RGB(255, 255, 255));
+        text(L"Thumbstick", halves[0], mid, s.useStick ? RGB(255, 255, 255) : kMuted);
         if (s.justSet) {
-            text(L"Centre set", {x0, 668, x0 + kPanelW, 770}, big, kText);
+            text(L"Centre set", {x0, 754, x0 + kPanelW, 850}, big, kText);
         } else {
-            text(L"Hold it as you would in flight, then", {x0, 672, x0 + kPanelW, 718}, tiny, kMuted);
-            text(L"pull its trigger to set the centre.", {x0, 718, x0 + kPanelW, 764}, tiny, kMuted);
+            text(s.useStick ? L"If the cross moves by itself, raise the" : L"Hold it as you would in flight, then", {x0, 756, x0 + kPanelW, 802}, tiny, kMuted);
+            text(s.useStick ? L"dampening and the dead zone below." : L"pull its trigger to set the centre.", {x0, 802, x0 + kPanelW, 848}, tiny, kMuted);
         }
     }
-    box({180, 826, kW - 180, 954}, kBack, 28);
-    text(L"Range", {200, 848, 350, 932}, mid, kText);
-    swprintf_s(w, L"%.0f\u00B0", st.range);
-    text(w, {440, 848, 600, 932}, big, kText);
+    box(rectOf(kBar), kBack, 28);
     auto button = [&](int id, const wchar_t* t, bool on) {
         const RECT r = rectOf(id);
         box(r, on ? (st.over == id ? kOnOver : kOn) : (st.over == id ? kOver : kButton), 20);
         text(t, r, mid, on ? RGB(255, 255, 255) : kText);
     };
-    button(kLess, L"\u2212", false), button(kMore, L"+", false);
+    for (int k = 0; k < kSliders; k++) {
+        const Slider& s = kSlider[k];
+        const int y = kRowY + k * kRowH, cy = y + 38;
+        const float v = std::clamp(st.value[k], s.lo, s.hi);
+        text(s.name, {216, y, 440, y + 76}, mid, kText, DT_LEFT);
+        button(kLess + k, L"\u2212", false), button(kMore + k, L"+", false);
+        const int tx = kTrackX0 + (int)std::lround((v - s.lo) / (s.hi - s.lo) * (kTrackX1 - kTrackX0));
+        box({kTrackX0, cy - 6, kTrackX1, cy + 6}, RGB(70, 70, 70), 12);
+        box({kTrackX0, cy - 6, tx, cy + 6}, kOn, 12);
+        box({tx - 20, cy - 26, tx + 20, cy + 26}, st.over == kTrack + k ? RGB(255, 255, 255) : kText, 40);
+        if (v <= 0) swprintf_s(w, L"Off");
+        else swprintf_s(w, L"%.0f%s", v, s.unit);
+        text(w, {1130, y, kW - 206, y + 76}, mid, kText, DT_RIGHT);
+    }
     button(kReset, L"Reset", false), button(kDone, L"Done", true);
 
     GdiFlush();

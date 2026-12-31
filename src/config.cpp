@@ -279,15 +279,23 @@ Config loadConfig() {
     for (int i = kKeysInApp; i < kKeyActions; i++)
         for (int j = 0; j < kKeysInApp; j++)
             if (cfg.hotkeys[i] == cfg.hotkeys[j]) cfg.hotkeys[i] = {};
-    cfg.tilt.on[0] = readString(file, L"left", "0", L"tilt") != "0";
-    cfg.tilt.on[1] = readString(file, L"right", "0", L"tilt") != "0";
+    for (int h = 0; h < 2; h++) {
+        const std::string v = lower(trim(readString(file, h ? L"right" : L"left", "0", L"tilt")));
+        cfg.tilt.on[h] = v != "0";
+        cfg.tilt.useStick[h] = v != "tilt" && v != "1";
+    }
     auto tiltDeg = [&](const wchar_t* key, const char* def, float lo, float hi) {
         return std::clamp((float)atof(readString(file, key, def, L"tilt").c_str()), lo, hi);
     };
     cfg.tilt.rangeDeg = tiltDeg(L"range_deg", "30", 5, 90);
-    cfg.tilt.centerForwardDeg[0] = tiltDeg(L"left_center_forward_deg", "0", -90, 90);
+    cfg.tilt.deadZonePct = tiltDeg(L"dead_zone_percent", "0", 0, 50);
+    cfg.tilt.freezeButton[0] = readString(file, L"left_freeze_button", "thumbrest_touch", L"tilt");
+    cfg.tilt.freezeButton[1] = readString(file, L"right_freeze_button", "thumbrest_touch", L"tilt");
+    cfg.tilt.freezeMs = tiltDeg(L"freeze_ms", "500", 0, 5000);
+    cfg.tilt.dampeningMs = tiltDeg(L"dampening_ms", "80", 0, 200);
+    cfg.tilt.centerForwardDeg[0] = tiltDeg(L"left_center_forward_deg", "10", -90, 90);
     cfg.tilt.centerRightDeg[0] = tiltDeg(L"left_center_right_deg", "0", -90, 90);
-    cfg.tilt.centerForwardDeg[1] = tiltDeg(L"right_center_forward_deg", "0", -90, 90);
+    cfg.tilt.centerForwardDeg[1] = tiltDeg(L"right_center_forward_deg", "10", -90, 90);
     cfg.tilt.centerRightDeg[1] = tiltDeg(L"right_center_right_deg", "0", -90, 90);
     const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
     cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";

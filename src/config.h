@@ -13,10 +13,16 @@ enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4, k4x2, k2x4 };
 
 // [tilt], for tilt.h.
 struct TiltSettings {
-    bool on[2] = {};             // left, right
+    bool on[2] = {};             // left, right: BitXR has a hand in it, from the first VR setup on
     float rangeDeg = 30;         // this far from the centre is the thumbstick's end
+    bool useStick[2] = {true, true};  // the real thumbstick, steadied; false: the tilt
+    // For each controller: a short touch of this holds it centred, the next lets go.
+    std::string freezeButton[2] = {"thumbrest_touch", "thumbrest_touch"};  // tilt_buttons.h; read when the app sets up its controllers
+    float freezeMs = 500;        // it moves to the centre in this time
+    float dampeningMs = 80;      // how slowly the position follows the hand, against a shaky wrist
+    float deadZonePct = 0;       // this much of the way from the centre counts as centred, on each axis
     // The centre, for each controller: this far forward and to the right from upright.
-    float centerForwardDeg[2] = {}, centerRightDeg[2] = {};
+    float centerForwardDeg[2] = {10, 10}, centerRightDeg[2] = {};
 };
 
 struct Config {

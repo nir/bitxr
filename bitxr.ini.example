@@ -258,17 +258,39 @@ auto_retry_sec=60
 ; DCS doesn't get the real thumbstick; pressing it in still works. Live: save this file
 ; while DCS runs.
 [tilt]
-; 1 = on for that controller.
+; What DCS gets as each controller's thumbstick: tilt = its tilt; thumbstick = its real
+; thumbstick, with the dampening and dead zone below, for one that drifts or stutters.
+; 0 = BitXR leaves it alone, until the first headset setup on BitXR's Thumbstick page.
 left=0
 right=0
 ; How many degrees of tilt are the thumbstick's full way. 5 to 90.
 range_deg=30
+; With tilt, a short touch of a controller's freeze button moves the stick to its centre and holds it
+; there, so you can use that hand in the cockpit; DCS then sees no thumbstick at all, so real
+; rudders work. The next short touch lets go, and the way
+; you hold the controller then is its new centre, until DCS closes. Resting on the button
+; does nothing. The buttons: thumbrest_touch (the flat spot beside the thumbstick),
+; thumbstick_touch, thumbstick_press, trigger_touch, trigger_press or grip_press; left also
+; x_touch, x_press, y_touch, y_press or menu_press; right also a_touch, a_press, b_touch or
+; b_press. The headset setup picks another for a controller that doesn't have the one set
+; here. DCS gets the button too. A change works from DCS's next start.
+left_freeze_button=thumbrest_touch
+right_freeze_button=thumbrest_touch
+; It moves to the centre in this many milliseconds. 0 = at once.
+freeze_ms=500
+; Evens out a shaky wrist. The time, in milliseconds, in which the position covers about
+; two thirds of the way to where your hand is: more is steadier, and slower. 0 to 200,
+; 0 = off.
+dampening_ms=80
+; This much of the way from the centre counts as centred, on each axis, in percent; beyond it
+; the position grows from 0 again. 0 to 50, 0 = off.
+dead_zone_percent=0
 ; The position that counts as centred, for each controller, in degrees from holding the
-; handle upright: leaning forward (minus: back) and to the right (minus: left). -90 to 90.
-; BitXR's Thumbstick page can set these in the headset.
-left_center_forward_deg=0
+; handle upright: leaning forward (minus: back) and to the right (minus: left), as seen
+; along the way the controller points. -90 to 90.
+left_center_forward_deg=10
 left_center_right_deg=0
-right_center_forward_deg=0
+right_center_forward_deg=10
 right_center_right_deg=0
 
 ; -------------------------------------------------------------- push-to-talk

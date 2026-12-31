@@ -31,6 +31,7 @@
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 
+#include "../tilt_buttons.h"
 #include "../config.h"
 #include "../log.h"
 #include "../dcs_binding.h"
@@ -718,10 +719,16 @@ void writeIni(App& a) {
         writeKey(L"pacing", L"max_wait_auto", c.pacingMaxWaitAuto ? "1" : "0");
     for (int i = 0; i < kKeyActions; i++)
         if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
-    if (c.tilt.on[0] != disk.tilt.on[0]) writeKey(L"tilt", L"left", c.tilt.on[0] ? "1" : "0");
-    if (c.tilt.on[1] != disk.tilt.on[1]) writeKey(L"tilt", L"right", c.tilt.on[1] ? "1" : "0");
+    if (c.tilt.dampeningMs != disk.tilt.dampeningMs)
+        writeKey(L"tilt", L"dampening_ms", fmt("%.0f", c.tilt.dampeningMs));
+    if (c.tilt.deadZonePct != disk.tilt.deadZonePct)
+        writeKey(L"tilt", L"dead_zone_percent", fmt("%.0f", c.tilt.deadZonePct));
     if (c.tilt.rangeDeg != disk.tilt.rangeDeg) writeKey(L"tilt", L"range_deg", fmt("%.0f", c.tilt.rangeDeg));
     for (int h = 0; h < 2; h++) {
+        if (c.tilt.on[h] != disk.tilt.on[h] || c.tilt.useStick[h] != disk.tilt.useStick[h])
+            writeKey(L"tilt", h ? L"right" : L"left", !c.tilt.on[h] ? "0" : c.tilt.useStick[h] ? "thumbstick" : "tilt");
+        if (c.tilt.freezeButton[h] != disk.tilt.freezeButton[h])
+            writeKey(L"tilt", h ? L"right_freeze_button" : L"left_freeze_button", c.tilt.freezeButton[h].c_str());
         if (c.tilt.centerForwardDeg[h] != disk.tilt.centerForwardDeg[h])
             writeKey(L"tilt", h ? L"right_center_forward_deg" : L"left_center_forward_deg", fmt("%.0f", c.tilt.centerForwardDeg[h]));
         if (c.tilt.centerRightDeg[h] != disk.tilt.centerRightDeg[h])
@@ -1734,9 +1741,9 @@ void pollPtt(App& a) {
     }
 }
 
-// A keyboard key, as a dropdown of `names`. Returns true when another was picked.
-template <size_t N, typename Key>
-bool keyPicker(const char* id, std::string& key, const Key (&names)[N], ImVec2 at, float width, bool enabled) {
+// A keyboard key or other choice, as a dropdown of `names`. Returns true when another was picked.
+template <typename List>
+bool keyPicker(const char* id, std::string& key, const List& names, ImVec2 at, float width, bool enabled) {
     bool changed = false;
     ImGui::SetCursorScreenPos(at);
     ImGui::SetNextItemWidth(width);
@@ -1751,7 +1758,7 @@ bool keyPicker(const char* id, std::string& key, const Key (&names)[N], ImVec2 a
         ImGui::GetWindowDrawList()->AddPolyline(v, 3, enabled ? kInkSoft : kGreyText, 0, S(1.6f));
     }
     if (open) {
-        for (const Key& k : names) {
+        for (const auto& k : names) {
             const bool current = key == k.name;
             if (ImGui::Selectable(k.name, current) && !current) {
                 key = k.name;
@@ -1985,6 +1992,27 @@ void pageKeys(App& a, float width) {
 }
 
 // ---------------------------------------------------------------- thumbstick
+// A switch between two named things, the chosen one lit. True when clicked, anywhere on it.
+bool choice(const char* id, const char* left, const char* right, bool rightOn, ImVec2 p, float w, bool enabled) {
+    const float h = ImGui::GetFrameHeight(), mid = p.x + w * 0.5f;
+    ImGui::SetCursorScreenPos(p);
+    const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h)) && enabled;
+    const bool hover = enabled && ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hover ? mix(kGrey, kInkSoft, 0.15f) : kGrey, S(kCtrlR));
+    if (enabled)
+        dl->AddRectFilled(ImVec2(rightOn ? mid : p.x, p.y), ImVec2(rightOn ? p.x + w : mid, p.y + h), hover ? mix(kPine, kInk, 0.2f) : kPine, S(kCtrlR));
+    for (int i = 0; i < 2; i++) {
+        const bool lit = enabled && (i == 1) == rightOn;
+        const char* t = i ? right : left;
+        ImGui::PushFont(lit ? g_bodyBold : g_body);
+        const ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2((i ? mid : p.x) + (w * 0.5f - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), lit ? kPineText : enabled ? kInkSoft : kGreyText, t);
+        ImGui::PopFont();
+    }
+    return clicked;
+}
+
 // [tilt]: a controller's tilt goes to DCS as its thumbstick (../tilt.h).
 void pageThumb(App& a, float width) {
     Config& c = a.cfg;
@@ -1994,30 +2022,34 @@ void pageThumb(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Thumbstick");
     ImGui::PopFont();
-    softText("Tilt a VR controller to move an axis in DCS, such as the rudder. DCS gets the tilt as if you had moved "
-             "that controller's thumbstick.");
-    softText("In the DCS controls, assign the axis to that controller's joystick: X is left and right, Y is forward and "
-             "back.");
-    softText("While this is on, DCS doesn't get the thumbstick's own movement. Pressing the thumbstick in still works. "
-             "This is experimental.");
+    softText("Physical rudder pedals are the best way to control an aircraft rudder. In their absence, BitXR lets you use "
+             "a VR controller instead: rotate your wrist, and the rudder follows. This gives you much better precision and "
+             "control than the controller's small thumbstick. If you prefer the thumbstick, BitXR can also steady an old "
+             "one that stutters.");
+    softText("In the DCS controls, assign the rudder to \"Left: Joystick X\" or \"Right: Joystick X\". Tilting also works "
+             "well for moving a cursor on a cockpit display: use Joystick X and Y. Tilting may take a bit of time to "
+             "master, so give it some practice, and soon you'll fly with a precision the thumbstick can't give you.");
     divider(inner);
-    if (switchRow("##tiltleft", "Left controller", "Use its tilt instead of the left thumbstick.", c.tilt.on[0], inner, layerOn)) {
-        c.tilt.on[0] = !c.tilt.on[0];
-        writeIni(a);
-    }
-    if (switchRow("##tiltright", "Right controller", "Use its tilt instead of the right thumbstick.", c.tilt.on[1], inner,
-                  layerOn)) {
-        c.tilt.on[1] = !c.tilt.on[1];
+    // Read again once a second: the VR setup may just have found the controllers.
+    static tilt::Found found;
+    static double readAt = -10;
+    if (now() - readAt > 1) readAt = now(), found = tilt::readFound();
+    if (found.seen && !(c.tilt.on[0] && c.tilt.on[1])) {  // set up: from now on each is a thumbstick or a tilt
+        c.tilt.on[0] = c.tilt.on[1] = true;
         writeIni(a);
     }
     {
         const bool setup = vrsetup::running(vrsetup::Mode::kTilt);
-        const char* label = setup ? "Click to close VR setup" : "Click to set up in VR";
+        const char* label = setup ? "Close VR setup" : "Set up in VR";
         const std::string st = vrsetup::status();
-        std::string note = "Set the centre to the way you hold each controller, and see how far you tilt it.";
-        if (a.dcs && !setup) note = "Close DCS to set the centre in the headset.";
+        std::string note = found.seen ? "Set the centre again, or adjust the tilt range, dampening and dead zone."
+                                      : "Start here, with both controllers on. Hold each one as you would in flight and pull its "
+                                        "trigger: that is its centre. The settings below unlock after this.";
+        if (a.dcs && !setup) note = found.seen ? "Close DCS to open the setup."
+                                               : "Start here. Close DCS first, then set up your controllers in the headset. The "
+                                                 "settings below unlock after this.";
         else if (setup && st == "The setup is showing in the headset.")
-            note = "Hold a controller as you would in flight and pull its trigger to set its centre. Then press Done.";
+            note = "Hold a controller as you would in flight and pull its trigger to set its centre. Press Done when it feels right.";
         else if (!vrsetup::running(vrsetup::Mode::kView) && !st.empty() && st != "Closed." && st != "Done.") note = st;
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::BeginGroup();
@@ -2037,12 +2069,55 @@ void pageThumb(App& a, float width) {
         ImGui::SetCursorScreenPos(ImVec2(end.x, std::max(end.y, p.y + S(44))));
         ImGui::Dummy(ImVec2(0, S(4)));
     }
-    float range = c.tilt.rangeDeg;
-    if (sliderRow(a, "Range", nullptr, "##tiltrange", &range, 5, 90, "%.0f\xC2\xB0", inner, layerOn)) {
-        c.tilt.rangeDeg = std::round(range);
-        a.pending = true;
+    const bool usable = layerOn && found.seen;
+    leadText(inner, "Freeze button:", "Need your hand for a switch or a knob? Tap the freeze button. The stick returns to its "
+                                      "centre and stays there. Tap again to carry on: however you hold the controller at that "
+                                      "moment is the new centre.");
+    softText("Only a quick tap counts, so you can rest a finger on the button. DCS sees it too, so pick one you don't use "
+             "there. The thumb rest, the flat spot beside the thumbstick, is ideal. A new choice takes effect the next time "
+             "DCS starts.");
+    for (int h = 0; h < 2; h++) {
+        ImGui::PushID(h);
+        divider(inner);
+        const ImVec2 top = ImGui::GetCursorScreenPos();
+        ImGui::PushFont(usable ? g_bodyBold : g_body);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(usable ? kInk : kInkSoft));
+        ImGui::TextUnformatted(h ? "Right controller" : "Left controller");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::PushTextWrapPos(top.x + inner - S(230 + 24) - ImGui::GetWindowPos().x);
+        softText(c.tilt.useStick[h] ? "Its real thumbstick, with dampening and dead zone."
+                                    : "Tilt it to move its thumbstick in DCS.");
+        ImGui::PopTextWrapPos();
+        const ImVec2 below = ImGui::GetCursorScreenPos();
+        if (choice("##source", "Thumbstick", "Tilt", !c.tilt.useStick[h], ImVec2(top.x + inner - S(230), top.y), S(230), usable)) {
+            c.tilt.useStick[h] = !c.tilt.useStick[h];
+            writeIni(a);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(below.x, std::max(below.y, top.y + S(42)) + S(4)));
+        const bool freezes = usable && !c.tilt.useStick[h];
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushFont(usable ? g_bodyBold : g_body);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(usable ? kInk : kInkSoft));
+        ImGui::TextUnformatted("Freeze button");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        const tilt::Button& chosen = tilt::buttonOf(h, c.tilt.freezeButton[h]);
+        std::vector<tilt::Button> list;
+        for (int i = 0; i < tilt::kButtonCount; i++)
+            if (&tilt::kButtons[i] == &chosen || found.buttons[h] >> i & 1) list.push_back(tilt::kButtons[i]);
+        const float kw = S(230);
+        std::string name = chosen.name;
+        if (keyPicker("##button", name, list, ImVec2(p.x + inner - kw, p.y), kw, freezes)) {
+            for (const tilt::Button& b : list)
+                if (name == b.name) c.tilt.freezeButton[h] = b.id;
+            writeIni(a);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(42))));
+        ImGui::Dummy(ImVec2(0, 0));
+        ImGui::PopID();
     }
-    softText("How far you tilt a controller for the thumbstick's full travel. Smaller is more sensitive.");
     endCard(card);
     layerNotice(a);
 }
