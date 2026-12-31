@@ -61,7 +61,7 @@ public:
     bool onEnd();
     void onStatus(const Status& st);
     // The panel to submit with this frame, or null.
-    const XrCompositionLayerBaseHeader* layer(XrSession session, ID3D11DeviceContext* imm);
+    const XrCompositionLayerBaseHeader* layer(XrSession session, const QuadGpu& gpu);
     // The runtime refused a frame that had the panel: no panel in this session.
     void refused(XrResult res) { m_quad.refused(res); }
     void sessionOver();  // before xrDestroySession

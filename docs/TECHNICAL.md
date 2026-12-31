@@ -142,7 +142,7 @@ water).
 the headset. That overlay is the only time BitXR writes to DCS's images, and
 its own draws never use VRS.
 
-Apps whose exe name or OpenXR application name don't match `apps` see the layer
+Games whose exe name or OpenXR application name isn't in `[games]` see the layer
 as a pure passthrough (it doesn't even hook their calls).
 
 ## Building
@@ -337,13 +337,13 @@ instance. See [bitxr.ini.example](../bitxr.ini.example). Push-to-talk has its ow
 installs keep. With `BITXR_CONFIG` set, it is that path plus `.ptt`.
 
 The inis are also reloaded live: save one while flying and every key except
-`apps` takes effect on the next frame (`vrs=0` vs `vrs=1` for A/B comparison).
+those in `[games]` takes effect on the next frame (`vrs=0` vs `vrs=1` for A/B comparison).
 A background thread waits on Windows folder-change notifications, so there is
 no polling; the render thread checks one atomic counter per frame.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `apps` | `DCS` | Comma-separated substrings matched against exe and app name. `*` = all. |
+| `[games]` | `dcs=all` | A line per game: part of the exe or app name (`*` = any other game) = the features it gets, by the settings app's page names, such as `some_game=field of view, overlay`. Geometry and effects only ever run in DCS. Replaces `apps`, whose names carry over with `all`. |
 | `stats_interval_sec` | `0` | Seconds between stats lines in the log; 0 = off. |
 | `vrs` | `1` | Foveated VRS on the main eye passes. |
 | `vrs_require_depth` | `1` | Only passes with a depth buffer get VRS. |

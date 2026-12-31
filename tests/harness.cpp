@@ -38,6 +38,8 @@
 #include "../src/pacing_shared.h"
 #include "../src/dcs_binding.h"
 #include "../src/ptt_shared.h"
+#include "../src/ui/tiltpanel.h"
+#include "../src/tilt_buttons.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -301,13 +303,26 @@ XrResult XRAPI_CALL rt_SuggestInteractionProfileBindings(XrInstance, const XrInt
         g_fakeBindings.push_back({s->suggestedBindings[i].action, s->suggestedBindings[i].binding});
     return XR_SUCCESS;
 }
+std::vector<XrActionSet> g_attached;
+XrResult XRAPI_CALL rt_CreateActionSet(XrInstance, const XrActionSetCreateInfo*, XrActionSet* s) {
+    *s = (XrActionSet)(uintptr_t)0xB17;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_AttachSessionActionSets(XrSession, const XrSessionActionSetsAttachInfo* i) {
+    g_attached.assign(i->actionSets, i->actionSets + i->countActionSets);
+    return XR_SUCCESS;
+}
 XrResult XRAPI_CALL rt_SyncActions(XrSession, const XrActionsSyncInfo* i) {
+    for (uint32_t k = 0; k < i->countActiveActionSets && !g_attached.empty(); k++)
+        if (std::find(g_attached.begin(), g_attached.end(), i->activeActionSets[k].actionSet) == g_attached.end())
+            return XR_ERROR_ACTIONSET_NOT_ATTACHED;
     g_lastSyncSets = i->countActiveActionSets;
     return g_focused ? XR_SUCCESS : XR_SESSION_NOT_FOCUSED;
 }
 XrResult XRAPI_CALL rt_GetCurrentInteractionProfile(XrSession, XrPath, XrInteractionProfileState* st) {
     return rt_StringToPath(XR_NULL_HANDLE, "/interaction_profiles/oculus/touch_controller", &st->interactionProfile);
 }
+XrVector2f g_thumb[2] = {};  // the real thumbsticks
 bool fakeDown(const XrActionStateGetInfo* i) {
     for (auto& [a, p] : g_fakeBindings)
         if (a == i->action && (!i->subactionPath || g_paths[p].rfind(g_paths[i->subactionPath] + "/", 0) == 0) &&
@@ -325,6 +340,50 @@ XrResult XRAPI_CALL rt_GetActionStateFloat(XrSession, const XrActionStateGetInfo
     if (((FakeAction*)i->action)->type != XR_ACTION_TYPE_FLOAT_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
     st->isActive = g_focused;
     st->currentState = g_focused && fakeDown(i) ? 1.0f : 0.0f;
+    for (auto& [act, p] : g_fakeBindings) {  // the real thumbsticks
+        const std::string& in = g_paths[p];
+        const size_t at = in.find("/input/thumbstick/");
+        if (act != i->action || at == std::string::npos || in.substr(0, at) != g_paths[i->subactionPath]) continue;
+        const XrVector2f& t = g_thumb[in.rfind("/user/hand/right", 0) == 0];
+        if (in.ends_with("/x")) st->currentState = t.x;
+        if (in.ends_with("/y")) st->currentState = t.y;
+    }
+    return XR_SUCCESS;
+}
+
+// BITXR_HARNESS_TILT: controllers that lean, for [tilt]. "stick": switched by touching the thumbstick.
+XrQuaternionf quatMul(const XrQuaternionf& a, const XrQuaternionf& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+XrQuaternionf quatAbout(char axis, float deg) {
+    const float s = std::sin(deg / 114.59156f), c = std::cos(deg / 114.59156f);
+    return {axis == 'x' ? s : 0, axis == 'y' ? s : 0, axis == 'z' ? s : 0, c};
+}
+struct FakeSpace {
+    int hand;
+    XrQuaternionf offset;
+};
+std::vector<FakeSpace*> g_actionSpaces;
+XrQuaternionf g_grip[2] = {{0, 0, 0, 1}, {0, 0, 0, 1}};  // where the grip poses point
+bool g_tracked = true;
+XrResult XRAPI_CALL rt_CreateActionSpace(XrSession, const XrActionSpaceCreateInfo* i, XrSpace* s) {
+    g_spaces++;
+    g_actionSpaces.push_back(new FakeSpace{g_paths[i->subactionPath] == "/user/hand/right", i->poseInActionSpace.orientation});
+    *s = (XrSpace)g_actionSpaces.back();
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_LocateSpace(XrSpace s, XrSpace, XrTime, XrSpaceLocation* l) {
+    if (std::find(g_actionSpaces.begin(), g_actionSpaces.end(), (FakeSpace*)s) == g_actionSpaces.end()) return XR_ERROR_HANDLE_INVALID;
+    const auto* f = (FakeSpace*)s;
+    l->locationFlags = g_tracked ? XR_SPACE_LOCATION_ORIENTATION_VALID_BIT : 0;
+    l->pose.orientation = quatMul(g_grip[f->hand], f->offset);
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL rt_GetActionStateVector2f(XrSession, const XrActionStateGetInfo* i, XrActionStateVector2f* st) {
+    if (((FakeAction*)i->action)->type != XR_ACTION_TYPE_VECTOR2F_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
+    st->isActive = g_focused;
+    st->currentState = g_thumb[g_paths[i->subactionPath] == "/user/hand/right"];
     return XR_SUCCESS;
 }
 
@@ -341,7 +400,8 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(EnumerateSwapchainFormats) RT(CreateReferenceSpace) RT(DestroySpace)
     RT(StringToPath) RT(PathToString) RT(CreateAction) RT(DestroyAction) RT(DestroyActionSet)
     RT(SuggestInteractionProfileBindings) RT(SyncActions) RT(GetCurrentInteractionProfile)
-    RT(GetActionStateBoolean) RT(GetActionStateFloat)
+    RT(GetActionStateBoolean) RT(GetActionStateFloat) RT(GetActionStateVector2f)
+    RT(CreateActionSpace) RT(LocateSpace) RT(CreateActionSet) RT(AttachSessionActionSets)
     if (getenv("BITXR_HARNESS_PANEL")) { RT(ConvertTimeToWin32PerformanceCounterKHR) }
 #undef RT
     *fn = nullptr;
@@ -479,8 +539,8 @@ int main(int argc, char** argv) {
     const std::string dcsDir = outDir + "\\dcs";  // its log and bindings
     SetEnvironmentVariableA("BITXR_DCS_DIR", dcsDir.c_str());
     // BITXR_HARNESS_PANEL: the stats panel, switched on and off live.
-    if (getenv("BITXR_HARNESS_PANEL") || getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
-        writeIni(0);
+    if (getenv("BITXR_HARNESS_PANEL") || getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TILT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
+        writeIni(0, 0, false, getenv("BITXR_HARNESS_TILT") ? (std::string("[tilt]\nleft=1\nright=1\nright_switch_button=a_press\n") + (*getenv("BITXR_HARNESS_TILT") == 's' ? "left_switch_button=thumbstick_touch\n" : "")).c_str() : "");
         SetEnvironmentVariableA("BITXR_CONFIG", timingIni.c_str());
     }
     printf("mode: %s\n", doubleWide ? "one double-wide swapchain" : "one swapchain per eye");
@@ -517,7 +577,8 @@ int main(int argc, char** argv) {
     lci.nextInfo = &next;
 
     XrInstanceCreateInfo ici{XR_TYPE_INSTANCE_CREATE_INFO};
-    strcpy_s(ici.applicationInfo.applicationName, "DCS World");
+    const char* appName = getenv("BITXR_HARNESS_APP");  // a game other than DCS, for [games]
+    strcpy_s(ici.applicationInfo.applicationName, appName ? appName : "DCS World");
     strcpy_s(ici.applicationInfo.engineName, "DCS");
     ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
     XrInstance instance;
@@ -2200,6 +2261,464 @@ int main(int argc, char** argv) {
             printf("ptt: %u events\n", sh->eventCount);
 #undef EXPECT
         }
+    }
+
+    if (getenv("BITXR_HARNESS_TILT")) {
+#define GET(f)                 \
+    PFN_xr##f xr##f = nullptr; \
+    gipa(instance, "xr" #f, (PFN_xrVoidFunction*)&xr##f);
+        GET(StringToPath) GET(CreateAction) GET(SuggestInteractionProfileBindings) GET(SyncActions) GET(CreateActionSpace)
+        GET(DestroySpace) GET(GetActionStateFloat) GET(GetActionStateVector2f) GET(WaitFrame) GET(AttachSessionActionSets)
+#undef GET
+        auto path = [&](const char* s) {
+            XrPath p;
+            xrStringToPath(instance, s, &p);
+            return p;
+        };
+        const XrPath hands[2] = {path("/user/hand/left"), path("/user/hand/right")};
+        auto action = [&](XrActionType type) {
+            XrActionCreateInfo ci{XR_TYPE_ACTION_CREATE_INFO};
+            ci.actionType = type;
+            ci.countSubactionPaths = 2;
+            ci.subactionPaths = hands;
+            XrAction a;
+            xrCreateAction((XrActionSet)(uintptr_t)0xAC5, &ci, &a);
+            return a;
+        };
+        const XrAction x = action(XR_ACTION_TYPE_FLOAT_INPUT), y = action(XR_ACTION_TYPE_FLOAT_INPUT), both = action(XR_ACTION_TYPE_VECTOR2F_INPUT),
+                       trigger = action(XR_ACTION_TYPE_FLOAT_INPUT), pose = action(XR_ACTION_TYPE_POSE_INPUT), click = action(XR_ACTION_TYPE_BOOLEAN_INPUT);
+        std::vector<XrActionSuggestedBinding> sb;
+        for (const std::string h : {"/user/hand/left/input/", "/user/hand/right/input/"})
+            for (auto& [a, in] : {std::pair{x, "thumbstick/x"}, {y, "thumbstick/y"}, {both, "thumbstick"}, {trigger, "trigger/value"}, {pose, "grip/pose"}, {click, "thumbstick/click"}})
+                sb.push_back({a, path((h + in).c_str())});
+        XrInteractionProfileSuggestedBinding ps{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        ps.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
+        ps.countSuggestedBindings = (uint32_t)sb.size();
+        ps.suggestedBindings = sb.data();
+        CHECK(XR_SUCCEEDED(xrSuggestInteractionProfileBindings(instance, &ps)), "suggest failed");
+        const bool byStick = *getenv("BITXR_HARNESS_TILT") == 's';
+        CHECK(g_fakeBindings.size() == sb.size() + (byStick ? 3 : 2), "tilt: %zu bindings, not the app's and the switch button's", g_fakeBindings.size());
+        const XrActionSet appSet = (XrActionSet)(uintptr_t)0xAC5;
+        XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO, nullptr, 1, &appSet};
+        CHECK(XR_SUCCEEDED(xrAttachSessionActionSets(session, &at)) && g_attached.size() == 2 && g_attached[0] == appSet,
+              "tilt: the thumb rest's set isn't attached with the app's");
+        XrSpace spaces[2];
+        for (int h = 0; h < 2; h++) {
+            XrActionSpaceCreateInfo ci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+            ci.action = pose;
+            ci.subactionPath = hands[h];
+            ci.poseInActionSpace.orientation = quatMul(quatAbout('x', 35), quatAbout('y', 20));  // the app's own, to be taken out
+            CHECK(XR_SUCCEEDED(xrCreateActionSpace(session, &ci, &spaces[h])), "no action space");
+        }
+        // Upright: the grip's -Z points up. Then rolled to the right around the way it points,
+        // tipped forward, and at last the arm swung to the right.
+        auto lean = [&](int h, float right, float forward, float swing = 0) {
+            g_grip[h] = quatMul(quatAbout('y', -swing), quatMul(quatAbout('x', -forward), quatMul(quatAbout('z', -right), quatAbout('x', 90))));
+        };
+        struct Got {
+            float x, y, vx, vy, trigger;
+            int active;  // how many of the thumbstick's three actions
+        };
+        auto read = [&](int h) {
+            XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
+            XrFrameState fs{XR_TYPE_FRAME_STATE};
+            xrWaitFrame(session, &wi, &fs);
+            XrActiveActionSet as{(XrActionSet)(uintptr_t)0xAC5};
+            XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO, nullptr, 1, &as};
+            CHECK(xrSyncActions(session, &si) == XR_SUCCESS && g_lastSyncSets == 2, "tilt: sync with %u sets", g_lastSyncSets);
+            Got g{};
+            auto one = [&](XrAction a) {
+                XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, a, hands[h]};
+                XrActionStateFloat st{XR_TYPE_ACTION_STATE_FLOAT};
+                CHECK(XR_SUCCEEDED(xrGetActionStateFloat(session, &gi, &st)), "no float state");
+                if (a != trigger) g.active += st.isActive;
+                return st.currentState;
+            };
+            g.x = one(x), g.y = one(y), g.trigger = one(trigger);
+            XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, both, hands[h]};
+            XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
+            CHECK(XR_SUCCEEDED(xrGetActionStateVector2f(session, &gi, &v)), "no vector state");
+            g.vx = v.currentState.x, g.vy = v.currentState.y, g.active += v.isActive;
+            return g;
+        };
+        auto expect = [&](const char* what, int h, float wx, float wy, bool active = true) {
+            const Got g = read(h);
+            printf("tilt: %-34s %s %.2f %.2f\n", what, h ? "right" : "left ", g.x, g.y);
+            CHECK(std::fabs(g.x - wx) < 0.02f && std::fabs(g.y - wy) < 0.02f, "tilt: %s: %.2f %.2f, not %.2f %.2f", what, g.x, g.y, wx, wy);
+            CHECK(std::fabs(g.vx - wx) < 0.02f && std::fabs(g.vy - wy) < 0.02f, "tilt: %s: as a vector %.2f %.2f", what, g.vx, g.vy);
+            CHECK(g.trigger == 0, "tilt: the trigger moved");
+            CHECK(g.active == (active ? 3 : 0), "tilt: %s: %d of 3 thumbstick actions active", what, g.active);
+        };
+        auto live = [&](std::string tilt) {
+            // The checks count from upright and undampened, unless they say otherwise.
+            for (const char* key : {"dampening_ms", "left_center_forward_deg", "right_center_forward_deg"})
+                if (!tilt.empty() && tilt.find(key) == std::string::npos) tilt += std::string(key) + "=0\n";
+            writeIni(0, 0, false, tilt.c_str());
+            Sleep(900);  // the layer's ini watcher settles
+            XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+            xrEndFrame(session, &fei);
+        };
+        const std::string aPress = "/user/hand/right/input/a/click";  // the right controller's own button
+        const std::string rest = byStick ? "/user/hand/left/input/thumbstick/touch" : "/user/hand/left/input/thumbrest/touch";
+        auto tap = [&](int h) {  // and waits until it is there
+            g_pressed = {}, read(h);
+            g_pressed = {h ? aPress : rest}, read(h), read(h);
+            g_pressed = {};
+            for (int i = 0; i < 60; i++) read(h);
+        };
+        {  // The switch button the VR setup picks, as the best ones go missing one by one.
+            using namespace bitxr::tilt;
+            const char* order[2][8] = {
+                {"thumbrest_touch", "thumbstick_touch", "y_touch", "x_touch", "thumbstick_press", "y_press", "x_press", "none"},
+                {"thumbrest_touch", "thumbstick_touch", "b_touch", "a_touch", "thumbstick_press", "b_press", "a_press", "none"}};
+            for (int h = 0; h < 2; h++) {
+                unsigned has = 0;
+                for (int i = 0; i < kButtonCount; i++)
+                    if (kButtons[i].hands >> h & 1) has |= 1u << i;
+                CHECK(pickButton(h, has, "grip_press") == "grip_press", "tilt: the user's switch button was changed");
+                for (const char* want : order[h]) {
+                    const std::string got = pickButton(h, has, "none");
+                    CHECK(got == want, "tilt: hand %d: picked %s, not %s", h, got.c_str(), want);
+                    for (int i = 0; i < kButtonCount; i++)
+                        if (got == kButtons[i].id) has &= ~(1u << i);
+                }
+            }
+            printf("tilt: switch buttons picked in order\n");
+        }
+        {  // The VR setup's panels, as a picture (RGBA) to look at.
+            bitxr::tiltpanel::State ps2{{{true, 0.35f, -0.6f, false, true}, {true, 0, 0, false, false}}, {30, 100, 20, 8}, bitxr::tiltpanel::kMore};
+            std::vector<uint32_t> pix;
+            bitxr::tiltpanel::draw(ps2, pix);
+            if (FILE* f = fopen((outDir + "\\tiltpanel.rgba").c_str(), "wb")) fwrite(pix.data(), 4, pix.size(), f), fclose(f);
+            using namespace bitxr::tiltpanel;
+            auto px = [&](int x, int y) { return pix[size_t(y) * kW + x]; };
+            const int half = kSquare / 2;
+            for (int k = 0; k < kSliders; k++) {
+                CHECK(hit(float(kTrackX0), float(kRowY + k * kRowH + 38)) == kTrack + k && hit(520, float(kRowY + k * kRowH + 38)) == kLess + k &&
+                      hit(1090, float(kRowY + k * kRowH + 38)) == kMore + k, "tilt panel: slider %d isn't where it is drawn", k);
+                CHECK(valueAt(k, 0) == kSlider[k].lo && valueAt(k, 2000) == kSlider[k].hi, "tilt panel: slider %d's ends", k);
+            }
+            CHECK(hit(300, 1374) == kBar && hit(300, 300) == kNone && hit(600, 1374) == kReset && hit(900, 1374) == kDone && hit(355, 700) == kMode && hit(1145, 700) == kMode + 1, "tilt panel: hits");
+            CHECK(px(kPanelW / 2 + int(0.35f * half), kSquareY + half + int(0.6f * half)) == 0xFFFFFFFF, "tilt panel: no cross where it should be");
+            for (int h = 0; h < 2; h++) {  // the dead zone's band: only the one that shows its thumbstick
+                const int mx = (h ? kW - kPanelW : 0) + kPanelW / 2, at = kSquareY + half;
+                CHECK((px(mx - half + 20, at - int(0.18f * half)) != px(mx - half + 20, at - int(0.3f * half))) == !h, "tilt panel: hand %d's dead zone", h);
+            }
+            CHECK(px(kW / 2, 300) >> 24 == 0 && px(20, 300) >> 24 == 255, "tilt panel: the gap between the panels isn't clear");
+        }
+        lean(0, 15, 0), lean(1, 15, 0);
+        expect("the game starts, on the stick", 0, 0, 0);
+        expect("the game starts, on the stick", 1, 0, 0);
+        live("");
+        expect("off", 1, 0, 0);
+        lean(1, 0, 0);
+        g_thumb[1] = {0.4f, 0};
+        live("[tilt]\nright=1\n");
+        expect("switched on, on the thumbstick", 1, 0.4f, 0);
+        g_thumb[1] = {};
+        tap(1);
+        lean(1, 15, 0);
+        expect("half way to the right", 1, 0.5f, 0);
+        expect("the other hand stays", 0, 0, 0);
+        lean(1, -15, 0), expect("left", 1, -0.5f, 0);
+        lean(1, 0, 15), expect("forward", 1, 0, 0.5f);
+        lean(1, 0, -45), expect("far back", 1, 0, -1);
+        lean(1, 6, 0), expect("a little", 1, 0.2f, 0);
+        g_thumb[0] = g_thumb[1] = {0.7f, 0};
+        CHECK(std::fabs(read(1).vx - 0.2f) < 0.02f && read(0).vx == 0.7f, "tilt: the real thumbsticks: right %.2f, left %.2f", read(1).vx, read(0).vx);
+        g_tracked = false;
+        CHECK(read(1).vx == 0.7f, "tilt: not tracked, but %.2f instead of the thumbstick", read(1).vx);
+        g_tracked = true;
+        g_thumb[0] = g_thumb[1] = {};
+        live("[tilt]\nleft=1\nright=1\nrange_deg=20\nleft_center_forward_deg=30\nleft_center_right_deg=10\n"
+             "right_center_forward_deg=30\nright_center_right_deg=-10\n");
+        lean(0, 10, 30), lean(1, -10, 30);  // both lean inwards
+        tap(0);
+        expect("both centred", 0, 0, 0);
+        expect("both centred", 1, 0, 0);
+        lean(0, 20, 40);
+        expect("left from its centre", 0, 0.5f, 0.5f);
+        for (float swing : {-120.0f, -20.0f, 35.0f, 180.0f}) {
+            lean(0, 10, 30, swing);
+            expect("centred, arm swung", 0, 0, 0);
+            lean(0, 20, 30, swing);
+            expect("rolled, arm swung", 0, 0.5f, 0);
+            lean(0, 10, 20, swing);
+            expect("tipped back, arm swung", 0, 0, -0.5f);
+        }
+        // Dampening: a hand shaking 5 degrees at 10 times a second, and then a move that stays.
+        for (int ms : {0, 100}) {
+            live(("[tilt]\nleft=1\ndampening_ms=" + std::to_string(ms) + "\n").c_str());
+            float lo = 1, hi = -1;
+            Got g{};
+            const int64_t period = g_periodNs;
+            for (int i = 0; i < 144; i++) {
+                lean(0, 5 * std::sin(6.2831853f * 10 * i * period / 1e9f), 0);
+                g = read(0);
+                if (i >= 72) lo = std::min(lo, g.x), hi = std::max(hi, g.x);
+            }
+            const float shake = (hi - lo) / 2;
+            lean(0, 30, 0);
+            float before = g.x;
+            for (int i = 0; i < 7; i++) g = read(0);  // about 100 ms
+            const float part = (g.x - before) / (1 - before);
+            for (int i = 0; i < 72; i++) g = read(0);
+            printf("tilt: dampening %d ms: shake %.3f, a move after 7 frames %.2f, at last %.2f\n", ms, shake, part, g.x);
+            CHECK(ms ? shake < 0.05f : shake > 0.14f, "tilt: dampening %d ms: shake %.3f", ms, shake);
+            CHECK(ms ? part > 0.5f && part < 0.75f : part > 0.99f, "tilt: dampening %d ms: %.2f of the way", ms, part);
+            CHECK(g.x > 0.99f, "tilt: dampening %d ms: ends at %.2f", ms, g.x);
+        }
+        auto touch = [&] { g_pressed = {rest}, read(0), read(0), g_pressed = {}, read(0); };
+        live("");
+        g_pressed = {rest};  // the thumb rests there already when it is switched on
+        live("[tilt]\nleft=1\nright=1\ndampening_ms=100\n");
+        lean(0, 0, 0), lean(1, 0, 0);
+        g_thumb[0] = {0.4f, 0};
+        for (int i = 0; i < 100; i++) read(0);
+        expect("a thumb already there does nothing", 0, 0.4f, 0);
+        g_pressed = {};
+        for (int i = 0; i < 10; i++) read(0);
+        expect("nor does lifting it", 0, 0.4f, 0);
+        g_thumb[0] = {};
+        for (int i = 0; i < 60; i++) read(0);
+        tap(0), tap(1);
+        lean(0, 18, 0), lean(1, 15, 0);
+        for (int i = 0; i < 100; i++) read(0);
+        expect("on the tilt", 0, 0.6f, 0);
+        g_pressed = {rest};
+        for (int i = 0; i < 40; i++) read(0);
+        g_pressed = {};
+        for (int i = 0; i < 40; i++) read(0);
+        expect("a thumb resting half a second", 0, 0.6f, 0);
+        if (byStick) {  // pressed for a moment during a short touch
+            g_pressed = {rest}, read(0);
+            g_pressed = {rest, "/user/hand/left/input/thumbstick/click"}, read(0);
+            g_pressed = {rest}, read(0);
+            g_pressed = {};
+            for (int i = 0; i < 40; i++) read(0);
+            expect("pressed, not only touched", 0, 0.6f, 0);
+        }
+        const int frames = int(500e6 / g_periodNs);
+        float last = 0.6f, step = 0;
+        auto follow = [&](int n) {
+            for (int i = 0; i < n; i++) {
+                const Got g = read(0);
+                const float x = g.x;
+                CHECK(g.active == 3, "tilt: not active at %.2f after %.2f", x, last);
+                step = std::max(step, std::fabs(x - last));
+                last = x;
+            }
+        };
+        g_pressed = {rest}, read(0), read(0);
+        expect("nothing until the thumb lifts", 0, 0.6f, 0);
+        g_pressed = {};
+        follow(1);
+        CHECK(std::fabs(last - 0.6f) < 0.02f, "tilt: on the stick, it jumps to %.2f", last);
+        lean(0, -30, 20), lean(1, -30, 0);  // the hand goes away; the stick only goes to the centre
+        follow(frames / 2);
+        CHECK(std::fabs(last - 0.3f) < 0.06f, "tilt: half way to the centre it is at %.2f", last);
+        follow(frames / 2 + 2);
+        printf("tilt: on the stick, largest step %.3f, then at %.2f\n", step, last);
+        CHECK(step < 0.06f, "tilt: on the stick, a step of %.2f", step);  // 0.025 a frame, twice that over a skipped refresh
+        expect("on the stick", 0, 0, 0);
+        expect("the other hand isn't", 1, -1, 0);
+        g_tracked = false;
+        expect("on the stick, not tracked", 0, 0, 0);
+        g_tracked = true;
+        touch();
+        expect("on tilt again, centred as it is held", 0, 0, 0);
+        lean(0, -15, 5);
+        for (int i = 0; i < 100; i++) read(0);
+        expect("from the new centre", 0, 0.5f, -0.5f);
+        expect("the other hand keeps its own", 1, -1, 0);
+        live("[tilt]\nleft=1\nright=1\n");
+        expect("a setting changed, same centre", 0, 0.5f, -0.5f);
+        step = 0, last = 0.5f;  // back to the tilt while still on its way to the thumbstick
+        g_pressed = {rest}, read(0), g_pressed = {};
+        follow(frames / 3);
+        g_pressed = {rest}, follow(2), g_pressed = {};
+        follow(frames);
+        CHECK(step < 0.06f, "tilt: on tilt again on the way, a step of %.2f", step);
+        expect("on tilt again on the way", 0, 0, 0);
+        live("[tilt]\nleft=1\nright=1\nleft_center_right_deg=15\n");
+        lean(0, 15, 0);
+        expect("a centre from the settings again", 0, 0, 0);
+        live("[tilt]\nleft=1\nright=1\n");
+        lean(0, 15, 0), lean(1, 15, 0);
+        read(1);  // seen released once since the switch went on
+        g_pressed = {aPress}, read(1), read(1), g_pressed = {};
+        for (int i = 0; i < 60; i++) read(1);
+        expect("right on the stick by its own button", 1, 0, 0);
+        expect("and only the right", 0, 0.5f, 0);
+        g_pressed = {aPress}, read(1), g_pressed = {}, read(1);
+        lean(1, 0, 0);
+        for (int i = 0; i < 60; i++) read(1);  // on its way
+        expect("right on tilt again, centred", 1, -0.5f, 0);
+        // A real thumbstick that drifts: the dead zone hides it, the rest of the way is whole.
+        tap(0);
+        live("[tilt]\nleft=1\nright=1\nleft_dead_zone_percent=20\nright_dead_zone_percent=40\n");
+        lean(1, 0, 0);
+        g_thumb[0] = {0.12f, -0.15f};
+        expect("thumbstick, drifting", 0, 0, 0);
+        g_thumb[0] = {0.6f, -1};
+        expect("thumbstick, moved", 0, 0.5f, -1);
+        lean(1, 18, 0);  // its centre is at 15
+        expect("tilt, no dead zone", 1, 0.1f, 0);
+        // Both on the thumbstick: each has its own dead zone.
+        lean(0, 0, 0), lean(1, 0, 0);
+        g_thumb[0] = g_thumb[1] = {};
+        read(0), tap(1);
+        g_thumb[0] = g_thumb[1] = {0.6f, 0.3f};
+        for (int i = 0; i < 60; i++) read(0);
+        expect("switched, left dead zone", 0, 0.5f, 0.125f);
+        expect("switched, right dead zone", 1, 0.333f, 0);
+        if (byStick) {  // a short push of the thumbstick is no tap, although it is touched for it
+            touch();
+            for (int i = 0; i < 60; i++) read(0);
+            expect("pushed, not tapped", 0, 0.5f, 0.125f);
+            g_thumb[0] = {0.15f, 0}, touch();  // it only drifts
+        } else {
+            touch();
+        }
+        for (int i = 0; i < 60; i++) read(0);
+        expect("tapped, back on the tilt", 0, 0, 0);
+        g_pressed = {aPress}, read(1), g_pressed = {}, read(1);
+        g_thumb[0] = g_thumb[1] = {};
+        g_thumb[0] = {0.6f, -1};
+        live("[tilt]\nleft=0\nright=1\nleft_dead_zone_percent=20\n");
+        expect("off, the plain thumbstick", 0, 0.6f, -1);
+        live("[tilt]\nleft=thumbstick\nright=tilt\ndampening_ms=100\n");  // as 0.7.9's first builds wrote it: on
+        float lowest = 1;
+        for (int i = 0; i < 100; i++) {  // it stutters: every tenth reading is 0
+            g_thumb[0] = {i % 10 ? 0.6f : 0.0f, 0};
+            const float x = read(0).x;
+            if (i > 40) lowest = std::min(lowest, x);
+        }
+        printf("tilt: a stuttering thumbstick at 0.6 falls to %.2f\n", lowest);
+        CHECK(lowest > 0.4f, "tilt: a stuttering thumbstick falls to %.2f", lowest);
+        g_thumb[0] = {};
+        // DCS: on the stick at each spawn, also in the same aircraft, and when the mission ends.
+        auto rows = [&](int ms) {  // hands frames in for that long; the rows of notices in the last one
+            XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+            const XrCompositionLayerBaseHeader* layers[] = {(const XrCompositionLayerBaseHeader*)&proj};
+            for (const uint64_t end = GetTickCount64() + ms; ms; Sleep(10)) {
+                XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+                fei.layerCount = 1, fei.layers = layers;
+                CHECK(XR_SUCCEEDED(xrEndFrame(session, &fei)), "tilt: the frame was refused");
+                if (GetTickCount64() >= end) break;
+            }
+            std::string got;
+            const float middle = -1.2f * std::sin(10 * 3.14159265f / 180);
+            for (auto& q : g_lastMessages)  // the rows next to each other, not over each other
+                got += (got.empty() ? "" : " ") + std::string(std::fabs(q.pose.position.y - middle) < q.size.height * 0.45f ? "middle" : q.pose.position.y > middle ? "left" : "right");
+            return got;
+        };
+        rows(2200);  // earlier ones go
+        live("[tilt]\nleft=1\nright=0\n");
+        tap(0), rows(5200);  // and the notices of it go
+        CreateDirectoryA(dcsDir.c_str(), nullptr);
+        CreateDirectoryA((dcsDir + "\\Logs").c_str(), nullptr);
+        for (const char* line : {"MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA", "MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA", "Dispatcher (Main): Stop"}) {
+            lean(0, 15, 0);
+            for (int i = 0; i < 60; i++) read(0);
+            const float before = read(0).x;
+            CHECK(std::fabs(before - 0.5f) < 0.02f, "tilt: %.2f before \"%s\"", before, line);
+            if (FILE* f = fopen((dcsDir + "\\Logs\\dcs.log").c_str(), "ab")) fprintf(f, "2026-12-31 15:10:53.226 INFO    APP (Main): %s\r\n", line), fclose(f);
+            Sleep(400);  // the layer looks four times a second
+            g_thumb[1] = {0.3f, 0};
+            read(0);  // the centre, once
+            expect(line, 0, 0, 0);
+            expect("off, it stays", 1, 0.3f, 0);
+            // Only as a flight begins it is said, in the left's row; the switch button's after it.
+            const bool flying = !strstr(line, "Stop");
+            CHECK(rows(200) == (flying ? "left" : ""), "tilt: notices after \"%s\": %s", line, rows(0).c_str());
+            if (flying) CHECK(rows(2300) == "left", "tilt: the notice as a flight begins is gone after 2.5 s");
+            lean(0, 0, 0);
+            read(0), touch();
+            for (int i = 0; i < 60; i++) read(0);
+            expect("a touch begins", 0, 0, 0);
+            CHECK(rows(200) == "left" && rows(2200).empty(), "tilt: the touch's notice doesn't show for 2 s");
+        }
+        live("[tilt]\nleft=1\nright=1\n");  // both buttons one right after the other: a notice each
+        read(0), read(1), touch();
+        g_pressed = {aPress}, read(1), g_pressed = {}, read(1);
+        CHECK(rows(300) == "left right", "tilt: notices for both hands: %s", rows(0).c_str());
+        rows(2200);
+        {  // The right trigger fires while on the tilt, by the key of what "Stick: Trigger" is on.
+            const std::string in = dcsDir + "\\Config\\Input\\P-51D";
+            auto put = [&](const std::string& file, const std::string& text, const char* mode) {
+                for (size_t i = dcsDir.size(); i != std::string::npos; i = file.find('\\', i + 1)) CreateDirectoryA(file.substr(0, i).c_str(), nullptr);
+                if (FILE* f = fopen(file.c_str(), mode)) fputs(text.c_str(), f), fclose(f);
+            };
+            auto diff = [](const std::string& entries) { return "local diff = {\n[\"keyDiffs\"] = {\n" + entries + "},\n}\nreturn diff"; };
+            auto entry = [](const char* id, const char* name, const std::string& key, const char* held = "") {
+                return std::string("[\"") + id + "\"] = {\n[\"added\"] = {\n[1] = {\n[\"key\"] = \"" + key + "\",\n" + (*held ? std::string("[\"reformers\"] = {\n[1] = \"") + held + "\",\n},\n" : "") +
+                       "},\n},\n[\"name\"] = \"" + name + "\",\n},\n";
+            };
+            const char *kGun = "d84pnilu85cdnilvdnilvpnilvunil", *kBomb = "d350pnilu351cdnilvdnilvpnilvunil";
+            put(in + "\\joystick\\Oculus Touch.diff.lua", diff(entry(kBomb, "Weapon release", "JOY_BTN11", "Left: Button X") + entry(kGun, "Gun fire", "JOY_BTN11")), "wb");
+            put(in + "\\keyboard\\Keyboard.diff.lua", diff(entry(kBomb, "Weapon release", "J") + entry(kGun, "Gun fire", "Num/")), "wb");
+            auto log = [&] {
+                Sleep(60);  // the key goes out on a thread of its own, and so does the log
+                std::string s;
+                char path[MAX_PATH] = "";
+                GetEnvironmentVariableA("BITXR_LOG", path, MAX_PATH);
+                if (FILE* f = fopen(path, "rb")) {
+                    char buf[4096];
+                    for (size_t n; (n = fread(buf, 1, sizeof(buf), f)) > 0;) s.append(buf, n);
+                    fclose(f);
+                }
+                return s;
+            };
+            auto count = [&](const char* what) {
+                const std::string s = log();
+                int n = 0;
+                for (size_t at = 0; (at = s.find(what, at)) != std::string::npos; at++) n++;
+                return n;
+            };
+            const std::string rt = "/user/hand/right/input/trigger/value", rs = "/user/hand/right/input/thumbstick/click", ls = "/user/hand/left/input/thumbstick/click";
+            const char *kDown = "fire: Num/ held down", *kUp = "fire: Num/ released";
+            auto hold = [&](std::vector<std::string> b) { g_pressed = b, read(1), read(1); };
+            live("[tilt]\nleft=1\nright=1\nright_trigger_fires=1\n");
+            put(dcsDir + "\\Logs\\dcs.log", "2026-12-31 15:10:53.226 INFO    APP (Main): MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA\r\n", "ab");
+            Sleep(500);
+            CHECK(count("is on \"Gun fire\", whose key is Num/") == 1, "fire: the key wasn't found");
+            hold({}), hold({rt}), hold({});
+            CHECK(count(kDown) == 0, "fire: fired while on the stick");
+            hold({rt}), hold({rt, aPress}), hold({rt});  // on tilt again with the trigger held already
+            CHECK(count(kDown) == 0, "fire: a trigger held since before fired");
+            hold({}), hold({rt});
+            CHECK(count(kDown) == 1 && count(kUp) == 0, "fire: didn't fire");
+            hold({rt, rs});
+            CHECK(count(kUp) == 0, "fire: another button ended the burst");
+            hold({});
+            CHECK(count(kUp) == 1, "fire: the key wasn't released");
+            hold({rs}), hold({rs, rt}), hold({});
+            CHECK(count(kDown) == 1, "fire: fired with another button pressed");
+            hold({ls}), hold({ls, rt});
+            CHECK(count(kDown) == 2, "fire: the other controller's button stopped it");
+            hold({rt, aPress}), hold({rt});  // on the stick again
+            CHECK(count(kUp) == 2, "fire: goes on while on the stick");
+            hold({}), hold({aPress}), hold({}), hold({rt});
+            CHECK(count(kDown) == 3, "fire: didn't fire after unfreezing");
+            Sleep(800);  // no controller read
+            CHECK(count(kUp) == 3, "fire: goes on although the app hangs");
+            hold({});
+            put(in + "\\keyboard\\Keyboard.diff.lua", diff(entry(kGun, "Gun fire", "Space", "RAlt")), "wb");
+            Sleep(500);
+            CHECK(count("the trigger won't fire") >= 1, "fire: a key with another held counts");
+            hold({rt}), hold({});
+            CHECK(count(kDown) == 3, "fire: fired without a key");
+            printf("fire: %d bursts\n", count(kDown));
+        }
+        live("[tilt]\nleft=1\nright=0\n");  // lets go of the right one
+        for (int i = 0; i < 60; i++) read(1);  // on its way back
+        xrDestroySpace(spaces[1]);
+        g_thumb[1] = {0.3f, 0};
+        CHECK(read(1).vx == 0.3f, "tilt: %.2f with the pose gone", read(1).vx);
+        live("");
+        CHECK(read(0).vx == 0, "tilt: still on: %.2f", read(0).vx);
+        xrDestroySpace(spaces[0]);
     }
 
     // BITXR_HARNESS_LOOP=<ini>: DCS's frame loop, on two threads like DCS (one

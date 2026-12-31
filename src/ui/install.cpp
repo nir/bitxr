@@ -6,6 +6,7 @@
 #include <tlhelp32.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -376,6 +377,34 @@ bool dcsRunning() {
         }
     CloseHandle(snap);
     return found;
+}
+
+std::string runningGame(const Config& cfg, unsigned& features) {
+    features = 0;
+    if (dcsRunning()) {
+        features = gameFeatures(cfg, "DCS.exe", "");
+        return "DCS";
+    }
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return {};
+    PROCESSENTRY32W pe{sizeof(pe)};
+    std::string shown;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && shown.empty(); ok = Process32NextW(snap, &pe)) {
+        std::string exe;
+        for (const wchar_t* c = pe.szExeFile; *c; c++) exe += *c < 128 ? (char)*c : '?';
+        std::string low = exe;
+        for (char& c : low) c = (char)tolower((unsigned char)c);
+        for (const Game& game : cfg.games) {
+            // Only DCS.exe itself is DCS, and * says nothing about which program is a game.
+            if (game.name == "*" || game.name.find("dcs") != std::string::npos || low.find(game.name) == std::string::npos) continue;
+            features = gameFeatures(cfg, exe, "");
+            shown = exe.substr(0, std::min(low.find(".exe"), low.find("-win64")));
+            std::replace(shown.begin(), shown.end(), '_', ' ');
+            break;
+        }
+    }
+    CloseHandle(snap);
+    return shown;
 }
 
 void updateSettings(const LayerReg& r) {

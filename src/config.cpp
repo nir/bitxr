@@ -43,6 +43,54 @@ std::string lower(std::string s) {
     return s;
 }
 
+std::vector<std::string> splitList(const std::string& s) {
+    std::vector<std::string> out;
+    for (size_t start = 0; start <= s.size();) {
+        const size_t comma = std::min(s.find(',', start), s.size());
+        const std::string item = lower(trim(s.substr(start, comma - start)));
+        if (!item.empty()) out.push_back(item);
+        start = comma + 1;
+    }
+    return out;
+}
+
+std::string featureList(unsigned features) {
+    if (features == kAllFeatures) return "all";
+    std::string s;
+    for (const FeatureName& f : kFeatureNames)
+        if (features & f.feature) s += (s.empty() ? "" : ", ") + std::string(f.name);
+    return s.empty() ? "nothing" : s;
+}
+
+// [games], a line for each: name=features. An ini from before it has [bitxr] apps, a list of
+// names; each had every feature.
+void readGames(const std::wstring& file, std::vector<Game>& games) {
+    games.clear();
+    std::wstring section(16384, L'\0');
+    const DWORD len = GetPrivateProfileSectionW(L"games", section.data(), (DWORD)section.size(), file.c_str());
+    if (!len) {
+        for (const std::string& name : splitList(readString(file, L"apps", "DCS"))) games.push_back({name, kAllFeatures});
+        return;
+    }
+    for (DWORD at = 0; at < len; at += (DWORD)wcslen(&section[at]) + 1) {
+        const std::string line = utf8(&section[at]);
+        const size_t eq = line.find('=');
+        if (line[0] == ';' || eq == std::string::npos) continue;
+        Game game{lower(trim(line.substr(0, eq)))};
+        if (game.name.empty()) continue;
+        for (const std::string& item : splitList(line.substr(eq + 1))) {
+            unsigned f = item == "all" ? kAllFeatures : 0;
+            for (const FeatureName& n : kFeatureNames)
+                if (item == n.name) f = n.feature;
+            if (!f) logf("config: [games] %s: unknown feature \"%s\"", game.name.c_str(), item.c_str());
+            if ((f & kDcsOnly) && f != kAllFeatures && game.name.find("dcs") == std::string::npos)
+                logf("config: [games] %s: %s works only in DCS", game.name.c_str(), item.c_str());
+            game.features |= f;
+        }
+        games.push_back(game);
+    }
+}
+
 }  // namespace
 
 std::wstring configPath() {
@@ -281,6 +329,25 @@ Config loadConfig() {
     for (int i = kKeysInApp; i < kKeyActions; i++)
         for (int j = 0; j < kKeysInApp; j++)
             if (cfg.hotkeys[i] == cfg.hotkeys[j]) cfg.hotkeys[i] = {};
+    for (int h = 0; h < 2; h++) {
+        const std::string v = lower(trim(readString(file, h ? L"right" : L"left", "0", L"tilt")));
+        cfg.tilt.on[h] = v != "0";
+    }
+    auto tiltDeg = [&](const wchar_t* key, const char* def, float lo, float hi) {
+        return std::clamp((float)atof(readString(file, key, def, L"tilt").c_str()), lo, hi);
+    };
+    cfg.tilt.rangeDeg = tiltDeg(L"range_deg", "30", 5, 90);
+    cfg.tilt.deadZonePct[0] = tiltDeg(L"left_dead_zone_percent", "0", 0, 50);
+    cfg.tilt.deadZonePct[1] = tiltDeg(L"right_dead_zone_percent", "0", 0, 50);
+    cfg.tilt.switchButton[0] = readString(file, L"left_switch_button", "thumbrest_touch", L"tilt");
+    cfg.tilt.switchButton[1] = readString(file, L"right_switch_button", "thumbrest_touch", L"tilt");
+    cfg.tilt.triggerFires = atoi(readString(file, L"right_trigger_fires", "1", L"tilt").c_str()) != 0;
+    cfg.tilt.switchMs = tiltDeg(L"switch_ms", "500", 0, 5000);
+    cfg.tilt.dampeningMs = tiltDeg(L"dampening_ms", "80", 0, 200);
+    cfg.tilt.centerForwardDeg[0] = tiltDeg(L"left_center_forward_deg", "10", -90, 90);
+    cfg.tilt.centerRightDeg[0] = tiltDeg(L"left_center_right_deg", "0", -90, 90);
+    cfg.tilt.centerForwardDeg[1] = tiltDeg(L"right_center_forward_deg", "10", -90, 90);
+    cfg.tilt.centerRightDeg[1] = tiltDeg(L"right_center_right_deg", "0", -90, 90);
     const std::wstring pttFile = pttConfigPath();  // made by the app with the first change
     cfg.ptt = readString(pttFile, L"enabled", "0", L"ptt") != "0";
     cfg.pttKey = pttKey(trim(readString(pttFile, L"key", "Space", L"ptt")).c_str()).name;
@@ -296,16 +363,7 @@ Config loadConfig() {
         if (!name.empty()) cfg.pttAircraft[name] = readString(pttFile, line.c_str(), "0", L"ptt.aircraft") != "0";
     }
 
-    cfg.apps.clear();
-    std::string apps = readString(file, L"apps", "DCS");
-    size_t start = 0;
-    while (start <= apps.size()) {
-        size_t comma = apps.find(',', start);
-        if (comma == std::string::npos) comma = apps.size();
-        std::string item = trim(apps.substr(start, comma - start));
-        if (!item.empty()) cfg.apps.push_back(lower(item));
-        start = comma + 1;
-    }
+    readGames(file, cfg.games);
 
     cfg.statsIntervalSec = std::max(cfg.statsIntervalSec, 0.0f);
     cfg.vrsInner = std::clamp(cfg.vrsInner, 0.0f, 80.0f);
@@ -317,7 +375,10 @@ Config loadConfig() {
     cfg.downsampleScale = std::clamp(cfg.downsampleScale, 0.25f, 1.0f);
     cfg.vrsNear = std::clamp(cfg.vrsNear, 0.2f, 100.0f);
 
-    logf("config: apps=%s stats_interval_sec=%.1f", apps.c_str(), cfg.statsIntervalSec);
+    std::string games;
+    for (const Game& game : cfg.games) games += (games.empty() ? "" : "; ") + game.name + ": " + featureList(game.features);
+    logf("config: games %s", games.empty() ? "(none)" : games.c_str());
+    logf("config: stats_interval_sec=%.1f", cfg.statsIntervalSec);
     logf("config: fov on=%d left eye %.2f/%.2f/%.2f/%.2f right eye %.2f/%.2f/%.2f/%.2f (left/right/up/down, 0 = headset's)",
          cfg.fovOn, cfg.fovEdge[0][0], cfg.fovEdge[0][1], cfg.fovEdge[0][2], cfg.fovEdge[0][3], cfg.fovEdge[1][0],
          cfg.fovEdge[1][1], cfg.fovEdge[1][2], cfg.fovEdge[1][3]);
@@ -441,13 +502,47 @@ void ConfigWatcher::run() {
     FindCloseChangeNotification(change);
 }
 
-bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName) {
-    std::string exe = lower(exeName), app = lower(appName);
-    for (const auto& pattern : cfg.apps) {
-        if (pattern == "*") return true;
-        if (exe.find(pattern) != std::string::npos || app.find(pattern) != std::string::npos) return true;
+bool isDcs(const std::string& exeName, const std::string& appName) {
+    return (lower(exeName) + "\n" + lower(appName)).find("dcs") != std::string::npos;
+}
+
+unsigned gameFeatures(const Config& cfg, const std::string& exeName, const std::string& appName) {
+    const std::string exe = lower(exeName), app = lower(appName);
+    auto in = [&](const std::string& name) {
+        return exe.find(name) != std::string::npos || app.find(name) != std::string::npos;
+    };
+    const unsigned can = isDcs(exeName, appName) ? kAllFeatures : kAllFeatures & ~kDcsOnly;
+    for (const Game& game : cfg.games)
+        if (game.name != "*" && in(game.name)) return game.features & can;
+    for (const Game& game : cfg.games)
+        if (game.name == "*") return game.features & can;
+    return 0;
+}
+
+void keepOnly(Config& c, unsigned features) {
+    if (!(features & kCanFov)) c.fovOn = false;
+    if (!(features & kCanGeometry)) {
+        c.vrs = c.vrsDebug = c.vrsCycle = c.downsample = false;
+        c.vrsTrace = 0;
+        c.hotkeys[kKeyGeometry] = {};
     }
-    return false;
+    if (!(features & kCanEffects)) {
+        c.ssaoFoveate = c.ssaoOff = c.xFoveate = c.xOff = c.sslrOff = false;
+        c.ssaoShowBorder = c.fxPerfForce = c.adaptive = c.adaptiveSsaoOff = false;
+        c.hotkeys[kKeySsaoOff] = c.hotkeys[kKeyEffects] = c.hotkeys[kKeySslrOff] = {};
+    }
+    if (!(features & kCanPacing)) {
+        c.pacingOn = c.pacingLive = c.pacingRecord = c.pacingTrace = c.pacingReturnNow = c.pacingMaxWaitAuto = false;
+        c.pacingMaxWaitMs = c.pacingWaitShiftMs = c.pacingDisplayShiftMs = 0;
+        c.hotkeys[kKeyPacing] = {};
+    }
+    if (!(features & kCanPushToTalk)) c.ptt = false;
+    if (!(features & kCanOverlay)) {
+        c.panelShow = false;
+        c.hotkeys[kKeyOverlay] = {};
+    }
+    if (!(features & kCanKeyboard)) c.hotkeys = {};
+    if (!(features & kCanThumbstick)) c.tilt.on[0] = c.tilt.on[1] = false;
 }
 
 }  // namespace bitxr

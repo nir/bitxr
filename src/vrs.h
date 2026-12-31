@@ -32,7 +32,7 @@ public:
     static Vrs& get();
 
     // Called from xrCreateSession. Installs the hooks once per process.
-    bool init(ID3D11Device* device);
+    bool init(ID3D11Device* device, bool wanted = true);  // wanted false: no hooks, only the GPU load
     // Called from xrDestroySession. Hooks stay installed (and the DLL pinned)
     // but become pass-throughs.
     void shutdown();

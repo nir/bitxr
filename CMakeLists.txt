@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(bitxr VERSION 0.7.8 LANGUAGES C CXX)
+project(bitxr VERSION 0.8.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,15 @@ FetchContent_Declare(openxr_sdk
   SOURCE_SUBDIR  do-not-add-subdirectory)
 FetchContent_MakeAvailable(openxr_sdk)
 set(OPENXR_INCLUDE_DIR ${openxr_sdk_SOURCE_DIR}/include)
+
+# --- Vulkan headers (Apache-2.0 or MIT), for the overlay in Vulkan apps. Only the headers; nothing is linked.
+FetchContent_Declare(vulkan_headers
+  GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+  GIT_TAG        v1.3.280
+  GIT_SHALLOW    TRUE
+  SOURCE_SUBDIR  do-not-add-subdirectory)
+FetchContent_MakeAvailable(vulkan_headers)
+set(VULKAN_INCLUDE_DIR ${vulkan_headers_SOURCE_DIR}/include)
 
 # --- NVAPI (MIT), for variable rate shading on NVIDIA GPUs.
 FetchContent_Declare(nvapi
@@ -75,7 +84,7 @@ add_library(bitxr SHARED
   src/vrs.cpp
   src/mask.cpp
   src/vrs_timing.cpp
-  src/stats_panel.cpp src/mem_info.cpp src/head_quad.cpp src/key_message.cpp
+  src/stats_panel.cpp src/mem_info.cpp src/head_quad.cpp src/vulkan_copy.cpp src/key_message.cpp
   src/pacing.cpp
   src/pacing_record.cpp
   src/wait_shift.cpp
@@ -84,12 +93,13 @@ add_library(bitxr SHARED
   src/call_trace.cpp
   src/dump.cpp
   src/ptt.cpp
+  src/tilt.cpp
   src/dcs_binding.cpp
   src/d3d11_offsets.c
   src/bitxr.def
   ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc
   ${SHADER_HEADERS})
-target_include_directories(bitxr PRIVATE ${OPENXR_INCLUDE_DIR} ${SHADER_OUT} src ${nvapi_SOURCE_DIR})
+target_include_directories(bitxr PRIVATE ${OPENXR_INCLUDE_DIR} ${VULKAN_INCLUDE_DIR} ${SHADER_OUT} src ${nvapi_SOURCE_DIR})
 target_compile_definitions(bitxr PRIVATE
   XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D11
   WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
@@ -154,8 +164,16 @@ add_executable(bitxr_harness tests/harness.cpp)
 target_include_directories(bitxr_harness PRIVATE ${OPENXR_INCLUDE_DIR})
 target_compile_definitions(bitxr_harness PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(bitxr_harness PRIVATE /W3 /utf-8)
-target_link_libraries(bitxr_harness PRIVATE d3d11 d3dcompiler dxguid)
+target_link_libraries(bitxr_harness PRIVATE d3d11 d3dcompiler dxguid gdi32)
 add_dependencies(bitxr_harness bitxr)
+
+# The overlay in a Direct3D 12 or Vulkan app.
+add_executable(bitxr_overlay tests/overlay.cpp)
+target_include_directories(bitxr_overlay PRIVATE ${OPENXR_INCLUDE_DIR} ${VULKAN_INCLUDE_DIR})
+target_compile_definitions(bitxr_overlay PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(bitxr_overlay PRIVATE /W3 /utf-8)
+target_link_libraries(bitxr_overlay PRIVATE d3d12 dxgi dxguid)
+add_dependencies(bitxr_overlay bitxr)
 
 # Layer manifest next to the DLL.
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/bitxr.json

@@ -31,6 +31,7 @@
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 
+#include "../tilt_buttons.h"
 #include "../config.h"
 #include "../log.h"
 #include "../dcs_binding.h"
@@ -602,7 +603,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kTips, kAbout };
+enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kThumb, kTips, kAbout };
 
 struct App {
     Page page = Page::kHome;
@@ -616,6 +617,8 @@ struct App {
     InstallState inst;
     bool deleteSelf = false;  // uninstalled from the installed copy: its exe goes when the app closes
     bool dcs = false;
+    std::string playing;      // the game of [games] that runs now, as shown; empty: none
+    unsigned playingCan = 0;  // its features
     LogState log;
     double lastPoll = -10;
     // Pacing page: the layer's live numbers ([pacing] live), from shared memory.
@@ -637,6 +640,27 @@ struct App {
     std::string previewKey;
     float share[2][3] = {};
 };
+
+// The feature a page is for; 0: it is for any game.
+unsigned featureOf(Page p) {
+    switch (p) {
+        case Page::kView: return kCanFov;
+        case Page::kFoveation: return kCanGeometry;
+        case Page::kEffects: return kCanEffects;
+        case Page::kPacing: return kCanPacing;
+        case Page::kPtt: return kCanPushToTalk;
+        case Page::kOverlay: return kCanOverlay;
+        case Page::kKeys: return kCanKeyboard;
+        case Page::kThumb: return kCanThumbstick;
+        default: return 0;
+    }
+}
+
+// Does the game that runs now have what the page is for? With none running, every page counts.
+bool inThisGame(const App& a, Page p) { return a.playing.empty() || !featureOf(p) || (a.playingCan & featureOf(p)); }
+
+// The page's settings do something: the layer is on, and the game that runs has them.
+bool pageOn(const App& a) { return a.reg.found && a.reg.enabled && inThisGame(a, a.page); }
 
 double now() {
     using namespace std::chrono;
@@ -718,6 +742,22 @@ void writeIni(App& a) {
         writeKey(L"pacing", L"max_wait_auto", c.pacingMaxWaitAuto ? "1" : "0");
     for (int i = 0; i < kKeyActions; i++)
         if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
+    if (c.tilt.dampeningMs != disk.tilt.dampeningMs)
+        writeKey(L"tilt", L"dampening_ms", fmt("%.0f", c.tilt.dampeningMs));
+    if (c.tilt.rangeDeg != disk.tilt.rangeDeg) writeKey(L"tilt", L"range_deg", fmt("%.0f", c.tilt.rangeDeg));
+    if (c.tilt.triggerFires != disk.tilt.triggerFires) writeKey(L"tilt", L"right_trigger_fires", c.tilt.triggerFires ? "1" : "0");
+    for (int h = 0; h < 2; h++) {
+        if (c.tilt.on[h] != disk.tilt.on[h])
+            writeKey(L"tilt", h ? L"right" : L"left", c.tilt.on[h] ? "1" : "0");
+        if (c.tilt.deadZonePct[h] != disk.tilt.deadZonePct[h])
+            writeKey(L"tilt", h ? L"right_dead_zone_percent" : L"left_dead_zone_percent", fmt("%.0f", c.tilt.deadZonePct[h]));
+        if (c.tilt.switchButton[h] != disk.tilt.switchButton[h])
+            writeKey(L"tilt", h ? L"right_switch_button" : L"left_switch_button", c.tilt.switchButton[h].c_str());
+        if (c.tilt.centerForwardDeg[h] != disk.tilt.centerForwardDeg[h])
+            writeKey(L"tilt", h ? L"right_center_forward_deg" : L"left_center_forward_deg", fmt("%.0f", c.tilt.centerForwardDeg[h]));
+        if (c.tilt.centerRightDeg[h] != disk.tilt.centerRightDeg[h])
+            writeKey(L"tilt", h ? L"right_center_right_deg" : L"left_center_right_deg", fmt("%.0f", c.tilt.centerRightDeg[h]));
+    }
     if (c.ptt != disk.ptt) writePttKey(L"ptt", L"enabled", c.ptt ? "1" : "0");
     if (c.pttKey != disk.pttKey) writePttKey(L"ptt", L"key", c.pttKey.c_str());
     for (auto& [name, on] : c.pttAircraft) {
@@ -756,6 +796,8 @@ void poll(App& a) {
     // The headset setup: take what was changed on its panel, and show it what the page has.
     if (vrsetup::takeEdits(a.cfg)) a.pending = true;
     if (vrsetup::takeFinished() && !a.cfg.fovOn) a.cfg.fovOn = true, a.pending = true;
+    // Who sets a controller up wants to use it. With one of the two on already, the other is off on purpose.
+    if (vrsetup::takeSawControllers() && !a.cfg.tilt.on[0] && !a.cfg.tilt.on[1]) a.cfg.tilt.on[0] = a.cfg.tilt.on[1] = true, a.pending = true;
     if (vrsetup::running()) vrsetup::setEdges(a.cfg);
     // Throttled live writes: at most ~6 per second while dragging.
     if (a.pending && (t - a.lastWrite > 0.16 || !ImGui::IsMouseDown(0))) writeIni(a);
@@ -770,6 +812,7 @@ void poll(App& a) {
         a.inst = checkInstall(reg);
     a.reg = reg;
     a.dcs = dcsRunning();
+    a.playing = runningGame(a.cfg, a.playingCan);
     a.log = readLog();
 }
 
@@ -1096,8 +1139,18 @@ void noticeBox(const char* title, const char* line) {
 
 // With the OpenXR layer not installed or disabled, the Geometry and Effects switches do nothing in DCS,
 // so they are greyed out.
+// The same for a page that the running game doesn't have.
 void layerNotice(const App& a) {
-    if (a.reg.found && a.reg.enabled) return;
+    if (a.reg.found && a.reg.enabled) {
+        if (inThisGame(a, a.page)) return;
+        std::string title;
+        for (const FeatureName& f : kFeatureNames)
+            if (f.feature == featureOf(a.page)) title = f.name;
+        title[0] = (char)toupper((unsigned char)title[0]);
+        title += featureOf(a.page) & kDcsOnly ? " works only in DCS" : " isn't available in " + a.playing;
+        noticeBox(title.c_str(), (a.playing + " is running. Close it to use this page.").c_str());
+        return;
+    }
     noticeBox(a.reg.found ? "The BitXR OpenXR layer is disabled" : "The BitXR OpenXR layer isn't installed",
               a.reg.found   ? "Enable it on Home to use these settings."
               : kMsiBuild   ? "Run the BitXR MSI installer to use these settings."
@@ -1166,7 +1219,7 @@ void pageFoveation(App& a, float width) {
     ImGui::PopFont();
     // With the OpenXR layer off (or not installed) the switches do nothing in DCS: grey them out (layerNotice
     // says what to do).
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     const char* vrsLabel = "Turn on";
     if (labelledSwitch("##vrs", vrsLabel, c.vrs, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn)) {
         c.vrs = !c.vrs;
@@ -1325,7 +1378,7 @@ void pageEffects(App& a, float width) {
     leadText(inner, "Water", "is drawn separately too.");
     // With the OpenXR layer off (or not installed) these switches do nothing in DCS: grey them out (layerNotice
     // says what to do), as on the Geometry page.
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     divider(inner);
     // One switch for both effects (the ini keeps a key for each).
     const bool fov = c.ssaoFoveate || c.xFoveate;
@@ -1435,7 +1488,7 @@ void pageOverlay(App& a, float width) {
     softText("A small panel that floats in your view in the headset. It shows your frame rate, how busy the graphics card "
              "is, frame times, and what BitXR is doing. Use it to see what BitXR saves: in flight, switch a BitXR setting "
              "off and on and compare the GPU load.");
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     divider(inner);
     if (switchRow("##panel", "Show the overlay in the headset", "", c.panelShow,
                   inner, layerOn)) {
@@ -1496,7 +1549,7 @@ void pagePacing(App& a, float width) {
     ImGui::TextUnformatted("Pacing");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     if (labelledSwitch("##pacing", "Turn on", c.pacingReturnNow, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr,
                        layerOn)) {
         c.pacingReturnNow = !c.pacingReturnNow;
@@ -1522,7 +1575,7 @@ void pagePacingDebug(App& a, float width) {
     ImGui::PopFont();
     softText("Experimental. When DCS gets to start each frame, and how close each frame comes to missing the "
              "headset's refresh. Nothing about the frames changes, except with the test switch below.");
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     divider(inner);
     if (switchRow("##pacingon", "Measure frame pacing",
                   "Times every frame and writes a summary to the log every 10 seconds.", c.pacingOn, inner, layerOn)) {
@@ -1725,9 +1778,9 @@ void pollPtt(App& a) {
     }
 }
 
-// A keyboard key, as a dropdown of `names`. Returns true when another was picked.
-template <size_t N, typename Key>
-bool keyPicker(const char* id, std::string& key, const Key (&names)[N], ImVec2 at, float width, bool enabled) {
+// A keyboard key or other choice, as a dropdown of `names`. Returns true when another was picked.
+template <typename List>
+bool keyPicker(const char* id, std::string& key, const List& names, ImVec2 at, float width, bool enabled) {
     bool changed = false;
     ImGui::SetCursorScreenPos(at);
     ImGui::SetNextItemWidth(width);
@@ -1742,7 +1795,7 @@ bool keyPicker(const char* id, std::string& key, const Key (&names)[N], ImVec2 a
         ImGui::GetWindowDrawList()->AddPolyline(v, 3, enabled ? kInkSoft : kGreyText, 0, S(1.6f));
     }
     if (open) {
-        for (const Key& k : names) {
+        for (const auto& k : names) {
             const bool current = key == k.name;
             if (ImGui::Selectable(k.name, current) && !current) {
                 key = k.name;
@@ -1802,7 +1855,7 @@ void pttLogBox(const Config& c, const PttShared* s, bool live, float width) {
 void pagePtt(App& a, float width) {
     Config& c = a.cfg;
     float inner = width - 2 * padX();
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     const PttShared* s = a.ptt && a.ptt->magic == kPttMagic ? a.ptt : nullptr;
     const bool live = c.ptt && s && a.pttAlive && s->enabled;
 
@@ -1914,7 +1967,7 @@ void pageKeys(App& a, float width) {
     Config& c = a.cfg;
     CardScope card = beginCard(width);
     const float inner = width - 2 * padX();
-    const bool layerOn = a.reg.found && a.reg.enabled;
+    const bool layerOn = pageOn(a);
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Keyboard");
     ImGui::PopFont();
@@ -1975,6 +2028,125 @@ void pageKeys(App& a, float width) {
     layerNotice(a);
 }
 
+// ---------------------------------------------------------------- thumbstick
+// [tilt]: a controller's tilt goes to DCS as its thumbstick (../tilt.h).
+void pageThumb(App& a, float width) {
+    Config& c = a.cfg;
+    CardScope card = beginCard(width);
+    const float inner = width - 2 * padX();
+    const bool layerOn = pageOn(a), inGame = !a.playing.empty();
+    // Tighter than the other pages: it has to fit the window without a scroll bar.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, S(4)));
+    ImGui::PushFont(g_title);
+    ImGui::TextUnformatted("Thumbstick");
+    ImGui::PopFont();
+    softText("Physical rudder pedals are the best way to control an aircraft rudder. In their absence, BitXR lets you use "
+             "a VR controller instead: rotate your wrist, and the rudder follows. This gives you much better precision and "
+             "control than the controller's small thumbstick. If you prefer the thumbstick, BitXR can also steady an old "
+             "one that stutters.");
+    softText("In the DCS controls, assign the rudder to \"Left: Joystick X\" or \"Right: Joystick X\". Tilting also works "
+             "well for moving a cursor on a cockpit display: use Joystick X and Y. Tilting may take a bit of time to "
+             "master, so give it some practice, and soon you'll fly with a precision the thumbstick can't give you.");
+    divider(inner);
+    // Read again once a second: the VR setup may just have found the controllers.
+    static tilt::Found found;
+    static double readAt = -10;
+    if (now() - readAt > 1) readAt = now(), found = tilt::readFound();
+    {
+        const bool setup = vrsetup::running(vrsetup::Mode::kTilt);
+        const char* label = setup ? "Close VR setup" : "Set up in VR";
+        const std::string st = vrsetup::status();
+        std::string note = "Start here. Adjust the tilt range, dampening and dead zones.";
+        if (inGame && !setup) note = "Close " + a.playing + " to open the setup.";
+        else if (setup && st == "The setup is showing in the headset.")
+            note = "Tilt each controller to try it, and press Done when it feels right.";
+        else if (!vrsetup::running(vrsetup::Mode::kView) && !st.empty() && st != "Closed." && st != "Done.") note = st;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::BeginGroup();
+        ImGui::PushFont(g_bodyBold);
+        ImGui::TextUnformatted("Headset setup");
+        ImGui::PopFont();
+        ImGui::PushTextWrapPos(p.x + inner - buttonWidth(label) - S(24) - ImGui::GetWindowPos().x);
+        softText(note.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        const ImVec2 end = ImGui::GetCursorScreenPos();
+        if (button("tiltsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)),
+                   layerOn && (setup || (!inGame && !vrsetup::running())), !setup)) {
+            if (setup) vrsetup::stop();
+            else vrsetup::start(vrsetup::Mode::kTilt);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(end.x, std::max(end.y, p.y + S(44))));
+        ImGui::Dummy(ImVec2(0, S(4)));
+    }
+    const bool usable = layerOn && found.seen;
+    leadText(inner, "Switch button:", "In DCS, every flight starts on the thumbstick, so the plane doesn't move before your "
+                                      "hands are in place. Tap the switch button to fly by tilt, and tap again whenever you need "
+                                      "the thumbstick in the cockpit. However you hold the controller when you tap for tilt is "
+                                      "the new centre.");
+    softText("Only a quick tap counts, so you can rest a finger on the button. DCS sees it too, so pick one you don't use "
+             "there. The thumb rest, the flat spot beside the thumbstick, is ideal. Close DCS to change it.");
+    for (int h = 0; h < 2; h++) {
+        ImGui::PushID(h);
+        divider(inner);
+        const ImVec2 top = ImGui::GetCursorScreenPos();
+        ImGui::PushFont(usable ? g_bodyBold : g_body);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(usable ? kInk : kInkSoft));
+        ImGui::TextUnformatted(h ? "Right controller" : "Left controller");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::PushTextWrapPos(top.x + inner - S(230 + 24) - ImGui::GetWindowPos().x);
+        softText("Steady its thumbstick, and fly by tilt when you need it.");
+        ImGui::PopTextWrapPos();
+        const ImVec2 below = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(top.x + inner - S(56), top.y + S(6)));
+        if (toggle("##on", c.tilt.on[h], usable)) {
+            c.tilt.on[h] = !c.tilt.on[h];
+            writeIni(a);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(below.x, std::max(below.y, top.y + S(42)) + S(4)));
+        const bool switches = usable && c.tilt.on[h];
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushFont(usable ? g_bodyBold : g_body);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(usable ? kInk : kInkSoft));
+        ImGui::TextUnformatted("Switch button");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::PushTextWrapPos(p.x + inner - S(230 + 24) - ImGui::GetWindowPos().x);
+        softText("Tap it to go from thumbstick to tilt and back.");
+        ImGui::PopTextWrapPos();
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        const tilt::Button& chosen = tilt::buttonOf(h, c.tilt.switchButton[h]);
+        std::vector<tilt::Button> list;
+        for (int i = 0; i < tilt::kButtonCount; i++)
+            if (&tilt::kButtons[i] == &chosen || found.buttons[h] >> i & 1) list.push_back(tilt::kButtons[i]);
+        const float kw = S(230);
+        std::string name = chosen.name;
+        if (keyPicker("##button", name, list, ImVec2(p.x + inner - kw, p.y), kw, switches && !inGame)) {  // a game has asked for it as it started
+            for (const tilt::Button& b : list)
+                if (name == b.name) c.tilt.switchButton[h] = b.id;
+            writeIni(a);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(42))));
+        ImGui::Dummy(ImVec2(0, 0));
+        if (h) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(usable ? kInk : kInkSoft));
+            if (switchRow("##fires", "Fire with the trigger",
+                          "Shoot without holding the cockpit stick while tilt is on. Needs a keyboard key on your guns in "
+                          "DCS, which BitXR presses for you.",
+                          c.tilt.triggerFires, switches, inner)) {
+                c.tilt.triggerFires = !c.tilt.triggerFires;
+                writeIni(a);
+            }
+            ImGui::PopStyleColor();
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopStyleVar();
+    endCard(card);
+    layerNotice(a);
+}
+
 void navItem(App& a, const char* label, Page page, float width, float h) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(label);
@@ -1988,7 +2160,7 @@ void navItem(App& a, const char* label, Page page, float width, float h) {
     else if (hover)
         dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), mix(kNavBg, kInkSoft, 0.1f), S(kCtrlR));
     ImGui::PushFont(g_bodyBold);
-    dl->AddText(ImVec2(p.x + S(16), p.y + (h - ImGui::GetFontSize()) * 0.5f), cur ? kPineText : kInk, label);
+    dl->AddText(ImVec2(p.x + S(16), p.y + (h - ImGui::GetFontSize()) * 0.5f), cur ? kPineText : inThisGame(a, page) ? kInk : kGreyText, label);
     ImGui::PopFont();
     if (clicked) a.page = page;
 }
@@ -2003,12 +2175,12 @@ void pageView(App& a, float width) {
     ImGui::TextUnformatted("Field of view");
     float titleH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
-    const bool layerOn = a.reg.found && a.reg.enabled;
-    if (labelledSwitch("##fov", "Turn on", c.fovOn, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn && !a.dcs)) {
+    const bool layerOn = pageOn(a), inGame = !a.playing.empty();
+    if (labelledSwitch("##fov", "Turn on", c.fovOn, t0.x + inner, t0.y + (titleH - S(28)) * 0.5f, nullptr, layerOn && !inGame)) {
         c.fovOn = !c.fovOn;
         writeIni(a);
     }
-    const bool setup = vrsetup::running();
+    const bool setup = vrsetup::running(vrsetup::Mode::kView);
     softText("Cut the view down to what you can see through your lenses. DCS then draws less, for more fps and less "
              "GPU load. It's an alternative to FOV tangents in Virtual Desktop and similar tools, so leave those at 100% "
              "if you want to set the FOV here.");
@@ -2020,7 +2192,7 @@ void pageView(App& a, float width) {
         const char* label = setup ? "Click to close VR setup" : "Click to set up in VR";
         const std::string st = vrsetup::status();
         std::string note = "Adjust the field of view while looking through your lenses.";
-        if (a.dcs && !setup && c.fovOn) note = "While DCS is running, you can change the offsets, soft edges and the nose-edge fix. Close DCS to change the rest.";
+        if (inGame && !setup && c.fovOn) note = "While " + a.playing + " is running, you can change the offsets, soft edges and the nose-edge fix. Close " + a.playing + " to change the rest.";
         else if (setup && st == "The setup is showing in the headset.") note = "Use the panel floating in front of you, then press Done.";
         else if (!st.empty() && st != "Closed." && st != "Done.") note = st;
         else if (!known) note = "Open this once to unlock the sliders.";
@@ -2034,9 +2206,10 @@ void pageView(App& a, float width) {
         ImGui::PopTextWrapPos();
         ImGui::EndGroup();
         const ImVec2 end = ImGui::GetCursorScreenPos();
-        if (button("vrsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)), layerOn && (setup || !a.dcs), !setup)) {
+        if (button("vrsetup", label, ImVec2(p.x + inner - buttonWidth(label), p.y + S(2)),
+                   layerOn && (setup || (!inGame && !vrsetup::running())), !setup)) {
             if (setup) vrsetup::stop();
-            else vrsetup::start();
+            else vrsetup::start(vrsetup::Mode::kView);
         }
         ImGui::SetCursorScreenPos(ImVec2(end.x, std::max(end.y, p.y + S(44))));
         ImGui::Dummy(ImVec2(0, 0));
@@ -2064,7 +2237,7 @@ void pageView(App& a, float width) {
             char id[16];
             snprintf(id, sizeof(id), "##fov%d", k);
             if (sliderRow(a, rows[k].name, rows[k].help, id, &v, lo, hi, step < 0.5f ? "%.2f\xC2\xB0" : "%.1f\xC2\xB0", inner,
-                          active && (!a.dcs || k >= 3))) {  // the offsets stay live in flight
+                          active && (!inGame || k >= 3))) {  // the offsets stay live in flight
                 fov::field(s, k) = v >= hi - 0.25f && k < 3 ? hi : std::round(v / step) * step;
                 fov::store(c, s, headset);
                 ch = true;
@@ -2132,9 +2305,9 @@ void pageView(App& a, float width) {
     endCard(card);
     layerNotice(a);
     if (layerOn && !c.fovOn && !setup)
-        noticeBox("Field of view is off", a.dcs ? "Close DCS to turn it on." : "Turn it on at the top of this page to use these settings.");
-    else if (layerOn && c.fovOn && a.dcs && a.log.fresh && a.log.attached && !a.log.fovTaken)
-        noticeBox("The new field of view starts the next time DCS starts", "DCS takes its view only when it starts.");
+        noticeBox("Field of view is off", inGame ? ("Close " + a.playing + " to turn it on.").c_str() : "Turn it on at the top of this page to use these settings.");
+    else if (layerOn && c.fovOn && inGame && a.log.fresh && a.log.attached && !a.log.fovTaken)
+        noticeBox(("The new field of view starts the next time " + a.playing + " starts").c_str(), (a.playing + " takes its view only when it starts.").c_str());
 }
 
 void drawFrame(App& a) {
@@ -2165,6 +2338,7 @@ void drawFrame(App& a) {
                  {"Push-to-talk", Page::kPtt},
                  {"Overlay", Page::kOverlay},
                  {"Keyboard", Page::kKeys},
+                 {"Thumbstick", Page::kThumb},
                  {"Tips", Page::kTips},
                  {"About", Page::kAbout}};
     // Closer together when the window is short, so the menu ends above the version.
@@ -2207,6 +2381,8 @@ void drawFrame(App& a) {
         pageOverlay(a, w);
     else if (a.page == Page::kKeys)
         pageKeys(a, w);
+    else if (a.page == Page::kThumb)
+        pageThumb(a, w);
     else if (a.page == Page::kPtt)
         pagePtt(a, w);
     else if (a.page == Page::kPacing)
@@ -2406,6 +2582,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             if (!wcscmp(argv[i], L"ssao") || !wcscmp(argv[i], L"effects")) startPage = Page::kEffects;
             if (!wcscmp(argv[i], L"overlay")) startPage = Page::kOverlay;
             if (!wcscmp(argv[i], L"keyboard")) startPage = Page::kKeys;
+            if (!wcscmp(argv[i], L"thumbstick")) startPage = Page::kThumb;
             if (!wcscmp(argv[i], L"ptt")) startPage = Page::kPtt;
             if (!wcscmp(argv[i], L"pacing")) startPage = Page::kPacing;
             if (!wcscmp(argv[i], L"tips")) startPage = Page::kTips;

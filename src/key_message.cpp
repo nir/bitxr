@@ -3,18 +3,22 @@
 namespace bitxr {
 namespace {
 
-constexpr uint64_t kShowMs = 2000;
 constexpr float kYDeg = -10;
 constexpr float kMetresPerPixel = 0.328f / 500;  // as the stats panel, whose text is a bit smaller
+constexpr int kGap = 6;  // pixels between the two controllers' rows
 
 }  // namespace
 
-KeyMessage& KeyMessage::get() {
-    static KeyMessage* m = new KeyMessage;  // never destroyed: its thread may outlive static destructors
-    return *m;
+KeyMessage& KeyMessage::get(int row) {
+    // Never destroyed: their threads may outlive static destructors.
+    static KeyMessage* const m[kRows] = {new KeyMessage(kMiddle), new KeyMessage(kLeft), new KeyMessage(kRight)};
+    return *m[row];
 }
 
-void KeyMessage::show(const std::string& text) {
+void KeyMessage::show(const std::string& text, uint32_t ms) {
+    if (m_row == kMiddle) get(kLeft).hide(), get(kRight).hide();
+    else get(kMiddle).hide();
+    m_showMs = ms;
     m_wanted = true;
     m_upload.clear();
     {
@@ -63,9 +67,9 @@ void KeyMessage::worker() {
     }
 }
 
-const XrCompositionLayerBaseHeader* KeyMessage::layer(XrSession session, ID3D11DeviceContext* imm) {
-    if (!active() || !imm) return nullptr;
-    if (!m_quad.create(session)) {
+const XrCompositionLayerBaseHeader* KeyMessage::layer(XrSession session, const QuadGpu& gpu) {
+    if (!active() || !gpu) return nullptr;
+    if (!m_quad.create(session, gpu)) {
         m_wanted = false;
         m_until = 0;
         return nullptr;
@@ -77,14 +81,16 @@ const XrCompositionLayerBaseHeader* KeyMessage::layer(XrSession session, ID3D11D
             if (m_havePx) m_upload.swap(m_px);
             m_havePx = false;
         }
-        if (!m_upload.empty() && m_quad.upload(imm, m_upload)) {
+        if (!m_upload.empty() && m_quad.upload(gpu, m_upload)) {
             m_upload.clear();
             m_wanted = false;
-            m_until = now + kShowMs;
+            m_until = now + m_showMs;
         }
     }
     if (now >= m_until) m_until = 0;
-    return m_until ? m_quad.at(0, kYDeg, kW * kMetresPerPixel) : nullptr;
+    if (!m_until) return nullptr;
+    constexpr float kHalfRowDeg = (kH + kGap) / 2.0f * kMetresPerPixel / HeadQuad::kDistance * 180 / 3.14159265f;
+    return m_quad.at(0, kYDeg + (m_row == kLeft ? kHalfRowDeg : m_row == kRight ? -kHalfRowDeg : 0), kW * kMetresPerPixel);
 }
 
 void KeyMessage::refused(XrResult res) {

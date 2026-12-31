@@ -11,10 +11,44 @@ namespace bitxr {
 // 1x2 = full rate horizontally, half vertically (one shade per 1 wide x 2 tall).
 enum class VrsRing { k1x1, kRadial, k1x2, k2x1, k2x2, k4x4, k4x2, k2x4 };
 
+// [tilt], for tilt.h.
+struct TiltSettings {
+    bool on[2] = {};             // left, right: the real thumbstick, steadied, and the tilt after a tap; else BitXR leaves it alone
+    float rangeDeg = 30;         // this far from the centre is the thumbstick's end
+    // For each controller: a short touch of this switches to the tilt, the next back to its real thumbstick.
+    std::string switchButton[2] = {"thumbrest_touch", "thumbrest_touch"};  // tilt_buttons.h; read when the app sets up its controllers
+    bool triggerFires = true;   // the right trigger, without the virtual stick in hand; only in DCS
+    float switchMs = 500;        // it moves from the one to the other in this time
+    float dampeningMs = 80;      // how slowly the position follows the hand, against a shaky wrist
+    float deadZonePct[2] = {};   // the real thumbsticks: this much of the way from the centre counts as centred, on each axis
+    // The centre, for each controller: this far forward and to the right from upright.
+    float centerForwardDeg[2] = {10, 10}, centerRightDeg[2] = {};
+};
+
+// What BitXR can do in a game: one for each page of the settings app that has something to switch on.
+enum Feature : unsigned {
+    kCanFov = 1, kCanGeometry = 2, kCanEffects = 4, kCanPacing = 8, kCanPushToTalk = 16, kCanOverlay = 32, kCanKeyboard = 64, kCanThumbstick = 128,
+};
+inline constexpr unsigned kDcsOnly = kCanGeometry | kCanEffects;  // they know DCS's own rendering
+inline constexpr unsigned kAllFeatures = 255;
+struct FeatureName {
+    unsigned feature;
+    const char* name;  // in [games], any case
+};
+inline constexpr FeatureName kFeatureNames[] = {
+    {kCanFov, "field of view"}, {kCanGeometry, "geometry"}, {kCanEffects, "effects"},   {kCanPacing, "pacing"},
+    {kCanPushToTalk, "push-to-talk"}, {kCanOverlay, "overlay"}, {kCanKeyboard, "keyboard"}, {kCanThumbstick, "thumbstick"},
+};
+// A line of [games]: name=features.
+struct Game {
+    std::string name;  // lower case: part of the exe name or the OpenXR application name; * = any other game
+    unsigned features = 0;
+    bool operator==(const Game&) const = default;
+};
+
 struct Config {
-    // Case-insensitive substrings matched against the exe file name and the
-    // OpenXR applicationName. Empty list matches nothing.
-    std::vector<std::string> apps = {"DCS"};
+    // [games]: where BitXR works, and with what. In any other game it does nothing.
+    std::vector<Game> games = {{"dcs", kAllFeatures}};
     // Seconds between stats lines in the log; 0 = off (no GPU queries issued).
     float statsIntervalSec = 0.0f;
 
@@ -163,6 +197,8 @@ struct Config {
     // from VD's display times, plus this many ms, instead of VD's own display
     // time. -10..10, 0 = off (VD's times pass through; the clock learns).
     float pacingDisplayShiftMs = 0;
+    // A controller's tilt instead of its thumbstick ([tilt], live; tilt.h).
+    TiltSettings tilt;
     // Push-to-talk from the VR controllers ([ptt], live): while the aircraft's
     // "COMM Push to talk (VOIP)" buttons are held, hold down this keyboard key.
     bool ptt = false;
@@ -184,7 +220,11 @@ Config loadConfig();
 // aside to the new one. (Installs leave bitxr.ini alone now; see ini_merge.h.)
 void carrySettings(const std::wstring& from, const std::wstring& to);
 
-bool appMatches(const Config& cfg, const std::string& exeName, const std::string& appName);
+bool isDcs(const std::string& exeName, const std::string& appName);
+// The features of the game with this exe or OpenXR application name; 0 when it isn't in [games].
+unsigned gameFeatures(const Config& cfg, const std::string& exeName, const std::string& appName);
+// Switches off whatever isn't in features. What the settings app shows and saves doesn't go through this.
+void keepOnly(Config& cfg, unsigned features);
 
 // Paths of the inis that loadConfig() reads: bitxr.ini, and the push-to-talk
 // settings, which are in a file of their own, never merged (ini_merge.h).
