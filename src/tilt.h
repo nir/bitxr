@@ -7,9 +7,9 @@
 // the same whether DCS counts the hand as free, on the stick or on the throttle.
 //
 // The tilt comes from the space the app made for its own grip (or aim) pose action. Only
-// for the freeze button (Settings::freezeButton), which DCS may not ask OpenXR for, are
+// for the switch button (Settings::switchButton), which DCS may not ask OpenXR for, are
 // there actions of BitXR's own, in a set of its own, added to what the app hands the runtime.
-// That can only be done while the app sets up its controllers, and is only done if freeze
+// That can only be done while the app sets up its controllers, and is only done if tilt
 // is on then; if the runtime refuses it, the app's own call is made unchanged.
 #pragma once
 
@@ -38,20 +38,20 @@ void onCreateActionSpace(XrSession session, const XrActionSpaceCreateInfo* info,
 void onDestroySpace(XrSpace space);
 void onDestroySession();  // before the runtime destroys it
 
-// The app's calls, made with the freeze button added where it is wanted.
+// The app's calls, made with the switch button added where it is wanted.
 XrResult suggestBindings(XrInstance instance, const XrInteractionProfileSuggestedBinding* suggested,
                          PFN_xrSuggestInteractionProfileBindings next);
 XrResult attachActionSets(XrSession session, const XrSessionActionSetsAttachInfo* info, PFN_xrAttachSessionActionSets next);
 XrResult syncActions(XrSession session, const XrActionsSyncInfo* info, PFN_xrSyncActions next);
 
-// DCS put the user in an aircraft (flying), or a mission ended: tilt is frozen until the next touch of
-// the freeze button, as it is when the game starts. The hands aren't in place yet then.
+// DCS put the user in an aircraft (flying), or a mission ended: the real thumbsticks are on until the
+// next tap of the switch button, as they are when the game starts. The hands aren't in place yet then.
 void onNewFlight(bool flying);
 
-// The right controller's tilt moves its thumbstick: on, set to tilt and not frozen.
+// The right controller's tilt moves its thumbstick: on, and not switched to the thumbstick.
 bool rightFlies();
 
-// "Left stick frozen" after a short touch of the freeze button or as a flight begins, once;
+// "Left on thumbstick" after a tap of the switch button or as a flight begins, once;
 // mostly empty. ms: how long to show it.
 struct Message {
     std::string text;

@@ -330,17 +330,17 @@ Config loadConfig() {
     for (int h = 0; h < 2; h++) {
         const std::string v = lower(trim(readString(file, h ? L"right" : L"left", "0", L"tilt")));
         cfg.tilt.on[h] = v != "0";
-        cfg.tilt.useStick[h] = v != "tilt" && v != "1";
     }
     auto tiltDeg = [&](const wchar_t* key, const char* def, float lo, float hi) {
         return std::clamp((float)atof(readString(file, key, def, L"tilt").c_str()), lo, hi);
     };
     cfg.tilt.rangeDeg = tiltDeg(L"range_deg", "30", 5, 90);
-    cfg.tilt.deadZonePct = tiltDeg(L"dead_zone_percent", "0", 0, 50);
-    cfg.tilt.freezeButton[0] = readString(file, L"left_freeze_button", "thumbrest_touch", L"tilt");
-    cfg.tilt.freezeButton[1] = readString(file, L"right_freeze_button", "thumbrest_touch", L"tilt");
-    cfg.tilt.triggerFires = atoi(readString(file, L"right_trigger_fires", "0", L"tilt").c_str()) != 0;
-    cfg.tilt.freezeMs = tiltDeg(L"freeze_ms", "500", 0, 5000);
+    cfg.tilt.deadZonePct[0] = tiltDeg(L"left_dead_zone_percent", "0", 0, 50);
+    cfg.tilt.deadZonePct[1] = tiltDeg(L"right_dead_zone_percent", "0", 0, 50);
+    cfg.tilt.switchButton[0] = readString(file, L"left_switch_button", "thumbrest_touch", L"tilt");
+    cfg.tilt.switchButton[1] = readString(file, L"right_switch_button", "thumbrest_touch", L"tilt");
+    cfg.tilt.triggerFires = atoi(readString(file, L"right_trigger_fires", "1", L"tilt").c_str()) != 0;
+    cfg.tilt.switchMs = tiltDeg(L"switch_ms", "500", 0, 5000);
     cfg.tilt.dampeningMs = tiltDeg(L"dampening_ms", "80", 0, 200);
     cfg.tilt.centerForwardDeg[0] = tiltDeg(L"left_center_forward_deg", "10", -90, 90);
     cfg.tilt.centerRightDeg[0] = tiltDeg(L"left_center_right_deg", "0", -90, 90);

@@ -1,4 +1,4 @@
-// The buttons that can freeze a controller's tilt ([tilt] left_ and right_freeze_button), and which of them
+// The buttons that can switch between a controller's tilt and its thumbstick ([tilt] left_ and right_switch_button), and which of them
 // the controllers have. OpenXR has no list of a controller's buttons to ask for: the VR setup
 // asks the runtime about each of these and saves the ones it has, for the page's drop-downs.
 #pragma once

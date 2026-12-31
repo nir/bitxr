@@ -64,20 +64,18 @@ XrSpace g_local = XR_NULL_HANDLE;  // level; which way it faces doesn't matter
 std::atomic<XrTime> g_time{0};
 Tilt g_tilt[2];
 Damper g_damper[2];
-Lean g_center[2];  // from the settings, or a touch of the freeze button since
+Lean g_center[2];  // from the settings, or a tap of the switch button since
 
-// The freeze button: BitXR's own actions.
+// The switch button: BitXR's own actions.
 XrActionSet g_restSet = XR_NULL_HANDLE;
 XrAction g_rest = XR_NULL_HANDLE;
 XrAction g_restPress = XR_NULL_HANDLE;  // the press of a button whose touch it is
 const Button* g_button[2] = {&kButtons[0], &kButtons[0]};  // by hand, the one these are for; stays while the app runs
 bool g_restBound = false;  // the runtime took its bindings
 std::atomic<XrSession> g_restSession{XR_NULL_HANDLE};  // the set is attached to this one
-bool g_touched[2] = {true, true};  // at the last look; at first as if touched, so a resting finger does nothing
-XrTime g_touchedAt[2] = {};  // when that touch began; 0 = it can't count
-constexpr XrTime kShortTouch = 300'000'000;  // ns; a longer one is a finger at rest
-bool g_frozen[2] = {};       // held at the centre
-XrTime g_moveAt[2] = {};     // since when it moves gently to the centre, or back to the hand; 0 = it doesn't
+Tap g_tap[2];
+bool g_onStick[2] = {};      // switched to the real thumbstick
+XrTime g_moveAt[2] = {};     // since when it moves gently from the one to the other; 0 = it doesn't
 XrVector2f g_from[2] = {};
 bool g_recentre[2] = {};     // the next pose is the new centre
 Message g_message[2];
@@ -111,81 +109,38 @@ void startMove(int hand) {  // g_mutex held
     g_from[hand] = {g_tilt[hand].x, g_tilt[hand].y};
 }
 
-// Without a touch: the controller was switched off, or to its thumbstick or back.
-void unfreeze(int hand) {  // g_mutex held
-    if (g_frozen[hand] && g_tilt[hand].known) startMove(hand);
-    g_frozen[hand] = false;
+// The controller was switched off, or the session is over.
+void forgetSwitch(int hand) {  // g_mutex held
+    g_onStick[hand] = false;
     g_recentre[hand] = false;
-    g_touched[hand] = true;
-    g_touchedAt[hand] = 0;
+    g_tap[hand].reset();
 }
 
-// As after a touch, but at once: DCS gets the centre until the first touch lets go. Only with a
-// freeze button the runtime took, or nothing could.
-void startFrozen(const char* when, bool say) {  // g_mutex held
-    if (!g_on || g_restSession == XR_NULL_HANDLE) return;
-    for (int h = 0; h < 2; h++) {
-        if (!g_set.on[h] || g_set.useStick[h]) continue;
-        g_frozen[h] = true;
-        g_recentre[h] = false;
-        g_moveAt[h] = 0;
-        g_touched[h] = true;
-        g_touchedAt[h] = 0;
-        g_damper[h].reset();
-        g_tilt[h].known = true;  // the centre, tracked or not
-        logf("tilt: %s stick starts frozen: %s", h ? "right" : "left", when);
-        if (say) {
-            g_message[h] = {std::string(h ? "Right" : "Left") + " stick frozen. Tap to unfreeze", 5000};
-            g_haveMessage[h] = true;
-        }
-    }
+// As after a tap, but at once: DCS gets the real thumbstick until the first tap.
+void startOnStick(int h, const char* when, bool say) {  // g_mutex held
+    if (!g_on || !g_set.on[h]) return;
+    g_onStick[h] = true;
+    g_recentre[h] = false;
+    g_moveAt[h] = 0;
+    g_tap[h].reset();
+    g_damper[h].reset();
+    logf("tilt: %s starts on its thumbstick: %s", h ? "right" : "left", when);
+    if (!say) return;
+    g_message[h] = {std::string(h ? "Right" : "Left") + " on thumbstick. " +
+                        (g_restSession != XR_NULL_HANDLE ? "Tap for tilt" : "Restart the game for tilt"), 5000};
+    g_haveMessage[h] = true;
 }
 
 // On the way to a position, which may be moving itself. It starts and ends gently.
 XrVector2f easeFrom(int hand, const XrVector2f& to, XrTime now) {  // g_mutex held
     if (!g_moveAt[hand]) return to;
-    const float t = g_set.freezeMs > 0 ? float(now - g_moveAt[hand]) / 1e6f / g_set.freezeMs : 1.0f;
+    const float t = g_set.switchMs > 0 ? float(now - g_moveAt[hand]) / 1e6f / g_set.switchMs : 1.0f;
     if (t >= 1) {
         g_moveAt[hand] = 0;
         return to;
     }
     const float k = t * t * (3 - 2 * t);
     return {g_from[hand].x + (to.x - g_from[hand].x) * k, g_from[hand].y + (to.y - g_from[hand].y) * k};
-}
-
-// A short touch of the freeze button freezes the stick at its centre. The next one lets go,
-// and the way the controller is held then is its centre. It counts when the finger
-// lifts, and not if the button was pressed as well.
-void checkFreezeButton(XrSession session, int hand) {  // g_mutex held
-    if (g_restSession != session) return;
-    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, g_rest, g_handPath[hand]};
-    XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
-    if (XR_FAILED(fn.GetActionStateBoolean(session, &gi, &st)) || !st.isActive) {
-        // As in the headset's own menu: that is no lift of the finger, and no touch begins with its end.
-        g_touched[hand] = true;
-        g_touchedAt[hand] = 0;
-        return;
-    }
-    const bool touched = st.currentState, was = g_touched[hand];
-    const XrTime now = g_time;
-    g_touched[hand] = touched;
-    if (touched && !was) g_touchedAt[hand] = now;
-    if (touched && g_restPress != XR_NULL_HANDLE) {
-        gi.action = g_restPress;
-        XrActionStateBoolean press{XR_TYPE_ACTION_STATE_BOOLEAN};
-        if (XR_SUCCEEDED(fn.GetActionStateBoolean(session, &gi, &press)) && press.isActive && press.currentState)
-            g_touchedAt[hand] = 0;
-    }
-    if (touched || !was) return;
-    const XrTime since = g_touchedAt[hand];
-    g_touchedAt[hand] = 0;
-    if (!since || now - since > kShortTouch || !g_tilt[hand].known) return;
-    g_frozen[hand] = !g_frozen[hand];
-    if (g_frozen[hand]) startMove(hand);
-    else g_recentre[hand] = true;  // on its way to the centre still, it goes on from there
-    g_message[hand] = {std::string(hand ? "Right" : "Left") + " stick " + (g_frozen[hand] ? "frozen" : "unfreezing and centering"), 2000};
-    g_haveMessage[hand] = true;
-    logf("tilt: %s for %.0f ms. %s", g_button[hand]->id, float(now - since) / 1e6f, g_message[hand].text.c_str());
 }
 
 // The hand's real thumbstick, from the app's own actions for it.
@@ -207,6 +162,35 @@ bool realStick(XrSession session, int hand, XrVector2f& v) {  // g_mutex held
         have |= axis;
     }
     return have != 0;
+}
+
+// A tap of the switch button switches to the real thumbstick, the next one back to the tilt, and
+// the way the controller is held then is its centre.
+void checkSwitchButton(XrSession session, int hand) {  // g_mutex held
+    if (g_restSession != session) return;
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, g_rest, g_handPath[hand]};
+    XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
+    if (XR_FAILED(fn.GetActionStateBoolean(session, &gi, &st)) || !st.isActive) {
+        g_tap[hand].reset();  // as in the headset's own menu: no lift of the finger, and no touch begins with its end
+        return;
+    }
+    bool spoiled = false;
+    if (st.currentState && g_restPress != XR_NULL_HANDLE) {  // pressed, not only touched
+        gi.action = g_restPress;
+        XrActionStateBoolean press{XR_TYPE_ACTION_STATE_BOOLEAN};
+        spoiled = XR_SUCCEEDED(fn.GetActionStateBoolean(session, &gi, &press)) && press.isActive && press.currentState;
+    }
+    XrVector2f v{};
+    if (st.currentState && !strcmp(g_button[hand]->input, "thumbstick/touch") && realStick(session, hand, v)) spoiled |= pushed(g_set, hand, v);
+    const XrTime tap = g_tap[hand].update(st.currentState, spoiled, g_time);
+    if (!tap) return;
+    if (g_tilt[hand].known) startMove(hand);  // from wherever it is, also on its way still
+    g_onStick[hand] = !g_onStick[hand];
+    g_recentre[hand] = !g_onStick[hand];
+    g_damper[hand].reset();  // it starts at the new one
+    g_message[hand] = {std::string(hand ? "Right" : "Left") + (g_onStick[hand] ? " on thumbstick" : " on tilt, centering"), 2000};
+    g_haveMessage[hand] = true;
+    logf("tilt: %s for %.0f ms. %s", g_button[hand]->id, float(tap) / 1e6f, g_message[hand].text.c_str());
 }
 
 void noteState(int hand, int state) {  // g_mutex held
@@ -257,34 +241,36 @@ void shutdown() {
     g_rest = g_restPress = XR_NULL_HANDLE;
     g_restBound = false;
     g_restSession = XR_NULL_HANDLE;
-    for (int h = 0; h < 2; h++) unfreeze(h);
+    for (int h = 0; h < 2; h++) forgetSwitch(h);
 }
 
 void configure(const Settings& s, bool tellsFlights) {
     std::lock_guard lock(g_mutex);
     g_tellsFlights = tellsFlights;
     const Settings& o = g_set;
-    bool changed = s.rangeDeg != o.rangeDeg || s.dampeningMs != o.dampeningMs || s.freezeMs != o.freezeMs || s.deadZonePct != o.deadZonePct;
+    bool changed = s.rangeDeg != o.rangeDeg || s.dampeningMs != o.dampeningMs || s.switchMs != o.switchMs;
     for (int h = 0; h < 2; h++)
-        changed |= s.on[h] != o.on[h] || s.useStick[h] != o.useStick[h] || s.freezeButton[h] != o.freezeButton[h] || s.centerForwardDeg[h] != o.centerForwardDeg[h] || s.centerRightDeg[h] != o.centerRightDeg[h];
+        changed |= s.on[h] != o.on[h] || s.deadZonePct[h] != o.deadZonePct[h] || s.switchButton[h] != o.switchButton[h] || s.centerForwardDeg[h] != o.centerForwardDeg[h] || s.centerRightDeg[h] != o.centerRightDeg[h];
     if (changed)
-        logf("tilt: left %s, centre %.0f forward and %.0f to the right; right %s, centre %.0f and %.0f; full at %.0f degrees from it; dampening %.0f ms; dead zone %.0f%%; freeze buttons %s and %s, centred in %.0f ms",
-             s.on[0] ? s.useStick[0] ? "on, thumbstick" : "on" : "off", s.centerForwardDeg[0], s.centerRightDeg[0], s.on[1] ? s.useStick[1] ? "on, thumbstick" : "on" : "off",
+        logf("tilt: left %s, centre %.0f forward and %.0f to the right; right %s, centre %.0f and %.0f; full at %.0f degrees from it; dampening %.0f ms; thumbstick dead zones %.0f%% and %.0f%%; switch buttons %s and %s, in %.0f ms",
+             s.on[0] ? "on" : "off", s.centerForwardDeg[0], s.centerRightDeg[0], s.on[1] ? "on" : "off",
              s.centerForwardDeg[1], s.centerRightDeg[1], s.rangeDeg, s.dampeningMs,
-             s.deadZonePct, s.freezeButton[0].c_str(), s.freezeButton[1].c_str(), s.freezeMs);
-    for (int h = 0; h < 2; h++)  // a centre set by a touch stays until the settings bring another
+             s.deadZonePct[0], s.deadZonePct[1], s.switchButton[0].c_str(), s.switchButton[1].c_str(), s.switchMs);
+    for (int h = 0; h < 2; h++)  // a centre set by a tap stays until the settings bring another
         if (s.centerForwardDeg[h] != o.centerForwardDeg[h] || s.centerRightDeg[h] != o.centerRightDeg[h])
             g_center[h] = {s.centerRightDeg[h], s.centerForwardDeg[h]};
-    bool switched[2];
-    for (int h = 0; h < 2; h++) switched[h] = s.useStick[h] != o.useStick[h];
+    bool begins[2];
+    for (int h = 0; h < 2; h++) begins[h] = s.on[h] && !o.on[h] && g_time;
     g_set = s;
-    for (int h = 0; h < 2; h++)
-        if (switched[h]) g_damper[h].reset();
     for (int h = 0; h < 2; h++)
         if (!s.on[h]) g_tilt[h] = {}, g_state[h] = -1, g_damper[h].reset();
     for (int h = 0; h < 2; h++)
-        if (!s.on[h] || switched[h]) unfreeze(h);
+        if (!s.on[h]) forgetSwitch(h);
     g_on = g_ready && (s.on[0] || s.on[1]);
+    // Switched on while the game runs: on the thumbstick, as at every start. The button to tilt with is there
+    // only if one of the two was on as the game started.
+    for (int h = 0; h < 2; h++)
+        if (begins[h] && g_on) startOnStick(h, "switched on", true);
 }
 
 void onCreateAction(const XrActionCreateInfo* info, XrAction action) {
@@ -342,7 +328,7 @@ void onDestroySession() {
     g_spaces.clear();
     g_time = 0;
     g_restSession = XR_NULL_HANDLE;
-    for (int h = 0; h < 2; h++) g_tilt[h] = {}, g_state[h] = -1, g_damper[h].reset(), unfreeze(h), g_moveAt[h] = 0;
+    for (int h = 0; h < 2; h++) g_tilt[h] = {}, g_state[h] = -1, g_damper[h].reset(), forgetSwitch(h), g_moveAt[h] = 0;
 }
 
 XrResult suggestBindings(XrInstance instance, const XrInteractionProfileSuggestedBinding* s,
@@ -354,7 +340,7 @@ XrResult suggestBindings(XrInstance instance, const XrInteractionProfileSuggeste
         if (g_ready && (g_set.on[0] || g_set.on[1]) && XR_SUCCEEDED(fn.StringToPath(instance, kTouchProfile, &touch)) &&
             s->interactionProfile == touch) {
             if (g_restSet == XR_NULL_HANDLE) {
-                for (int h = 0; h < 2; h++) g_button[h] = &buttonOf(h, g_set.freezeButton[h]);
+                for (int h = 0; h < 2; h++) g_button[h] = &buttonOf(h, g_set.switchButton[h]);
                 XrActionSetCreateInfo si{XR_TYPE_ACTION_SET_CREATE_INFO};
                 strcpy_s(si.actionSetName, "bitxr");
                 strcpy_s(si.localizedActionSetName, "BitXR");
@@ -369,8 +355,8 @@ XrResult suggestBindings(XrInstance instance, const XrInteractionProfileSuggeste
                 };
                 if (XR_FAILED(fn.CreateActionSet(instance, &si, &g_restSet))) {
                     g_restSet = XR_NULL_HANDLE;
-                } else if (!create("freeze", "Freeze the controller's tilt", g_rest) ||
-                           ((g_button[0]->press || g_button[1]->press) && !create("freeze_press", "Not a freeze: the button is pressed", g_restPress))) {
+                } else if (!create("switch", "Switch between tilt and thumbstick", g_rest) ||
+                           ((g_button[0]->press || g_button[1]->press) && !create("switch_press", "No switch: the button is pressed", g_restPress))) {
                     fn.DestroyActionSet(g_restSet);
                     g_restSet = XR_NULL_HANDLE;
                     g_rest = g_restPress = XR_NULL_HANDLE;
@@ -394,7 +380,7 @@ XrResult suggestBindings(XrInstance instance, const XrInteractionProfileSuggeste
         const XrResult res = next(instance, &with);
         std::lock_guard lock(g_mutex);
         g_restBound = XR_SUCCEEDED(res);
-        logf("tilt: the freeze button (left %s, right %s) %s", g_button[0]->id, g_button[1]->id,
+        logf("tilt: the switch button (left %s, right %s) %s", g_button[0]->id, g_button[1]->id,
              g_restBound ? "is asked for with the app's buttons" : "was refused by the runtime");
         if (g_restBound) return res;
     }
@@ -418,10 +404,10 @@ XrResult attachActionSets(XrSession session, const XrSessionActionSetsAttachInfo
         if (XR_SUCCEEDED(res)) {
             std::lock_guard lock(g_mutex);
             g_restSession = session;
-            startFrozen("the game starts", !g_tellsFlights);
+            for (int h = 0; h < 2; h++) startOnStick(h, "the game starts", !g_tellsFlights);
             return res;
         }
-        logf("tilt: the runtime wouldn't attach the freeze button (%d)", (int)res);
+        logf("tilt: the runtime wouldn't attach the switch button (%d)", (int)res);
     }
     return next(session, info);
 }
@@ -438,7 +424,7 @@ XrResult syncActions(XrSession session, const XrActionsSyncInfo* info, PFN_xrSyn
 
 bool rightFlies() {
     std::lock_guard lock(g_mutex);
-    return g_on && g_set.on[1] && !g_set.useStick[1] && !g_frozen[1] && g_tilt[1].known;
+    return g_on && g_set.on[1] && !g_onStick[1] && g_tilt[1].known;
 }
 
 Message takeMessage(int hand) {
@@ -450,7 +436,8 @@ Message takeMessage(int hand) {
 
 void onNewFlight(bool flying) {
     std::lock_guard lock(g_mutex);
-    startFrozen(flying ? "a flight begins" : "the mission ended", flying);
+    if (g_restSession == XR_NULL_HANDLE) return;  // no button, so no way back to the tilt
+    for (int h = 0; h < 2; h++) startOnStick(h, flying ? "a flight begins" : "the mission ended", flying);
 }
 
 void onWaitFrame(XrTime t) { g_time = t; }
@@ -472,15 +459,7 @@ void onSync(XrSession session) {
     float angles[2][2] = {};
     for (int h = 0; h < 2; h++) {
         if (!g_set.on[h]) continue;
-        if (!g_set.useStick[h]) checkFreezeButton(session, h);  // a real thumbstick centres itself
-        if (g_frozen[h] && g_tilt[h].known) {  // to the centre and held there, tracked or not
-            Tilt& t = g_tilt[h];
-            const XrVector2f v = easeFrom(h, {0, 0}, time);
-            t.moved = t.x != v.x || t.y != v.y;
-            t.x = v.x, t.y = v.y;
-            g_damper[h].reset();  // let go, it starts at the hand
-            continue;
-        }
+        checkSwitchButton(session, h);
         const Tilt was = g_tilt[h];
         auto take = [&](const XrVector2f& v) {
             Tilt& t = g_tilt[h];
@@ -488,14 +467,14 @@ void onSync(XrSession session) {
             t.x = v.x, t.y = v.y;
             t.moved = !was.known || t.x != was.x || t.y != was.y;
         };
-        if (g_set.useStick[h]) {
+        if (g_onStick[h]) {
             g_tilt[h] = {};
             XrVector2f v{};
             if (!realStick(session, h, v)) {
                 g_damper[h].reset();
                 continue;
             }
-            take(easeFrom(h, deadZone(g_set, g_damper[h].follow(v, time, g_set.dampeningMs)), time));
+            take(easeFrom(h, deadZone(g_set, h, g_damper[h].follow(v, time, g_set.dampeningMs)), time));
             angles[h][0] = v.x, angles[h][1] = v.y;
             noteState(h, 4);
             continue;
@@ -532,7 +511,7 @@ void onSync(XrSession session) {
         }
         Settings set = g_set;
         set.centerForwardDeg[h] = g_center[h].forward, set.centerRightDeg[h] = g_center[h].right;
-        take(easeFrom(h, deadZone(set, stick(set, g_damper[h].follow(fromCenter(set, h, l), time, set.dampeningMs))), time));
+        take(easeFrom(h, stick(set, g_damper[h].follow(fromCenter(set, h, l), time, set.dampeningMs)), time));
         angles[h][0] = l.right, angles[h][1] = l.forward;
         noteState(h, pose == kGrip ? 3 : 2);
     }
@@ -540,21 +519,10 @@ void onSync(XrSession session) {
     if (now < g_nextLog) return;
     g_nextLog = now + 5000;
     for (int h = 0; h < 2; h++)
-        if (g_tilt[h].known && !g_frozen[h])
-            logf(g_set.useStick[h] ? "tilt: %s real thumbstick %.2f, %.2f: the app gets %.2f, %.2f"
+        if (g_tilt[h].known)
+            logf(g_onStick[h] ? "tilt: %s real thumbstick %.2f, %.2f: the app gets %.2f, %.2f"
                                    : "tilt: %s controller %.0f degrees to the right, %.0f forward: thumbstick %.2f, %.2f",
                  h ? "right" : "left", angles[h][0], angles[h][1], g_tilt[h].x, g_tilt[h].y);
-}
-
-// Frozen, and the app has had the centre: from then on its thumbstick is not active, as if
-// the controller were off, so that it doesn't get in the way of real rudders.
-template <class State>
-bool silent(int hand, State* st) {  // g_mutex held
-    if (!g_frozen[hand] || g_moveAt[hand] || g_tilt[hand].moved) return false;
-    st->currentState = {};
-    st->isActive = st->changedSinceLastSync = XR_FALSE;
-    st->lastChangeTime = 0;
-    return true;
 }
 
 void onState(const XrActionStateGetInfo* info, XrActionStateFloat* st) {
@@ -562,7 +530,7 @@ void onState(const XrActionStateGetInfo* info, XrActionStateFloat* st) {
     std::lock_guard lock(g_mutex);
     int axis = 0;
     const int h = sourceOf(info, axis);
-    if (h < 0 || axis == kBoth || !g_tilt[h].known || silent(h, st)) return;
+    if (h < 0 || axis == kBoth || !g_tilt[h].known) return;
     st->currentState = axis == kX ? g_tilt[h].x : g_tilt[h].y;
     st->changedSinceLastSync = g_tilt[h].moved;
     if (g_tilt[h].moved) st->lastChangeTime = g_time;
@@ -573,7 +541,7 @@ void onState(const XrActionStateGetInfo* info, XrActionStateVector2f* st) {
     std::lock_guard lock(g_mutex);
     int axis = 0;
     const int h = sourceOf(info, axis);
-    if (h < 0 || axis != kBoth || !g_tilt[h].known || silent(h, st)) return;
+    if (h < 0 || axis != kBoth || !g_tilt[h].known) return;
     st->currentState = {g_tilt[h].x, g_tilt[h].y};
     st->changedSinceLastSync = g_tilt[h].moved;
     if (g_tilt[h].moved) st->lastChangeTime = g_time;

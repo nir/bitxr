@@ -566,12 +566,12 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
     return g.next.ReleaseSwapchainImage(swapchain, info);
 }
 
-// In DCS it is frozen again at every flight.
+// In DCS it is back on the thumbstick at every flight.
 void configureTilt(const TiltSettings& t) {
     tilt::configure(t, g.dcs);
-    const bool tilts = (t.on[0] && !t.useStick[0]) || (t.on[1] && !t.useStick[1]);
+    const bool tilts = t.on[0] || t.on[1];
     ptt::watchFlights(g.dcs && tilts ? tilt::onNewFlight : nullptr);
-    ptt::configureFire(g.dcs && t.triggerFires && t.on[1] && !t.useStick[1], tilt::rightFlies);
+    ptt::configureFire(g.dcs && t.triggerFires && t.on[1], tilt::rightFlies);
 }
 
 // Called with g.mutex held, only when the watcher published a new config.

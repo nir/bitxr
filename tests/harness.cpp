@@ -333,7 +333,7 @@ XrResult XRAPI_CALL rt_GetActionStateFloat(XrSession, const XrActionStateGetInfo
     return XR_SUCCESS;
 }
 
-// BITXR_HARNESS_TILT: controllers that lean, for [tilt]. "stick": frozen by touching the thumbstick.
+// BITXR_HARNESS_TILT: controllers that lean, for [tilt]. "stick": switched by touching the thumbstick.
 XrQuaternionf quatMul(const XrQuaternionf& a, const XrQuaternionf& b) {
     return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
             a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
@@ -521,7 +521,7 @@ int main(int argc, char** argv) {
     SetEnvironmentVariableA("BITXR_DCS_DIR", dcsDir.c_str());
     // BITXR_HARNESS_PANEL: the stats panel, switched on and off live.
     if (getenv("BITXR_HARNESS_PANEL") || getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TILT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
-        writeIni(0, 0, false, getenv("BITXR_HARNESS_TILT") ? (std::string("[tilt]\nleft=1\nright=1\nright_freeze_button=a_press\n") + (*getenv("BITXR_HARNESS_TILT") == 's' ? "left_freeze_button=thumbstick_touch\n" : "")).c_str() : "");
+        writeIni(0, 0, false, getenv("BITXR_HARNESS_TILT") ? (std::string("[tilt]\nleft=1\nright=1\nright_switch_button=a_press\n") + (*getenv("BITXR_HARNESS_TILT") == 's' ? "left_switch_button=thumbstick_touch\n" : "")).c_str() : "");
         SetEnvironmentVariableA("BITXR_CONFIG", timingIni.c_str());
     }
     printf("mode: %s\n", doubleWide ? "one double-wide swapchain" : "one swapchain per eye");
@@ -2278,7 +2278,7 @@ int main(int argc, char** argv) {
         ps.suggestedBindings = sb.data();
         CHECK(XR_SUCCEEDED(xrSuggestInteractionProfileBindings(instance, &ps)), "suggest failed");
         const bool byStick = *getenv("BITXR_HARNESS_TILT") == 's';
-        CHECK(g_fakeBindings.size() == sb.size() + (byStick ? 3 : 2), "tilt: %zu bindings, not the app's and the freeze button's", g_fakeBindings.size());
+        CHECK(g_fakeBindings.size() == sb.size() + (byStick ? 3 : 2), "tilt: %zu bindings, not the app's and the switch button's", g_fakeBindings.size());
         const XrActionSet appSet = (XrActionSet)(uintptr_t)0xAC5;
         XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO, nullptr, 1, &appSet};
         CHECK(XR_SUCCEEDED(xrAttachSessionActionSets(session, &at)) && g_attached.size() == 2 && g_attached[0] == appSet,
@@ -2339,7 +2339,15 @@ int main(int argc, char** argv) {
             XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
             xrEndFrame(session, &fei);
         };
-        {  // The freeze button the VR setup picks, as the best ones go missing one by one.
+        const std::string aPress = "/user/hand/right/input/a/click";  // the right controller's own button
+        const std::string rest = byStick ? "/user/hand/left/input/thumbstick/touch" : "/user/hand/left/input/thumbrest/touch";
+        auto tap = [&](int h) {  // and waits until it is there
+            g_pressed = {}, read(h);
+            g_pressed = {h ? aPress : rest}, read(h), read(h);
+            g_pressed = {};
+            for (int i = 0; i < 60; i++) read(h);
+        };
+        {  // The switch button the VR setup picks, as the best ones go missing one by one.
             using namespace bitxr::tilt;
             const char* order[2][8] = {
                 {"thumbrest_touch", "thumbstick_touch", "y_touch", "x_touch", "thumbstick_press", "y_press", "x_press", "none"},
@@ -2348,7 +2356,7 @@ int main(int argc, char** argv) {
                 unsigned has = 0;
                 for (int i = 0; i < kButtonCount; i++)
                     if (kButtons[i].hands >> h & 1) has |= 1u << i;
-                CHECK(pickButton(h, has, "grip_press") == "grip_press", "tilt: the user's freeze button was changed");
+                CHECK(pickButton(h, has, "grip_press") == "grip_press", "tilt: the user's switch button was changed");
                 for (const char* want : order[h]) {
                     const std::string got = pickButton(h, has, "none");
                     CHECK(got == want, "tilt: hand %d: picked %s, not %s", h, got.c_str(), want);
@@ -2356,10 +2364,10 @@ int main(int argc, char** argv) {
                         if (got == kButtons[i].id) has &= ~(1u << i);
                 }
             }
-            printf("tilt: freeze buttons picked in order\n");
+            printf("tilt: switch buttons picked in order\n");
         }
         {  // The VR setup's panels, as a picture (RGBA) to look at.
-            bitxr::tiltpanel::State ps2{{{true, 0.35f, -0.6f, false, true}, {true, 0, 0, false, false}}, {30, 100, 8}, bitxr::tiltpanel::kMore};
+            bitxr::tiltpanel::State ps2{{{true, 0.35f, -0.6f, false, true}, {true, 0, 0, false, false}}, {30, 100, 20, 8}, bitxr::tiltpanel::kMore};
             std::vector<uint32_t> pix;
             bitxr::tiltpanel::draw(ps2, pix);
             if (FILE* f = fopen((outDir + "\\tiltpanel.rgba").c_str(), "wb")) fwrite(pix.data(), 4, pix.size(), f), fclose(f);
@@ -2367,20 +2375,30 @@ int main(int argc, char** argv) {
             auto px = [&](int x, int y) { return pix[size_t(y) * kW + x]; };
             const int half = kSquare / 2;
             for (int k = 0; k < kSliders; k++) {
-                CHECK(hit(float(kTrackX0), float(kRowY + k * kRowH + 38)) == kTrack + k && hit(490, float(kRowY + k * kRowH + 38)) == kLess + k &&
+                CHECK(hit(float(kTrackX0), float(kRowY + k * kRowH + 38)) == kTrack + k && hit(520, float(kRowY + k * kRowH + 38)) == kLess + k &&
                       hit(1090, float(kRowY + k * kRowH + 38)) == kMore + k, "tilt panel: slider %d isn't where it is drawn", k);
                 CHECK(valueAt(k, 0) == kSlider[k].lo && valueAt(k, 2000) == kSlider[k].hi, "tilt panel: slider %d's ends", k);
             }
-            CHECK(hit(300, 1280) == kBar && hit(300, 300) == kNone && hit(600, 1280) == kReset && hit(900, 1280) == kDone && hit(355, 700) == kMode && hit(1145, 700) == kMode + 1, "tilt panel: hits");
+            CHECK(hit(300, 1374) == kBar && hit(300, 300) == kNone && hit(600, 1374) == kReset && hit(900, 1374) == kDone && hit(355, 700) == kMode && hit(1145, 700) == kMode + 1, "tilt panel: hits");
             CHECK(px(kPanelW / 2 + int(0.35f * half), kSquareY + half + int(0.6f * half)) == 0xFFFFFFFF, "tilt panel: no cross where it should be");
+            for (int h = 0; h < 2; h++) {  // the dead zone's band: only the one that shows its thumbstick
+                const int mx = (h ? kW - kPanelW : 0) + kPanelW / 2, at = kSquareY + half;
+                CHECK((px(mx - half + 20, at - int(0.18f * half)) != px(mx - half + 20, at - int(0.3f * half))) == !h, "tilt panel: hand %d's dead zone", h);
+            }
             CHECK(px(kW / 2, 300) >> 24 == 0 && px(20, 300) >> 24 == 255, "tilt panel: the gap between the panels isn't clear");
         }
         lean(0, 15, 0), lean(1, 15, 0);
-        expect("the game starts, frozen", 0, 0, 0, false);
-        expect("the game starts, frozen", 1, 0, 0, false);
+        expect("the game starts, on the stick", 0, 0, 0);
+        expect("the game starts, on the stick", 1, 0, 0);
         live("");
         expect("off", 1, 0, 0);
+        lean(1, 0, 0);
+        g_thumb[1] = {0.4f, 0};
         live("[tilt]\nright=1\n");
+        expect("switched on, on the thumbstick", 1, 0.4f, 0);
+        g_thumb[1] = {};
+        tap(1);
+        lean(1, 15, 0);
         expect("half way to the right", 1, 0.5f, 0);
         expect("the other hand stays", 0, 0, 0);
         lean(1, -15, 0), expect("left", 1, -0.5f, 0);
@@ -2396,6 +2414,7 @@ int main(int argc, char** argv) {
         live("[tilt]\nleft=1\nright=1\nrange_deg=20\nleft_center_forward_deg=30\nleft_center_right_deg=10\n"
              "right_center_forward_deg=30\nright_center_right_deg=-10\n");
         lean(0, 10, 30), lean(1, -10, 30);  // both lean inwards
+        tap(0);
         expect("both centred", 0, 0, 0);
         expect("both centred", 1, 0, 0);
         lean(0, 20, 40);
@@ -2430,19 +2449,23 @@ int main(int argc, char** argv) {
             CHECK(ms ? part > 0.5f && part < 0.75f : part > 0.99f, "tilt: dampening %d ms: %.2f of the way", ms, part);
             CHECK(g.x > 0.99f, "tilt: dampening %d ms: ends at %.2f", ms, g.x);
         }
-        const std::string rest = byStick ? "/user/hand/left/input/thumbstick/touch" : "/user/hand/left/input/thumbrest/touch";
         auto touch = [&] { g_pressed = {rest}, read(0), read(0), g_pressed = {}, read(0); };
         live("");
         g_pressed = {rest};  // the thumb rests there already when it is switched on
         live("[tilt]\nleft=1\nright=1\ndampening_ms=100\n");
-        lean(0, 15, 0), lean(1, 15, 0);
+        lean(0, 0, 0), lean(1, 0, 0);
+        g_thumb[0] = {0.4f, 0};
         for (int i = 0; i < 100; i++) read(0);
-        lean(0, 18, 0);
-        for (int i = 0; i < 100; i++) read(0);
-        expect("a thumb already there does nothing", 0, 0.6f, 0);
+        expect("a thumb already there does nothing", 0, 0.4f, 0);
         g_pressed = {};
         for (int i = 0; i < 10; i++) read(0);
-        expect("nor does lifting it", 0, 0.6f, 0);
+        expect("nor does lifting it", 0, 0.4f, 0);
+        g_thumb[0] = {};
+        for (int i = 0; i < 60; i++) read(0);
+        tap(0), tap(1);
+        lean(0, 18, 0), lean(1, 15, 0);
+        for (int i = 0; i < 100; i++) read(0);
+        expect("on the tilt", 0, 0.6f, 0);
         g_pressed = {rest};
         for (int i = 0; i < 40; i++) read(0);
         g_pressed = {};
@@ -2462,7 +2485,7 @@ int main(int argc, char** argv) {
             for (int i = 0; i < n; i++) {
                 const Got g = read(0);
                 const float x = g.x;
-                CHECK(g.active == 3 || (!g.active && !x && !last), "tilt: not active at %.2f after %.2f", x, last);
+                CHECK(g.active == 3, "tilt: not active at %.2f after %.2f", x, last);
                 step = std::max(step, std::fabs(x - last));
                 last = x;
             }
@@ -2471,68 +2494,81 @@ int main(int argc, char** argv) {
         expect("nothing until the thumb lifts", 0, 0.6f, 0);
         g_pressed = {};
         follow(1);
-        CHECK(std::fabs(last - 0.6f) < 0.02f, "tilt: frozen, it jumps to %.2f", last);
+        CHECK(std::fabs(last - 0.6f) < 0.02f, "tilt: on the stick, it jumps to %.2f", last);
         lean(0, -30, 20), lean(1, -30, 0);  // the hand goes away; the stick only goes to the centre
         follow(frames / 2);
         CHECK(std::fabs(last - 0.3f) < 0.06f, "tilt: half way to the centre it is at %.2f", last);
         follow(frames / 2 + 2);
-        printf("tilt: frozen, largest step %.3f, then at %.2f\n", step, last);
-        CHECK(step < 0.06f, "tilt: frozen, a step of %.2f", step);  // 0.025 a frame, twice that over a skipped refresh
-        expect("frozen", 0, 0, 0, false);
+        printf("tilt: on the stick, largest step %.3f, then at %.2f\n", step, last);
+        CHECK(step < 0.06f, "tilt: on the stick, a step of %.2f", step);  // 0.025 a frame, twice that over a skipped refresh
+        expect("on the stick", 0, 0, 0);
         expect("the other hand isn't", 1, -1, 0);
         g_tracked = false;
-        expect("frozen, not tracked", 0, 0, 0, false);
+        expect("on the stick, not tracked", 0, 0, 0);
         g_tracked = true;
         touch();
-        expect("unfrozen, centred as it is held", 0, 0, 0);
+        expect("on tilt again, centred as it is held", 0, 0, 0);
         lean(0, -15, 5);
         for (int i = 0; i < 100; i++) read(0);
         expect("from the new centre", 0, 0.5f, -0.5f);
         expect("the other hand keeps its own", 1, -1, 0);
         live("[tilt]\nleft=1\nright=1\n");
         expect("a setting changed, same centre", 0, 0.5f, -0.5f);
-        step = 0, last = 0.5f;  // unfrozen while still on its way to the centre
+        step = 0, last = 0.5f;  // back to the tilt while still on its way to the thumbstick
         g_pressed = {rest}, read(0), g_pressed = {};
         follow(frames / 3);
         g_pressed = {rest}, follow(2), g_pressed = {};
         follow(frames);
-        CHECK(step < 0.06f, "tilt: unfrozen on the way, a step of %.2f", step);
-        expect("unfrozen on the way", 0, 0, 0);
+        CHECK(step < 0.06f, "tilt: on tilt again on the way, a step of %.2f", step);
+        expect("on tilt again on the way", 0, 0, 0);
         live("[tilt]\nleft=1\nright=1\nleft_center_right_deg=15\n");
         lean(0, 15, 0);
         expect("a centre from the settings again", 0, 0, 0);
-        const std::string aPress = "/user/hand/right/input/a/click";  // the right controller's own button
         live("[tilt]\nleft=1\nright=1\n");
         lean(0, 15, 0), lean(1, 15, 0);
         read(1);  // seen released once since the switch went on
         g_pressed = {aPress}, read(1), read(1), g_pressed = {};
         for (int i = 0; i < 60; i++) read(1);
-        expect("right frozen by its own button", 1, 0, 0, false);
+        expect("right on the stick by its own button", 1, 0, 0);
         expect("and only the right", 0, 0.5f, 0);
         g_pressed = {aPress}, read(1), g_pressed = {}, read(1);
         lean(1, 0, 0);
-        expect("right unfrozen, centred", 1, -0.5f, 0);
-        // The real thumbstick, one that drifts: the dead zone hides it, the rest of the way is whole.
-        live("[tilt]\nleft=thumbstick\nright=tilt\ndead_zone_percent=20\n");
+        for (int i = 0; i < 60; i++) read(1);  // on its way
+        expect("right on tilt again, centred", 1, -0.5f, 0);
+        // A real thumbstick that drifts: the dead zone hides it, the rest of the way is whole.
+        tap(0);
+        live("[tilt]\nleft=1\nright=1\nleft_dead_zone_percent=20\nright_dead_zone_percent=40\n");
         lean(1, 0, 0);
         g_thumb[0] = {0.12f, -0.15f};
         expect("thumbstick, drifting", 0, 0, 0);
         g_thumb[0] = {0.6f, -1};
         expect("thumbstick, moved", 0, 0.5f, -1);
+        lean(1, 18, 0);  // its centre is at 15
+        expect("tilt, no dead zone", 1, 0.1f, 0);
+        // Both on the thumbstick: each has its own dead zone.
+        lean(0, 0, 0), lean(1, 0, 0);
+        g_thumb[0] = g_thumb[1] = {};
+        read(0), tap(1);
+        g_thumb[0] = g_thumb[1] = {0.6f, 0.3f};
         for (int i = 0; i < 60; i++) read(0);
-        touch();
+        expect("switched, left dead zone", 0, 0.5f, 0.125f);
+        expect("switched, right dead zone", 1, 0.333f, 0);
+        if (byStick) {  // a short push of the thumbstick is no tap, although it is touched for it
+            touch();
+            for (int i = 0; i < 60; i++) read(0);
+            expect("pushed, not tapped", 0, 0.5f, 0.125f);
+            g_thumb[0] = {0.15f, 0}, touch();  // it only drifts
+        } else {
+            touch();
+        }
         for (int i = 0; i < 60; i++) read(0);
-        expect("thumbstick, no freeze", 0, 0.5f, -1);
-        live("[tilt]\nleft=tilt\nright=tilt\n");  // frozen as a tilt, then switched to the thumbstick
-        lean(0, 0, 0);
-        read(0), touch();
-        for (int i = 0; i < 60; i++) read(0);
-        lean(0, 15, 0);
-        expect("tilt, frozen", 0, 0, 0, false);
-        live("[tilt]\nleft=thumbstick\nright=tilt\n");
-        for (int i = 0; i < 60; i++) read(0);
-        expect("switched to thumbstick", 0, 0.6f, -1);
-        live("[tilt]\nleft=thumbstick\nright=tilt\ndampening_ms=100\n");
+        expect("tapped, back on the tilt", 0, 0, 0);
+        g_pressed = {aPress}, read(1), g_pressed = {}, read(1);
+        g_thumb[0] = g_thumb[1] = {};
+        g_thumb[0] = {0.6f, -1};
+        live("[tilt]\nleft=0\nright=1\nleft_dead_zone_percent=20\n");
+        expect("off, the plain thumbstick", 0, 0.6f, -1);
+        live("[tilt]\nleft=thumbstick\nright=tilt\ndampening_ms=100\n");  // as 0.7.9's first builds wrote it: on
         float lowest = 1;
         for (int i = 0; i < 100; i++) {  // it stutters: every tenth reading is 0
             g_thumb[0] = {i % 10 ? 0.6f : 0.0f, 0};
@@ -2542,7 +2578,7 @@ int main(int argc, char** argv) {
         printf("tilt: a stuttering thumbstick at 0.6 falls to %.2f\n", lowest);
         CHECK(lowest > 0.4f, "tilt: a stuttering thumbstick falls to %.2f", lowest);
         g_thumb[0] = {};
-        // DCS: frozen at each spawn, also in the same aircraft, and when the mission ends.
+        // DCS: on the stick at each spawn, also in the same aircraft, and when the mission ends.
         auto rows = [&](int ms) {  // hands frames in for that long; the rows of notices in the last one
             XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
             const XrCompositionLayerBaseHeader* layers[] = {(const XrCompositionLayerBaseHeader*)&proj};
@@ -2559,7 +2595,8 @@ int main(int argc, char** argv) {
             return got;
         };
         rows(2200);  // earlier ones go
-        live("[tilt]\nleft=1\nright=thumbstick\n");
+        live("[tilt]\nleft=1\nright=0\n");
+        tap(0), rows(5200);  // and the notices of it go
         CreateDirectoryA(dcsDir.c_str(), nullptr);
         CreateDirectoryA((dcsDir + "\\Logs").c_str(), nullptr);
         for (const char* line : {"MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA", "MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA", "Dispatcher (Main): Stop"}) {
@@ -2571,9 +2608,9 @@ int main(int argc, char** argv) {
             Sleep(400);  // the layer looks four times a second
             g_thumb[1] = {0.3f, 0};
             read(0);  // the centre, once
-            expect(line, 0, 0, 0, false);
-            expect("a real thumbstick isn't frozen", 1, 0.3f, 0);
-            // Only as a flight begins it is said, in the left's row; the freeze button's after it.
+            expect(line, 0, 0, 0);
+            expect("off, it stays", 1, 0.3f, 0);
+            // Only as a flight begins it is said, in the left's row; the switch button's after it.
             const bool flying = !strstr(line, "Stop");
             CHECK(rows(200) == (flying ? "left" : ""), "tilt: notices after \"%s\": %s", line, rows(0).c_str());
             if (flying) CHECK(rows(2300) == "left", "tilt: the notice as a flight begins is gone after 2.5 s");
@@ -2588,7 +2625,7 @@ int main(int argc, char** argv) {
         g_pressed = {aPress}, read(1), g_pressed = {}, read(1);
         CHECK(rows(300) == "left right", "tilt: notices for both hands: %s", rows(0).c_str());
         rows(2200);
-        {  // The right trigger fires while tilt is unfrozen, by the key of what "Stick: Trigger" is on.
+        {  // The right trigger fires while on the tilt, by the key of what "Stick: Trigger" is on.
             const std::string in = dcsDir + "\\Config\\Input\\P-51D";
             auto put = [&](const std::string& file, const std::string& text, const char* mode) {
                 for (size_t i = dcsDir.size(); i != std::string::npos; i = file.find('\\', i + 1)) CreateDirectoryA(file.substr(0, i).c_str(), nullptr);
@@ -2623,13 +2660,13 @@ int main(int argc, char** argv) {
             const std::string rt = "/user/hand/right/input/trigger/value", rs = "/user/hand/right/input/thumbstick/click", ls = "/user/hand/left/input/thumbstick/click";
             const char *kDown = "fire: Num/ held down", *kUp = "fire: Num/ released";
             auto hold = [&](std::vector<std::string> b) { g_pressed = b, read(1), read(1); };
-            live("[tilt]\nleft=thumbstick\nright=tilt\nright_trigger_fires=1\n");
+            live("[tilt]\nleft=1\nright=1\nright_trigger_fires=1\n");
             put(dcsDir + "\\Logs\\dcs.log", "2026-12-31 15:10:53.226 INFO    APP (Main): MissionSpawn:spawnLocalPlayer 5,P-51D-30-NA\r\n", "ab");
             Sleep(500);
             CHECK(count("is on \"Gun fire\", whose key is Num/") == 1, "fire: the key wasn't found");
             hold({}), hold({rt}), hold({});
-            CHECK(count(kDown) == 0, "fire: fired while frozen");
-            hold({rt}), hold({rt, aPress}), hold({rt});  // unfrozen with the trigger held already
+            CHECK(count(kDown) == 0, "fire: fired while on the stick");
+            hold({rt}), hold({rt, aPress}), hold({rt});  // on tilt again with the trigger held already
             CHECK(count(kDown) == 0, "fire: a trigger held since before fired");
             hold({}), hold({rt});
             CHECK(count(kDown) == 1 && count(kUp) == 0, "fire: didn't fire");
@@ -2641,8 +2678,8 @@ int main(int argc, char** argv) {
             CHECK(count(kDown) == 1, "fire: fired with another button pressed");
             hold({ls}), hold({ls, rt});
             CHECK(count(kDown) == 2, "fire: the other controller's button stopped it");
-            hold({rt, aPress}), hold({rt});  // frozen again
-            CHECK(count(kUp) == 2, "fire: goes on while frozen");
+            hold({rt, aPress}), hold({rt});  // on the stick again
+            CHECK(count(kUp) == 2, "fire: goes on while on the stick");
             hold({}), hold({aPress}), hold({}), hold({rt});
             CHECK(count(kDown) == 3, "fire: didn't fire after unfreezing");
             Sleep(800);  // no controller read
@@ -2655,7 +2692,7 @@ int main(int argc, char** argv) {
             CHECK(count(kDown) == 3, "fire: fired without a key");
             printf("fire: %d bursts\n", count(kDown));
         }
-        live("[tilt]\nleft=1\nright=thumbstick\n");  // lets go of the right one
+        live("[tilt]\nleft=1\nright=0\n");  // lets go of the right one
         for (int i = 0; i < 60; i++) read(1);  // on its way back
         xrDestroySpace(spaces[1]);
         g_thumb[1] = {0.3f, 0};

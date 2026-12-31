@@ -263,42 +263,42 @@ auto_retry_sec=60
 ; DCS doesn't get the real thumbstick; pressing it in still works. Live: save this file
 ; while DCS runs.
 [tilt]
-; What DCS gets as each controller's thumbstick: tilt = its tilt; thumbstick = its real
-; thumbstick, with the dampening and dead zone below, for one that drifts or stutters.
-; 0 = BitXR leaves it alone, until the first headset setup on BitXR's Thumbstick page.
+; For each controller: 1 = DCS gets its real thumbstick, with the dampening and its dead zone below,
+; for one that drifts or stutters, and after a tap of its switch button its tilt instead.
+; 0 = BitXR leaves it alone. With both at 0, the headset setup on BitXR's Thumbstick page switches both on.
 left=0
 right=0
 ; How many degrees of tilt are the thumbstick's full way. 5 to 90.
 range_deg=30
-; Tilt starts frozen, so the plane stays calm until your hands are in place: in DCS at every
-; flight, in other games when the game starts. Touch the freeze button to begin.
-; With tilt, a short touch of a controller's freeze button moves the stick to its centre and holds it
-; there, so you can use that hand in the cockpit; DCS then sees no thumbstick at all, so real
-; rudders work. The next short touch lets go, and the way
-; you hold the controller then is its new centre, until DCS closes. Resting on the button
+; A tap of a controller's switch button goes from its thumbstick to tilt, and the next tap back, to
+; use the thumbstick in the cockpit; the way you hold the controller when tilt begins is its centre
+; until DCS closes. It starts on the thumbstick, so the plane stays calm until your hands are in
+; place: in DCS at every flight, in other games when the game starts. Resting on the button
 ; does nothing. The buttons: thumbrest_touch (the flat spot beside the thumbstick),
 ; thumbstick_touch, thumbstick_press, trigger_touch, trigger_press or grip_press; left also
 ; x_touch, x_press, y_touch, y_press or menu_press; right also a_touch, a_press, b_touch or
 ; b_press. The headset setup picks another for a controller that doesn't have the one set
 ; here. DCS gets the button too. A change works from DCS's next start.
-left_freeze_button=thumbrest_touch
-right_freeze_button=thumbrest_touch
+left_switch_button=thumbrest_touch
+right_switch_button=thumbrest_touch
 ; 1 = the right trigger fires without holding the cockpit stick, while that controller's tilt
-; is unfrozen and none of its other buttons is pressed. Only in DCS, which itself takes the trigger
+; is on and none of its other buttons is pressed. Only in DCS, which itself takes the trigger
 ; only with the stick in hand. BitXR holds down the keyboard key of the control that "Stick:
 ; Trigger" is on in the aircraft you fly. Add that key yourself in DCS's controls, for each
 ; aircraft: one key alone, without Shift, Ctrl or Alt, and not the one push-to-talk uses.
 ; DCS's own default keys don't count. Live.
-right_trigger_fires=0
-; It moves to the centre in this many milliseconds. 0 = at once.
-freeze_ms=500
+right_trigger_fires=1
+; It goes from the one to the other in this many milliseconds. 0 = at once.
+switch_ms=500
 ; Evens out a shaky wrist. The time, in milliseconds, in which the position covers about
 ; two thirds of the way to where your hand is: more is steadier, and slower. 0 to 200,
 ; 0 = off.
 dampening_ms=80
-; This much of the way from the centre counts as centred, on each axis, in percent; beyond it
-; the position grows from 0 again. 0 to 50, 0 = off.
-dead_zone_percent=0
+; The dead zone of each real thumbstick: this much of the way from the centre counts as centred,
+; on each axis, in percent; beyond it the position grows from 0 again. Tilt has none. 0 to 50,
+; 0 = off.
+left_dead_zone_percent=0
+right_dead_zone_percent=0
 ; The position that counts as centred, for each controller, in degrees from holding the
 ; handle upright: leaning forward (minus: back) and to the right (minus: left), as seen
 ; along the way the controller points. -90 to 90.

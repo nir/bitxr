@@ -14,6 +14,7 @@ bool start(Mode mode);  // false if already running, in either mode
 void stop();      // asks the session to end; returns at once
 void setEdges(const Config& c);  // the page's [fov] and [tilt] values, shown live
 bool takeEdits(Config& c);  // changes made on the headset's panel since the last call
+bool takeSawControllers();  // true once in each setup with a controller on, for Mode::kTilt
 bool takeFinished();  // true once after Done, for Mode::kView
 void shutdown();  // at the app's exit: ends the session and waits
 bool running(Mode mode);

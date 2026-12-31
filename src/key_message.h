@@ -1,5 +1,5 @@
 #pragma once
-// The answer to a keyboard shortcut (hotkeys.h) or the freeze button (tilt.h): one line in the headset that
+// The answer to a keyboard shortcut (hotkeys.h) or the switch button (tilt.h): one line in the headset that
 // says what the switch is now, for two seconds, a bit below straight ahead. The two
 // controllers have a row each, the left's half a row above and the right's half a row below. It
 // shows whether or not the stats panel does. The text is drawn on a thread of

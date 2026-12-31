@@ -744,15 +744,15 @@ void writeIni(App& a) {
         if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
     if (c.tilt.dampeningMs != disk.tilt.dampeningMs)
         writeKey(L"tilt", L"dampening_ms", fmt("%.0f", c.tilt.dampeningMs));
-    if (c.tilt.deadZonePct != disk.tilt.deadZonePct)
-        writeKey(L"tilt", L"dead_zone_percent", fmt("%.0f", c.tilt.deadZonePct));
     if (c.tilt.rangeDeg != disk.tilt.rangeDeg) writeKey(L"tilt", L"range_deg", fmt("%.0f", c.tilt.rangeDeg));
     if (c.tilt.triggerFires != disk.tilt.triggerFires) writeKey(L"tilt", L"right_trigger_fires", c.tilt.triggerFires ? "1" : "0");
     for (int h = 0; h < 2; h++) {
-        if (c.tilt.on[h] != disk.tilt.on[h] || c.tilt.useStick[h] != disk.tilt.useStick[h])
-            writeKey(L"tilt", h ? L"right" : L"left", !c.tilt.on[h] ? "0" : c.tilt.useStick[h] ? "thumbstick" : "tilt");
-        if (c.tilt.freezeButton[h] != disk.tilt.freezeButton[h])
-            writeKey(L"tilt", h ? L"right_freeze_button" : L"left_freeze_button", c.tilt.freezeButton[h].c_str());
+        if (c.tilt.on[h] != disk.tilt.on[h])
+            writeKey(L"tilt", h ? L"right" : L"left", c.tilt.on[h] ? "1" : "0");
+        if (c.tilt.deadZonePct[h] != disk.tilt.deadZonePct[h])
+            writeKey(L"tilt", h ? L"right_dead_zone_percent" : L"left_dead_zone_percent", fmt("%.0f", c.tilt.deadZonePct[h]));
+        if (c.tilt.switchButton[h] != disk.tilt.switchButton[h])
+            writeKey(L"tilt", h ? L"right_switch_button" : L"left_switch_button", c.tilt.switchButton[h].c_str());
         if (c.tilt.centerForwardDeg[h] != disk.tilt.centerForwardDeg[h])
             writeKey(L"tilt", h ? L"right_center_forward_deg" : L"left_center_forward_deg", fmt("%.0f", c.tilt.centerForwardDeg[h]));
         if (c.tilt.centerRightDeg[h] != disk.tilt.centerRightDeg[h])
@@ -796,6 +796,8 @@ void poll(App& a) {
     // The headset setup: take what was changed on its panel, and show it what the page has.
     if (vrsetup::takeEdits(a.cfg)) a.pending = true;
     if (vrsetup::takeFinished() && !a.cfg.fovOn) a.cfg.fovOn = true, a.pending = true;
+    // Who sets a controller up wants to use it. With one of the two on already, the other is off on purpose.
+    if (vrsetup::takeSawControllers() && !a.cfg.tilt.on[0] && !a.cfg.tilt.on[1]) a.cfg.tilt.on[0] = a.cfg.tilt.on[1] = true, a.pending = true;
     if (vrsetup::running()) vrsetup::setEdges(a.cfg);
     // Throttled live writes: at most ~6 per second while dragging.
     if (a.pending && (t - a.lastWrite > 0.16 || !ImGui::IsMouseDown(0))) writeIni(a);
@@ -2027,33 +2029,14 @@ void pageKeys(App& a, float width) {
 }
 
 // ---------------------------------------------------------------- thumbstick
-// A switch between two named things, the chosen one lit. True when clicked, anywhere on it.
-bool choice(const char* id, const char* left, const char* right, bool rightOn, ImVec2 p, float w, bool enabled) {
-    const float h = ImGui::GetFrameHeight(), mid = p.x + w * 0.5f;
-    ImGui::SetCursorScreenPos(p);
-    const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h)) && enabled;
-    const bool hover = enabled && ImGui::IsItemHovered();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hover ? mix(kGrey, kInkSoft, 0.15f) : kGrey, S(kCtrlR));
-    if (enabled)
-        dl->AddRectFilled(ImVec2(rightOn ? mid : p.x, p.y), ImVec2(rightOn ? p.x + w : mid, p.y + h), hover ? mix(kPine, kInk, 0.2f) : kPine, S(kCtrlR));
-    for (int i = 0; i < 2; i++) {
-        const bool lit = enabled && (i == 1) == rightOn;
-        const char* t = i ? right : left;
-        ImGui::PushFont(lit ? g_bodyBold : g_body);
-        const ImVec2 ts = ImGui::CalcTextSize(t);
-        dl->AddText(ImVec2((i ? mid : p.x) + (w * 0.5f - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), lit ? kPineText : enabled ? kInkSoft : kGreyText, t);
-        ImGui::PopFont();
-    }
-    return clicked;
-}
-
 // [tilt]: a controller's tilt goes to DCS as its thumbstick (../tilt.h).
 void pageThumb(App& a, float width) {
     Config& c = a.cfg;
     CardScope card = beginCard(width);
     const float inner = width - 2 * padX();
     const bool layerOn = pageOn(a), inGame = !a.playing.empty();
+    // Tighter than the other pages: it has to fit the window without a scroll bar.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, S(4)));
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Thumbstick");
     ImGui::PopFont();
@@ -2069,22 +2052,14 @@ void pageThumb(App& a, float width) {
     static tilt::Found found;
     static double readAt = -10;
     if (now() - readAt > 1) readAt = now(), found = tilt::readFound();
-    if (found.seen && !(c.tilt.on[0] && c.tilt.on[1])) {  // set up: from now on each is a thumbstick or a tilt
-        c.tilt.on[0] = c.tilt.on[1] = true;
-        writeIni(a);
-    }
     {
         const bool setup = vrsetup::running(vrsetup::Mode::kTilt);
         const char* label = setup ? "Close VR setup" : "Set up in VR";
         const std::string st = vrsetup::status();
-        std::string note = found.seen ? "Set the centre again, or adjust the tilt range, dampening and dead zone."
-                                      : "Start here, with both controllers on. Hold each one as you would in flight and pull its "
-                                        "trigger: that is its centre. The settings below unlock after this.";
-        if (inGame && !setup) note = found.seen ? "Close " + a.playing + " to open the setup."
-                                               : "Start here. Close " + a.playing + " first, then set up your controllers in the headset. The "
-                                                 "settings below unlock after this.";
+        std::string note = "Start here. Adjust the tilt range, dampening and dead zones.";
+        if (inGame && !setup) note = "Close " + a.playing + " to open the setup.";
         else if (setup && st == "The setup is showing in the headset.")
-            note = "Hold a controller as you would in flight and pull its trigger to set its centre. Press Done when it feels right.";
+            note = "Tilt each controller to try it, and press Done when it feels right.";
         else if (!vrsetup::running(vrsetup::Mode::kView) && !st.empty() && st != "Closed." && st != "Done.") note = st;
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::BeginGroup();
@@ -2105,13 +2080,12 @@ void pageThumb(App& a, float width) {
         ImGui::Dummy(ImVec2(0, S(4)));
     }
     const bool usable = layerOn && found.seen;
-    leadText(inner, "Freeze button:", "In DCS, tilt starts every flight frozen, so the plane doesn't move before your hands are "
-                                      "in place. Tap the freeze button to begin. Need your hand for a switch or a knob? Tap "
-                                      "again: the stick returns to its centre and stays there until the next tap. However you "
-                                      "hold the controller when you tap to begin or carry on is the new centre.");
+    leadText(inner, "Switch button:", "In DCS, every flight starts on the thumbstick, so the plane doesn't move before your "
+                                      "hands are in place. Tap the switch button to fly by tilt, and tap again whenever you need "
+                                      "the thumbstick in the cockpit. However you hold the controller when you tap for tilt is "
+                                      "the new centre.");
     softText("Only a quick tap counts, so you can rest a finger on the button. DCS sees it too, so pick one you don't use "
-             "there. The thumb rest, the flat spot beside the thumbstick, is ideal. A new choice takes effect the next time "
-             "DCS starts.");
+             "there. The thumb rest, the flat spot beside the thumbstick, is ideal. Close DCS to change it.");
     for (int h = 0; h < 2; h++) {
         ImGui::PushID(h);
         divider(inner);
@@ -2122,32 +2096,35 @@ void pageThumb(App& a, float width) {
         ImGui::PopStyleColor();
         ImGui::PopFont();
         ImGui::PushTextWrapPos(top.x + inner - S(230 + 24) - ImGui::GetWindowPos().x);
-        softText(c.tilt.useStick[h] ? "Its real thumbstick, with dampening and dead zone."
-                                    : "Tilt it to move its thumbstick in DCS.");
+        softText("Steady its thumbstick, and fly by tilt when you need it.");
         ImGui::PopTextWrapPos();
         const ImVec2 below = ImGui::GetCursorScreenPos();
-        if (choice("##source", "Thumbstick", "Tilt", !c.tilt.useStick[h], ImVec2(top.x + inner - S(230), top.y), S(230), usable)) {
-            c.tilt.useStick[h] = !c.tilt.useStick[h];
+        ImGui::SetCursorScreenPos(ImVec2(top.x + inner - S(56), top.y + S(6)));
+        if (toggle("##on", c.tilt.on[h], usable)) {
+            c.tilt.on[h] = !c.tilt.on[h];
             writeIni(a);
         }
         ImGui::SetCursorScreenPos(ImVec2(below.x, std::max(below.y, top.y + S(42)) + S(4)));
-        const bool freezes = usable && !c.tilt.useStick[h];
+        const bool switches = usable && c.tilt.on[h];
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushFont(usable ? g_bodyBold : g_body);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(usable ? kInk : kInkSoft));
-        ImGui::TextUnformatted("Freeze button");
+        ImGui::TextUnformatted("Switch button");
         ImGui::PopStyleColor();
         ImGui::PopFont();
+        ImGui::PushTextWrapPos(p.x + inner - S(230 + 24) - ImGui::GetWindowPos().x);
+        softText("Tap it to go from thumbstick to tilt and back.");
+        ImGui::PopTextWrapPos();
         const ImVec2 after = ImGui::GetCursorScreenPos();
-        const tilt::Button& chosen = tilt::buttonOf(h, c.tilt.freezeButton[h]);
+        const tilt::Button& chosen = tilt::buttonOf(h, c.tilt.switchButton[h]);
         std::vector<tilt::Button> list;
         for (int i = 0; i < tilt::kButtonCount; i++)
             if (&tilt::kButtons[i] == &chosen || found.buttons[h] >> i & 1) list.push_back(tilt::kButtons[i]);
         const float kw = S(230);
         std::string name = chosen.name;
-        if (keyPicker("##button", name, list, ImVec2(p.x + inner - kw, p.y), kw, freezes)) {
+        if (keyPicker("##button", name, list, ImVec2(p.x + inner - kw, p.y), kw, switches && !inGame)) {  // a game has asked for it as it started
             for (const tilt::Button& b : list)
-                if (name == b.name) c.tilt.freezeButton[h] = b.id;
+                if (name == b.name) c.tilt.switchButton[h] = b.id;
             writeIni(a);
         }
         ImGui::SetCursorScreenPos(ImVec2(after.x, std::max(after.y, p.y + S(42))));
@@ -2155,9 +2132,9 @@ void pageThumb(App& a, float width) {
         if (h) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(usable ? kInk : kInkSoft));
             if (switchRow("##fires", "Fire with the trigger",
-                          "Shoot without holding the cockpit stick while tilt is unfrozen. Needs a keyboard key on your guns in "
+                          "Shoot without holding the cockpit stick while tilt is on. Needs a keyboard key on your guns in "
                           "DCS, which BitXR presses for you.",
-                          c.tilt.triggerFires, freezes, inner)) {
+                          c.tilt.triggerFires, switches, inner)) {
                 c.tilt.triggerFires = !c.tilt.triggerFires;
                 writeIni(a);
             }
@@ -2165,6 +2142,7 @@ void pageThumb(App& a, float width) {
         }
         ImGui::PopID();
     }
+    ImGui::PopStyleVar();
     endCard(card);
     layerNotice(a);
 }

@@ -45,9 +45,10 @@ inline XrVector2f stick(const TiltSettings& s, const XrVector2f& deg) {
     return {std::clamp(deg.x / s.rangeDeg, -1.0f, 1.0f), std::clamp(deg.y / s.rangeDeg, -1.0f, 1.0f)};
 }
 
-// The dead zone, on each axis: nothing up to it, and from there a smooth way to the end.
-inline XrVector2f deadZone(const TiltSettings& s, const XrVector2f& v) {
-    const float d = std::clamp(s.deadZonePct / 100, 0.0f, 0.9f);
+// A real thumbstick's dead zone, on each axis: nothing up to it, and from there a smooth way to the
+// end. The tilt has none.
+inline XrVector2f deadZone(const TiltSettings& s, int hand, const XrVector2f& v) {
+    const float d = std::clamp(s.deadZonePct[hand] / 100, 0.0f, 0.9f);
     auto axis = [d](float a) { return std::fabs(a) <= d ? 0.0f : std::copysign((std::fabs(a) - d) / (1 - d), a); };
     return {axis(v.x), axis(v.y)};
 }
@@ -66,6 +67,31 @@ struct Damper {
         }
         if (!time || now > time) time = now;
         return at;
+    }
+};
+
+// The real thumbstick is pushed, past its dead zone. To do that it is touched, which is then no tap.
+inline bool pushed(const TiltSettings& s, int hand, const XrVector2f& v) {
+    const XrVector2f d = deadZone(s, hand, v);
+    return std::max(std::fabs(d.x), std::fabs(d.y)) > 0.2f;
+}
+
+// A short touch of a button. It counts as the finger lifts; a longer one is a finger at rest.
+struct Tap {
+    static constexpr XrTime kLongest = 300'000'000;  // ns
+    bool touched = true;  // at the last look; at first as if touched, so a resting finger does nothing
+    XrTime since = 0;     // when that touch began; 0 = it can't count
+    void reset() { touched = true, since = 0; }
+    // spoiled: this touch doesn't count. How long the tap was, in the moment there is one; else 0.
+    XrTime update(bool now, bool spoiled, XrTime time) {
+        const bool was = touched;
+        touched = now;
+        if (now && !was) since = time;
+        if (now && spoiled) since = 0;
+        if (now || !was) return 0;
+        const XrTime began = since;
+        since = 0;
+        return began && time - began <= kLongest ? std::max<XrTime>(time - began, 1) : 0;
     }
 };
 

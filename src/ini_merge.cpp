@@ -89,6 +89,24 @@ void renameOldKeys(std::vector<Line>& lines) {
     }
 }
 
+// [tilt] dead_zone_percent became one for each thumbstick.
+void splitDeadZone(std::vector<Line>& lines) {
+    const auto have = values(lines);
+    std::vector<Line> out;
+    for (const Line& l : lines) {
+        if (l.kind != Line::kKey || idOf(l) != Id{"tilt", "dead_zone_percent"}) {
+            out.push_back(l);
+            continue;
+        }
+        for (const char* key : {"left_dead_zone_percent", "right_dead_zone_percent"}) {
+            if (have.count({"tilt", key})) continue;
+            out.push_back(l);
+            out.back().key = key;
+        }
+    }
+    lines = out;
+}
+
 // [bitxr] apps, a list of names, became [games], a line for each. Each name keeps every feature.
 void appsToGames(std::vector<Line>& lines) {
     const auto have = values(lines);
@@ -160,6 +178,8 @@ IniMerge mergeIni(const std::string& user, const std::string* base, const std::s
     std::vector<Line> mine = parse(user), old = base ? parse(*base) : std::vector<Line>();
     renameOldKeys(mine);
     renameOldKeys(old);
+    splitDeadZone(mine);
+    splitDeadZone(old);
     appsToGames(mine);
     appsToGames(old);
     std::vector<Line> out = parse(example);
