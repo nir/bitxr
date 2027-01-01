@@ -478,6 +478,15 @@ void Vrs::reportMask(const std::vector<uint8_t>& px, int tw, int th, int w, int 
     dumpMaskPng(px, tw, th, 4, logDir() + name);
 }
 
+MaskGeometry Vrs::maskGeometry() const {
+    MaskGeometry geo;
+    if (m_haveGeometry) {  // else MaskGeometry's 90 degree default
+        memcpy(geo.tan, m_tan, sizeof(geo.tan));
+        geo.ipd = m_ipd;
+    }
+    return geo;
+}
+
 void Vrs::fill(Mask& m, int w, int h, int kindIn) {
     // The SSAO/X mask: the eye mask's rings with the effects' own rates
     // ([effects] mid_rate, far_rate, edge_rate; default 1x2, 2x2, 4x4).
@@ -508,17 +517,13 @@ void Vrs::fill(Mask& m, int w, int h, int kindIn) {
     const int T = NV_VARIABLE_PIXEL_SHADING_TILE_WIDTH;
     int tw = (w + T - 1) / T, th = (h + T - 1) / T;
     std::vector<uint8_t> px((size_t)tw * th);
-    MaskGeometry geo;
-    if (m_haveGeometry) {  // else MaskGeometry's 90 degree default
-        memcpy(geo.tan, m_tan, sizeof(geo.tan));
-        geo.ipd = m_ipd;
-    }
-    buildMask(cfg, geo, px, tw, th, w, h, kind);
+    buildMask(cfg, maskGeometry(), px, tw, th, w, h, kind);
     if (m_haveGeometry && !m_loggedBinocular) {
         m_loggedBinocular = true;
         logf("vrs: binocular mask, nose margin %.3f (tan) for %.2f m", 0.5f * m_ipd / m_cfg.vrsNear, m_cfg.vrsNear);
     }
     reportMask(px, tw, th, w, kind, down ? "ssao_down" : soft ? "ssao" : "binocular");
+    eyeFilled(m, cfg, w, h, kind, px);  // eye tracking: the rings where the eyes look
 
     if (!m.tex) {
         D3D11_TEXTURE2D_DESC td = {};
@@ -561,6 +566,7 @@ Vrs::Mask* Vrs::maskFor(int w, int h, int kind) {
 
 Vrs::Mask* Vrs::findMask(int w, int h, int kind) {
     auto it = m_masks.find({w, h, kind});
+    if (it != m_masks.end()) it->second.eye.lastUsed = m_eye.frame;
     return it != m_masks.end() && it->second.tex ? &it->second : nullptr;
 }
 
@@ -592,6 +598,7 @@ void Vrs::prepare() {
         maskFor(w, h, soft | kRight);
         maskFor(2 * w, h, soft | kPair);
     }
+    eyeRefresh();
 }
 
 ID3D11ShaderResourceView* Vrs::maskSrvForImage(ID3D11Texture2D* image, int w, int h, bool soft) {
@@ -943,6 +950,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             int eye = m_phaseOk ? m_phaseEye : m_lastEye;
             Mask* m = maskFor(w, h, kSoft | eye | (m_stepDown.load(std::memory_order_relaxed) ? kStepDown : 0));
             if (m && m->srrv) {
+                m->eye.lastUsed = m_eye.frame;
                 setRates(ctx, true, m->srrv);
                 ssaoOn = true;
                 ssaoNote = x ? " X foveated" : " SSAO foveated";

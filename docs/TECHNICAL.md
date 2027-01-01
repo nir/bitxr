@@ -17,6 +17,7 @@ that size with an area-correct filter. (The earlier upscaling version is tagged
 - [How it works](#how-it-works)
   - [The VRS hook](#the-vrs-hook)
   - [Effects: SSAO and water](#effects-ssao-and-water)
+  - [Eye tracking](#eye-tracking)
 - [Building](#building)
 - [Testing without a headset](#testing-without-a-headset)
 - [Installing](#installing)
@@ -36,6 +37,8 @@ that size with an area-correct filter. (The earlier upscaling version is tagged
 | `xrLocateViews` | Takes each eye's FOV to find where the eye's centre falls in its image (VD's FOV is asymmetric). With `[fov]` on, DCS gets the narrower edges set there. |
 | `xrReleaseSwapchainImage` | With `vrs_debug=1`, tints the image by shading rate before handing it on; also where `show_border`'s lines, `vrs_cycle`'s digits and the soft edges of `[fov]` are drawn. |
 | `xrBeginFrame` / `xrEndFrame` | Whole-frame GPU timing for the stats line; reads the per-eye image size from the projection views; builds the shading-rate images. The frame is passed on unchanged, except that the stats panel and the message after a keyboard shortcut are added as layers of their own, `downsample=1` and the nose strip of `[fov]` hand in pictures of BitXR's own in place of DCS's, and the `[pacing]` modes that let DCS go early hand the frame in with the runtime's display time. |
+| `xrCreateInstance` | For an app BitXR works on, adds `XR_EXT_eye_gaze_interaction` to the app's extensions, unless eye tracking is off, and creates the instance as asked if the runtime refuses (see [Eye tracking](#eye-tracking)). |
+| `xrAttachSessionActionSets` / `xrSyncActions` | With eye tracking: BitXR's own action set (one pose action bound to the eye gaze) goes along with the app's. Only when the instance has eye gaze. Controller tilt adds its set the same way, and the two are handed on one after the other. The app's sets and bindings are unchanged. |
 
 ### The VRS hook
 
@@ -147,6 +150,91 @@ VRS. (A skipped pass's own target is cleared, see above.)
 Games whose exe name or OpenXR application name isn't in `[games]` see the layer
 as a pure passthrough (it doesn't even hook their calls).
 
+### Eye tracking
+
+The foveation rings follow the gaze, if `tracking=1` in `eye-tracking.ini` (off by
+default). The code:
+
+| File | What it does |
+| --- | --- |
+| `eye.cpp` | the gaze from OpenXR: the action set, attach, sync, locate |
+| `eye_logic.cpp` | when the rings move, hold or go back; the status in words |
+| `eye_layer.cpp` | puts these together for `layer.cpp`'s hooks |
+| `eye_mask.cpp`, `vrs_eye.cpp` | the masks around the gaze, and their upload |
+| `eye_settings.cpp`, `eye_status.cpp` | the settings; the status for the app |
+
+**Off when the app starts** (`tracking=0`): the instance is created as asked, and
+none of what follows happens. Actions can only be attached when a session
+starts, so it needs a new start to come on. **Switched off in flight**: the
+app's sync passes through unchanged and the gaze isn't located. The same with
+geometry, SSAO and water foveation all off (or SSAO and water themselves), since
+there are no rings to move; Adaptive leaving SSAO out doesn't count.
+
+Eye gaze in OpenXR is an input action (`XR_EXT_eye_gaze_interaction`), so the
+layer needs an action set of its own next to the app's:
+
+1. **Instance.** Created with the extension added; if that fails, as the app
+   asked.
+2. **Attach.** The app's `xrAttachSessionActionSets` takes along the set
+   `bitxr_eye_gaze` with one pose action, bound to
+   `/user/eyes_ext/input/gaze_ext/pose`. If the runtime refuses it, the app's own
+   call is made and eye tracking is off for the session. If it refuses the app's
+   own call too, the app gets that error, and its next attach takes the set along
+   again.
+3. **Sync.** The app's `xrSyncActions` takes the set along. Refused with it but
+   not without it: off for the session. Refused both ways three times in a
+   row: only the app's own calls are made until one works again.
+4. **Never on the app's behalf.** A session's action sets can be attached once,
+   so if the layer attached by itself, the app's own attach would fail. If the
+   app hasn't attached or synced for 300 frames, the log says so.
+5. **Every frame** (`xrEndFrame`): the gaze is located in VIEW space at the
+   frame's display time. It counts if it is valid, tracked and forward. Its
+   direction, plus the offsets and limited to `max_deg`, gives each eye's ring
+   centre as view tangents. The eyes' orientations relative to the head (canted
+   displays) are read from the runtime's `xrLocateViews` every 300 frames.
+
+Controller tilt adds a set of its own to the same two calls, around these.
+
+**When the rings move**: when the gaze is `min_move_deg` from where they are, at
+most every `update_every_frames` frames, but at once for a jump of `jump_deg`.
+While you turn your head with your eyes on a target, the gaze moves in head
+space at the head's speed, so without the limit the masks would be redrawn every
+frame. Without a gaze for `hold_ms` the fixed rings come back.
+
+**The masks**: a mask is built, logged and saved as a PNG as always, with the
+fixed centre. While a gaze is followed, it is redrawn around it before the
+upload, and again at the end of `Vrs::prepare()` whenever the rings move, if a
+pass used it in the last 90 frames (one that comes back into use later shows its
+old rings for one frame). The nose-side stretch for `near` is measured from
+where each eye looks, which covers the eyes turning inward for near things. In
+each row only the tiles where one ring ends and the next begins are worked out,
+and where a `radial` rate changes its direction. One move costs, at 3328x3328 per
+eye on GitHub's build machine, 0.14 ms for the two eye masks and 0.29 ms with the
+SSAO and water masks too (0.18 and 0.35 ms with `radial` rates);
+`bitxr_eye_tests` prints it in every build's log. The upload and the runtime's
+`xrLocateSpace` are not in that. With the centre at the fixed one, the result is
+the fixed mask, apart from single tiles exactly on a ring's edge.
+
+**Field of view** (`[fov]`): the ring centres are tangents in each eye's view,
+and the masks are laid out with the tangents `xrLocateViews` hands DCS, after
+`[fov]` has cut them, so the two agree with what DCS draws. The Geometry page's
+preview draws the fixed mask; the mask tint and the blue border line in the
+headset show the masks in use, so they follow the eyes.
+
+**Latency**: the gaze is read at the end of frame N and shapes the masks frame
+N+1 renders with, a frame later with the update limit. Soft VRS (coarser
+shading, never lower resolution) makes that hard to see; a larger `inner_deg`
+hides it entirely.
+
+**Settings**: `eye-tracking.ini`, section `[eye]`, a file of its own like
+`keyboard.ini` and `push-to-talk.ini`, read, watched and written like those.
+`bitxr.ini.example` explains the keys. A value that can't be read is named in the
+log and counts as the default. The shortcut is `eye_tracking` in `keyboard.ini`.
+
+**Tests**: `bitxr_eye_tests` runs all of this but the D3D11 part offline, against
+a fake runtime, also on Linux (see `tests/eye_tests.cpp`). `BITXR_HARNESS_EYE`
+runs the real DLL.
+
 ## Building
 
 Requires Visual Studio 2022/2026 (Build Tools is enough) with the C++ workload
@@ -217,6 +305,16 @@ build\bitxr_harness.exe build\bitxr.dll build double-wide
 | `BITXR_HARNESS_FRAMES` | Number of frames (for the stats line). |
 | `BITXR_HARNESS_PTT=1` | Push-to-talk: presses controller buttons in the fake runtime, changes the aircraft and its bindings in a made-up DCS folder, and checks the events and the held key. Harness runs never send real keys. |
 | `BITXR_HARNESS_FULLBMP=1` | Also write each eye's whole image. |
+| `BITXR_HARNESS_EYE=1` | Eye tracking: the fake runtime offers `XR_EXT_eye_gaze_interaction` and a gaze the test moves (ahead, 20 degrees right and 5 down, lost for 10 frames, back), and the test rewrites `eye-tracking.ini` while frames run (tracking off, then on). Checks that the extension is asked for in one instance creation, that the layer's action set goes with the app's attach and sync, that the log shows the rings following, falling back, switching off and following again, and that the gaze isn't located while tracking is off. `=refused`: the runtime refuses the extension; the instance is created a second time without it and the action calls pass through. `=noattach`: the app never attaches or syncs; the log says so once and the layer attaches nothing. `=off`: `tracking=0` when the app starts; one instance creation without the extension, attach and sync reach the runtime as the app made them, and the gaze is never located. |
+
+`bitxr_eye_tests.exe` needs neither a GPU nor the layer: it tests eye
+tracking's maths, the gaze mask against the exact formula and the fixed mask,
+when the rings move, hold and fall back, the settings, and the OpenXR side against a strict fake runtime, off,
+switched in flight, refused at each step, and together with controller tilt. It
+prints the cost of one gaze move. It also builds and runs on Linux; the first
+lines of `tests/eye_tests.cpp` have the command. `bitxr_eye_windows_tests.exe`
+covers what needs Windows: `eye-tracking.ini`, its live reload, the shortcut and
+what it writes, and the status for the app. GitHub runs both after every build.
 
 ## Installing
 
@@ -329,6 +427,14 @@ else stays in the ini.
   skips SSAO; the switch covers both stages, and `adaptive_ssao_off=0` in the
   ini keeps it to the first) and **Show
   mask in headset** (`show_border`). All live.
+
+- **Eye tracking**: the **Turn on** switch is `tracking` in
+  `eye-tracking.ini` (live). **Now:** says what the layer is doing, from its shared memory: following your eyes, no gaze right now, the
+  runtime offers no eye gaze (with what to switch on for a Steam Frame), waiting
+  for DCS's controls, or that DCS isn't running. The preview shows the rings
+  around straight ahead. **Same sizes as the geometry rings** leaves `inner_deg`,
+  `outer_deg` and `edge_deg` empty; off, the three sliders set them.
+  The shortcut is on the Keyboard page.
 
 Every change is written to the ini straight away (only the keys that changed,
 comments are kept), so the layer picks it up live. If you edit the ini by hand

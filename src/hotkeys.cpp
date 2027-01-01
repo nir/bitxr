@@ -31,10 +31,12 @@ void writer() {
             g_cv.wait(lock, [] { return !g_writes.empty(); });
             todo.swap(g_writes);
         }
-        const std::wstring path = configPath();
-        for (const Write& w : todo)
+        const std::wstring ini = configPath(), eye = eyeConfigPath();
+        for (const Write& w : todo) {
+            const std::wstring& path = wcscmp(w.section, L"eye") ? ini : eye;
             if (!WritePrivateProfileStringW(w.section, w.key, w.on ? L"1" : L"0", path.c_str()))
                 logf("keys: couldn't write %ls to the ini (error %lu)", w.key, GetLastError());
+        }
     }
 }
 
@@ -101,6 +103,10 @@ const char* flip(int action, Config& c) {
             c.panelShow = !c.panelShow;
             save({{L"panel", L"show", c.panelShow}});
             return c.panelShow ? "Overlay: On" : "Overlay: Off";
+        case kKeyEye:
+            c.eye.tracking = !c.eye.tracking;
+            save({{L"eye", L"tracking", c.eye.tracking}});
+            return c.eye.tracking ? "Eye tracking: On" : "Eye tracking: Off";
     }
     return "";
 }

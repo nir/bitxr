@@ -1,8 +1,10 @@
 #pragma once
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "eye_settings.h"
 #include "hotkeys.h"
 
 namespace bitxr {
@@ -197,6 +199,7 @@ struct Config {
     float pacingDisplayShiftMs = 0;
     // A controller's tilt instead of its thumbstick ([tilt], live; tilt.h).
     TiltSettings tilt;
+    EyeSettings eye;  // eye tracking (eye-tracking.ini, live)
     // Push-to-talk from the VR controllers ([ptt], live): while the aircraft's
     // "COMM Push to talk (VOIP)" buttons are held, hold down this keyboard key.
     bool ptt = false;
@@ -229,6 +232,7 @@ void keepOnly(Config& cfg, unsigned features);
 std::wstring configPath();
 std::wstring pttConfigPath();
 std::wstring keysConfigPath();  // keyboard.ini, for the same reason
+std::wstring eyeConfigPath();   // eye-tracking.ini, likewise
 
 // Watches the ini on a background thread (directory change notifications,
 // no polling) and re-parses it after a short debounce. The render thread

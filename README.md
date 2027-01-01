@@ -24,6 +24,28 @@ graphics settings.
     <sub>Same view on a 72 Hz headset. Without foveated rendering (left): 59 fps. With foveated rendering (right): a full 72 fps. Click to zoom.</sub>
 </p>
 
+## Eye tracking
+
+With a headset that tracks your eyes, the full detail area can follow where you
+look instead of sitting in one place. That lets it be smaller, which saves
+more GPU time, and you no longer see the coarser shading when you glance
+sideways. DCS still renders two views (no Quad Views); BitXR only moves the
+foveation rings.
+
+It is off by default. Switch it on on the **Eye tracking** page, then start
+DCS. It needs a headset and runtime that offer the OpenXR extension
+`XR_EXT_eye_gaze_interaction`, for example a Steam Frame over Steam Link: turn on
+eye tracking in the headset, and in Steam Link's settings the sharing of eye
+tracking data with other apps on the PC. The page says whether the rings follow
+your eyes, and if not, why.
+
+It costs DCS's render thread a little CPU time whenever the rings move: 0.14 ms
+with geometry foveated, 0.29 ms with SSAO and water too, measured on GitHub's
+build machine, at most every second frame unless your eyes jump. Asking the
+runtime for the gaze and the upload to the graphics card come on top. If the CPU
+limits your frame rate, expect a sharper picture where you look rather than more
+frames. Switched off, your gaze isn't read.
+
 ## What you need
 
 - Windows 10 or 11
@@ -80,6 +102,10 @@ DCS, so it doesn't affect the DCS integrity check.
 
 **Does it work with Quad Views?** No, BitXR works with regular stereo
 rendering only.
+
+**Does it use eye tracking?** Yes, if you switch it on and the headset and runtime
+offer it (see [Eye tracking](#eye-tracking)). It still renders two views, so it
+doesn't add the CPU load of Quad Views.
 
 **AMD or Intel graphics?** Not yet. BitXR uses NVIDIA's VRS.
 

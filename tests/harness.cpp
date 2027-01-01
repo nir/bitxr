@@ -5,6 +5,19 @@
 // app's D3D11 state alone, and (BITXR_HARNESS_VRS) that VRS really changes
 // the shading rate of an eye pass. Writes crops as BMP files for eyeballing.
 //
+// BITXR_HARNESS_EYE: the fake runtime offers XR_EXT_eye_gaze_interaction and
+// a gaze the test moves; checks that the layer asks for the extension, adds
+// its action set to the app's attach and sync calls (and only there), that the
+// rings follow the gaze and fall back to the fixed ones when it is lost, and that
+// eye-tracking.ini is reloaded live. Its value picks a variant:
+//   refused   the runtime refuses the extension: the instance is created
+//             without it, and the action calls are left alone;
+//   off       tracking=0 when the app starts: as if the runtime had no eye gaze;
+//   noattach  the app never attaches or syncs its action sets: the layer says
+//             so in the log once and attaches nothing itself.
+// In every other mode the runtime has no eye gaze, and the test checks that the
+// layer passes the app's attach and sync on exactly as they are.
+//
 // Usage: bitxr_harness.exe <path-to-bitxr.dll> <out-dir> [double-wide]
 
 #include <functional>
@@ -102,9 +115,12 @@ XrResult XRAPI_CALL rt_EnumerateSwapchainFormats(XrSession, uint32_t cap, uint32
     if (cap >= 2) f[0] = DXGI_FORMAT_R10G10B10A2_UNORM, f[1] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     return XR_SUCCESS;
 }
-XrResult XRAPI_CALL rt_CreateReferenceSpace(XrSession, const XrReferenceSpaceCreateInfo*, XrSpace* s) {
+// Eye mode: the gaze action space and the VIEW space BitXR locates it in.
+int g_gazeLocates = 0;  // xrLocateSpace calls for the gaze
+const XrSpace kGazeSpace = (XrSpace)(uintptr_t)0xA5, kViewSpace = (XrSpace)(uintptr_t)0xB5;
+XrResult XRAPI_CALL rt_CreateReferenceSpace(XrSession, const XrReferenceSpaceCreateInfo* ci, XrSpace* s) {
     g_spaces++;
-    *s = (XrSpace)(uintptr_t)0x5BACE;
+    *s = ci->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_VIEW ? kViewSpace : (XrSpace)(uintptr_t)0x5BACE;
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL rt_DestroySpace(XrSpace) {
@@ -278,20 +294,27 @@ XrResult XRAPI_CALL rt_CreateAction(XrActionSet, const XrActionCreateInfo* i, Xr
 }
 XrResult XRAPI_CALL rt_DestroyAction(XrAction) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rt_DestroyActionSet(XrActionSet) { return XR_SUCCESS; }
+bool g_eyeProfileSuggested = false;  // BitXR's eye gaze binding (BITXR_HARNESS_EYE)
 XrResult XRAPI_CALL rt_SuggestInteractionProfileBindings(XrInstance, const XrInteractionProfileSuggestedBinding* s) {
+    if (g_paths[s->interactionProfile] == "/interaction_profiles/ext/eye_gaze_interaction" &&
+        s->countSuggestedBindings == 1 && g_paths[s->suggestedBindings[0].binding] == "/user/eyes_ext/input/gaze_ext/pose")
+        g_eyeProfileSuggested = true;
     if (g_paths[s->interactionProfile] != "/interaction_profiles/oculus/touch_controller") return XR_SUCCESS;
     g_fakeBindings.clear();
     for (uint32_t i = 0; i < s->countSuggestedBindings; i++)
         g_fakeBindings.push_back({s->suggestedBindings[i].action, s->suggestedBindings[i].binding});
     return XR_SUCCESS;
 }
+bool g_eyeRuntime = false;  // eye mode: the runtime lists XR_EXT_eye_gaze_interaction
 std::vector<XrActionSet> g_attached;
-XrResult XRAPI_CALL rt_CreateActionSet(XrInstance, const XrActionSetCreateInfo*, XrActionSet* s) {
-    *s = (XrActionSet)(uintptr_t)0xB17;
+uint32_t g_attachCount = 0;
+XrResult XRAPI_CALL rt_CreateActionSet(XrInstance, const XrActionSetCreateInfo* i, XrActionSet* s) {
+    *s = (XrActionSet)(uintptr_t)(!strcmp(i->actionSetName, "bitxr_eye_gaze") ? 0xE5 : 0xB17);
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL rt_AttachSessionActionSets(XrSession, const XrSessionActionSetsAttachInfo* i) {
     g_attached.assign(i->actionSets, i->actionSets + i->countActionSets);
+    g_attachCount = i->countActionSets;
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL rt_SyncActions(XrSession, const XrActionsSyncInfo* i) {
@@ -349,13 +372,33 @@ struct FakeSpace {
 std::vector<FakeSpace*> g_actionSpaces;
 XrQuaternionf g_grip[2] = {{0, 0, 0, 1}, {0, 0, 0, 1}};  // where the grip poses point
 bool g_tracked = true;
+// Eye mode: the gaze.
+bool g_gazeValid = true;
+float g_gazeYawDeg = 0, g_gazePitchDeg = 0;  // + right, + up
+XrResult locateGaze(XrSpace space, XrSpace base, XrSpaceLocation* loc) {
+    loc->locationFlags = 0;
+    g_gazeLocates++;
+    if (space != kGazeSpace || base != kViewSpace || !g_gazeValid) return XR_SUCCESS;
+    // Yaw about +Y (positive turns left), then pitch about +X (positive looks up).
+    const float d = 3.14159265f / 360.0f;
+    const float yh = -g_gazeYawDeg * d, ph = g_gazePitchDeg * d;
+    const float cy = std::cos(yh), sy = std::sin(yh), cp = std::cos(ph), sp = std::sin(ph);
+    loc->pose.orientation = {cy * sp, sy * cp, -sy * sp, cy * cp};  // q_yaw * q_pitch
+    loc->locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+    return XR_SUCCESS;
+}
 XrResult XRAPI_CALL rt_CreateActionSpace(XrSession, const XrActionSpaceCreateInfo* i, XrSpace* s) {
     g_spaces++;
+    if (g_eyeRuntime && i->subactionPath == XR_NULL_PATH) {  // the only one that isn't a hand's
+        *s = kGazeSpace;
+        return XR_SUCCESS;
+    }
     g_actionSpaces.push_back(new FakeSpace{g_paths[i->subactionPath] == "/user/hand/right", i->poseInActionSpace.orientation});
     *s = (XrSpace)g_actionSpaces.back();
     return XR_SUCCESS;
 }
-XrResult XRAPI_CALL rt_LocateSpace(XrSpace s, XrSpace, XrTime, XrSpaceLocation* l) {
+XrResult XRAPI_CALL rt_LocateSpace(XrSpace s, XrSpace base, XrTime, XrSpaceLocation* l) {
+    if (s == kGazeSpace) return locateGaze(s, base, l);
     if (std::find(g_actionSpaces.begin(), g_actionSpaces.end(), (FakeSpace*)s) == g_actionSpaces.end()) return XR_ERROR_HANDLE_INVALID;
     const auto* f = (FakeSpace*)s;
     l->locationFlags = g_tracked ? XR_SPACE_LOCATION_ORIENTATION_VALID_BIT : 0;
@@ -366,6 +409,19 @@ XrResult XRAPI_CALL rt_GetActionStateVector2f(XrSession, const XrActionStateGetI
     if (((FakeAction*)i->action)->type != XR_ACTION_TYPE_VECTOR2F_INPUT) return XR_ERROR_ACTION_TYPE_MISMATCH;
     st->isActive = g_focused;
     st->currentState = g_thumb[g_paths[i->subactionPath] == "/user/hand/right"];
+    return XR_SUCCESS;
+}
+
+// ------------------------------------------------------------- fake eye gaze
+bool g_eyeRefused = false;         // ... but refuses to create an instance with it
+bool g_eyeExtRequested = false;    // the instance was created with it
+int g_createCalls = 0, g_eyeCreateCalls = 0;  // instance creations, and those that asked for eye gaze
+
+XrResult XRAPI_CALL rt_GetSystemProperties(XrInstance, XrSystemId, XrSystemProperties* p) {
+    strcpy_s(p->systemName, "Fake headset");
+    for (auto* n = (XrBaseOutStructure*)p->next; n; n = n->next)
+        if (n->type == XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT)
+            ((XrSystemEyeGazeInteractionPropertiesEXT*)n)->supportsEyeGazeInteraction = XR_TRUE;
     return XR_SUCCESS;
 }
 
@@ -384,12 +440,20 @@ XrResult XRAPI_CALL rt_GetInstanceProcAddr(XrInstance, const char* name, PFN_xrV
     RT(SuggestInteractionProfileBindings) RT(SyncActions) RT(GetCurrentInteractionProfile)
     RT(GetActionStateBoolean) RT(GetActionStateFloat) RT(GetActionStateVector2f)
     RT(CreateActionSpace) RT(LocateSpace) RT(CreateActionSet) RT(AttachSessionActionSets)
+    RT(GetSystemProperties)
 #undef RT
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
 }
-XrResult XRAPI_CALL rt_CreateApiLayerInstance(const XrInstanceCreateInfo*, const XrApiLayerCreateInfo*,
+XrResult XRAPI_CALL rt_CreateApiLayerInstance(const XrInstanceCreateInfo* info, const XrApiLayerCreateInfo*,
                                               XrInstance* inst) {
+    g_createCalls++;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
+        if (strcmp(info->enabledExtensionNames[i], XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME) == 0) {
+            g_eyeCreateCalls++;
+            if (!g_eyeRuntime || g_eyeRefused) return XR_ERROR_EXTENSION_NOT_PRESENT;
+            g_eyeExtRequested = true;
+        }
     *inst = (XrInstance)(uintptr_t)0x1257;
     return XR_SUCCESS;
 }
@@ -492,6 +556,7 @@ int main(int argc, char** argv) {
     if (getenv("BITXR_HARNESS_PANEL")) SetEnvironmentVariableA("BITXR_FAKE_KEYS", "0");
     DeleteFileA((timingIni + ".keys").c_str());
     DeleteFileA((timingIni + ".ptt").c_str());  // the last run's push-to-talk settings
+    DeleteFileA((timingIni + ".eye").c_str());  // ... and eye tracking settings
     // BITXR_HARNESS_DOWNSAMPLE: same ini with downsample=1; the test also
     // switches dump_frame on once.
     const bool downMode = getenv("BITXR_HARNESS_DOWNSAMPLE") != nullptr;
@@ -506,6 +571,13 @@ int main(int argc, char** argv) {
     // ssao_off on a DCS-style half-size SSAO pass, switched on live.
     const bool ssaoMode = getenv("BITXR_HARNESS_SSAO") != nullptr;
     bool iniVrs = true;  // vrs=, the geometry passes
+    const char* eyeVariant = getenv("BITXR_HARNESS_EYE");
+    const bool eyeMode = eyeVariant != nullptr;
+    g_eyeRuntime = eyeMode;
+    g_eyeRefused = eyeMode && !strcmp(eyeVariant, "refused");
+    const bool eyeNoAttach = eyeMode && !strcmp(eyeVariant, "noattach");
+    const bool eyeOff = eyeMode && !strcmp(eyeVariant, "off");
+    const bool eyeOn = eyeMode && !g_eyeRefused && !eyeOff;  // the instance gets eye gaze
     auto writeIni = [&](int trace, int dump = 0, bool binocular = false, const char* extra = "") {
         FILE* f = fopen(timingIni.c_str(), "w");
         fprintf(f, "[bitxr]\napps=*\nvrs=%d\nstats_interval_sec=1\nvrs_trace=%d\ndownsample=%d\ndump_frame=%d\n", iniVrs, trace,
@@ -514,13 +586,19 @@ int main(int argc, char** argv) {
         if (binocular) fprintf(f, "\n[mask.binocular]\nnear=0.35\n");
         fclose(f);
     };
+    auto writeEyeIni = [&](bool tracking) {  // no hold, so a lost gaze brings the fixed rings back on the next frame
+        FILE* f = fopen((timingIni + ".eye").c_str(), "w");
+        fprintf(f, "[eye]\ntracking=%d\nhold_ms=0\nmin_move_deg=1\n", tracking);
+        fclose(f);
+    };
+    if (eyeMode) writeEyeIni(!eyeOff);
     // BITXR_HARNESS_PTT: push-to-talk, without sending real keys.
     SetEnvironmentVariableA("BITXR_PTT_NAME", "Local\\BitXR_ptt_harness");
     SetEnvironmentVariableA("BITXR_PTT_NOKEY", "1");
     const std::string dcsDir = outDir + "\\dcs";  // its log and bindings
     SetEnvironmentVariableA("BITXR_DCS_DIR", dcsDir.c_str());
     // BITXR_HARNESS_PANEL: the stats panel, switched on and off live.
-    if (getenv("BITXR_HARNESS_PANEL") || getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TILT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode) {
+    if (getenv("BITXR_HARNESS_PANEL") || getenv("BITXR_HARNESS_PTT") || getenv("BITXR_HARNESS_TILT") || getenv("BITXR_HARNESS_TIMING") || downMode || binoMode || cycleMode || ssaoMode || eyeMode) {
         writeIni(0, 0, false, getenv("BITXR_HARNESS_TILT") ? (std::string("[tilt]\nleft=1\nright=1\nright_switch_button=a_press\n") + (*getenv("BITXR_HARNESS_TILT") == 's' ? "left_switch_button=thumbstick_touch\n" : "")).c_str() : "");
         SetEnvironmentVariableA("BITXR_CONFIG", timingIni.c_str());
     }
@@ -572,9 +650,15 @@ int main(int argc, char** argv) {
     GET(EnumerateViewConfigurationViews) GET(CreateSession) GET(CreateSwapchain) GET(EnumerateSwapchainImages)
     GET(AcquireSwapchainImage) GET(WaitSwapchainImage) GET(ReleaseSwapchainImage) GET(EndFrame)
     GET(DestroySwapchain) GET(DestroySession) GET(DestroyInstance) GET(BeginFrame) GET(LocateViews)
-    GET(WaitFrame)
+    GET(WaitFrame) GET(AttachSessionActionSets) GET(SyncActions)
 #undef GET
     CHECK(xrEndFrame != rt_EndFrame, "layer did not hook xrEndFrame (app not matched?)");
+    // Eye gaze: the instance is created once, or once more without the extension if the runtime refuses it.
+    CHECK(g_eyeExtRequested == eyeOn, "eye gaze extension %s", eyeOn ? "not in the instance" : "in the instance though the runtime has none, or tracking is off");
+    if (eyeMode) {
+        CHECK(g_eyeCreateCalls == (eyeOff ? 0 : 1), "%d instance creations asked for eye gaze", g_eyeCreateCalls);
+        CHECK(g_createCalls == (g_eyeRefused ? 2 : 1), "%d instance creations", g_createCalls);
+    }
 
     // 1. Recommended size is the runtime's, untouched.
     XrViewConfigurationView vcv[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
@@ -596,6 +680,23 @@ int main(int argc, char** argv) {
     XrSessionCreateInfo sci{XR_TYPE_SESSION_CREATE_INFO, &binding};
     XrSession session;
     xrCreateSession(instance, &sci, &session);
+    // The app's input: one action set (the fake runtime takes any handle).
+    const XrActionSet appSet = (XrActionSet)(uintptr_t)0xA99;
+    // Every mode: the runtime gets the app's set, and BitXR's too only when the instance has eye gaze.
+    if (!eyeNoAttach && !getenv("BITXR_HARNESS_PTT")) {  // (push-to-talk's test counts the syncs itself)
+        XrSessionActionSetsAttachInfo ai{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        ai.countActionSets = 1;
+        ai.actionSets = &appSet;
+        CHECK(XR_SUCCEEDED(xrAttachSessionActionSets(session, &ai)), "attach failed");
+        CHECK(g_attachCount == (eyeOn ? 2u : 1u), "runtime got %u action sets to attach", g_attachCount);
+        CHECK(g_eyeProfileSuggested == eyeOn, "eye gaze binding %s", eyeOn ? "not suggested" : "suggested without eye gaze");
+        XrActiveActionSet act{appSet, XR_NULL_PATH};
+        XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
+        si.countActiveActionSets = 1;
+        si.activeActionSets = &act;
+        CHECK(XR_SUCCEEDED(xrSyncActions(session, &si)), "sync failed");
+        CHECK(g_lastSyncSets == (eyeOn ? 2u : 1u), "runtime got %u action sets to sync", g_lastSyncSets);
+    }
 
     XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
@@ -627,6 +728,8 @@ int main(int argc, char** argv) {
     int frames = 2;
     if (const char* fe = getenv("BITXR_HARNESS_FRAMES")) frames = std::max(2, atoi(fe));
     if (downMode) frames = std::max(frames, 80);  // time for the live dump_frame switch
+    if (eyeMode) frames = std::max(frames, 200);  // gaze ahead, right, lost, back; then switched off and on live
+    if (eyeNoAttach) frames = std::max(frames, 330);  // the layer speaks up after 300 frames
     {
         XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
         li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -642,9 +745,33 @@ int main(int argc, char** argv) {
     if (pacingMode) frames = std::max(frames, getenv("BITXR_HARNESS_FRAMES") ? atoi(getenv("BITXR_HARNESS_FRAMES")) : 200);
     // BITXR_HARNESS_STALL: a 60 ms stall every 100 frames (a hitch in the app).
     const bool stall = getenv("BITXR_HARNESS_STALL") != nullptr;
+    int eyeOffFrames = 0, eyeLocatesBefore = 0;  // eye mode: frames whose sync went without BitXR's set
     for (int frame = 0; frame < frames; frame++) {
         if (stall && frame % 100 == 50) Sleep(60);
         if (downMode && frame == 10) writeIni(0, 1);
+        if (eyeMode) {  // gaze: ahead, then 20 deg right and 5 down, then lost, then back
+            g_gazeValid = !(frame >= 40 && frame < 50);
+            g_gazeYawDeg = frame >= 20 ? 20.0f : 0.0f;
+            g_gazePitchDeg = frame >= 20 ? -5.0f : 0.0f;
+        }
+        if (eyeMode && !eyeNoAttach) {  // the app's sync: the runtime gets BitXR's set too
+            XrActiveActionSet act{appSet, XR_NULL_PATH};
+            XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
+            si.countActiveActionSets = 1;
+            si.activeActionSets = &act;
+            CHECK(XR_SUCCEEDED(xrSyncActions(session, &si)), "sync failed");
+            // Switched off at frame 70 and on at 130, each some frames later (the file is read again on a thread).
+            const bool mayBeOff = eyeOn && frame > 70;
+            CHECK(g_lastSyncSets == (eyeOn ? 2u : 1u) || (mayBeOff && g_lastSyncSets == 1), "runtime got %u action sets to sync", g_lastSyncSets);
+            if (mayBeOff && g_lastSyncSets == 1) {
+                if (eyeOffFrames++ > 0) CHECK(g_gazeLocates == eyeLocatesBefore, "the gaze was located while tracking is off");
+            }
+            eyeLocatesBefore = g_gazeLocates;
+        }
+        // eye-tracking.ini rewritten while frames run: tracking off at frame 70, on again at 130.
+        if (eyeOn && !eyeNoAttach && (frame == 70 || frame == 130)) {
+            writeEyeIni(frame == 130);
+        }
         if (pacingMode && frame == 0) {  // later frames are waited for before the last one ends, as DCS does
             XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
             XrFrameState fs{XR_TYPE_FRAME_STATE};
@@ -723,6 +850,51 @@ int main(int argc, char** argv) {
         CHECK(!p.oddTotal[0] && !p.oddTotal[1] && !p.oddTotal[2], "pacing: odd frames counted in a clean run");
         CHECK(p.dropFrames >= 3 && std::isfinite(p.dropMs[2]), "pacing: frames before missed refreshes not collected");
         CHECK(p.haveGpu && std::isfinite(p.doneMs[0]), "pacing: no GPU times");
+    }
+
+    // Eye mode: the log tells what happened.
+    if (eyeMode) {
+        std::string log;
+        char logPath[MAX_PATH] = "";
+        GetEnvironmentVariableA("BITXR_LOG", logPath, MAX_PATH);
+        Sleep(300);  // the log is written on a background thread
+        if (FILE* f = fopen(logPath, "rb")) {
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) log.append(buf, n);
+            fclose(f);
+        }
+        auto count = [&](const char* s) {
+            int c = 0;
+            for (size_t p = log.find(s); p != std::string::npos; p = log.find(s, p + 1)) c++;
+            return c;
+        };
+        printf("eye (%s): attached=%d following=%d no gaze=%d off=%d reloads=%d\n", eyeVariant,
+               count("gaze action attached"), count("eye: Following your eyes."), count("eye: No gaze right now"),
+               count("eye: Switched off"), count(".eye changed, reloading"));
+        CHECK(count("hold_ms=0 ") >= 1, "log: hold_ms=0 is not in force");
+        if (eyeOff) {
+            CHECK(count("eye: It was off when DCS started") == 1, "log: the line that says eye tracking is off is missing");
+            CHECK(g_gazeLocates == 0, "the gaze was located %d times with eye tracking off", g_gazeLocates);
+            CHECK(count("eye stats") == 0 && count("gaze action attached") == 0,
+                  "log: eye tracking ran although it was off");
+        } else if (g_eyeRefused) {
+            CHECK(count("no instance with eye gaze") == 1, "log: the refused attempt is not reported");
+            CHECK(count("gaze action attached") == 0 && count("Following your eyes") == 0, "log: eye tracking ran without the extension");
+        } else if (eyeNoAttach) {
+            CHECK(count("hasn't attached its action sets") == 1, "log: an app that never attaches is not reported once");
+            CHECK(g_attachCount == 0 && g_lastSyncSets == 0, "the layer attached or synced on the app's behalf");
+            CHECK(count("Following your eyes") == 0, "log: followed a gaze without an attach");
+        } else {
+            CHECK(count("gaze action attached") == 1, "log: attach line missing");
+            // Start, after the lost gaze, after switching back on.
+            CHECK(count("eye: Following your eyes.") == 3, "log: expected the rings to follow the gaze three times");
+            CHECK(count("eye: No gaze right now") == 1, "log: expected one fallback to the fixed rings");
+            CHECK(count("eye: Switched off") == 1, "log: tracking=0 written while running did not switch the rings off");
+            CHECK(eyeOffFrames > 0, "the sync never went back to the app's own while tracking was off");
+            CHECK(count(".eye changed, reloading") == 2, "log: eye-tracking.ini was not reloaded twice");
+            CHECK(count("hasn't attached") == 0 && count("hasn't synced") == 0, "log: a false alarm about the app's calls");
+        }
     }
 
     // 4. App state untouched.

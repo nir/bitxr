@@ -19,16 +19,17 @@ namespace bitxr {
 
 struct Config;
 
-enum HotkeyAction { kKeySsaoOff, kKeyEffects, kKeyGeometry, kKeyPacing, kKeyOverlay, kKeySslrOff, kKeyActions };
+enum HotkeyAction { kKeySsaoOff, kKeyEffects, kKeyGeometry, kKeyPacing, kKeyOverlay, kKeyEye, kKeySslrOff, kKeyActions };
 inline constexpr int kKeysInApp = kKeySslrOff;  // those from here on: only for who adds them to keyboard.ini, not in the app
 // Names in keyboard.ini (an empty value = none).
-inline constexpr const wchar_t* kHotkeyIni[kKeyActions] = {L"ssao_off", L"ssao_water", L"geometry", L"pacing", L"overlay", L"sslr_off"};
+inline constexpr const wchar_t* kHotkeyIni[kKeyActions] = {L"ssao_off", L"ssao_water", L"geometry", L"pacing", L"overlay",
+                                                                 L"eye_tracking", L"sslr_off"};
 // The defaults up to 0.8.0. They still count for the keys that a keyboard.ini
 // from then doesn't name, so nobody's shortcuts change. Without the file there
 // are none: Ctrl+F10, Ctrl+F11 and Ctrl+F12 are view commands in DCS (the map,
 // the free camera, the civil traffic view), so looking around switched BitXR's
 // features, the experimental pacing among them, and saved that to the ini.
-inline constexpr const char* kHotkeyLegacy[kKeyActions] = {"Ctrl+F8", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F12", ""};
+inline constexpr const char* kHotkeyLegacy[kKeyActions] = {"Ctrl+F8", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F12", "", ""};
 
 struct HotkeyName {
     const char* name;

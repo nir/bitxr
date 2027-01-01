@@ -24,6 +24,10 @@ struct MaskGeometry {
     float ipd = 0.063f;
 };
 
+// The rate for a tile in a ring with this rate setting; coarse: the outer rings'
+// share of radial. dx, dy: the tile's direction away from the rings' centre.
+uint8_t ringRate(VrsRing mode, float dx, float dy, bool coarse);
+
 // Fills px (tw x th tiles) for an image of w x h pixels of the given kind.
 void buildMask(const Config& cfg, const MaskGeometry& geo, std::vector<uint8_t>& px, int tw, int th, int w, int h,
                int kind);

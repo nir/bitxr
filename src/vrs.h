@@ -15,6 +15,7 @@
 
 #include "config.h"
 #include "mask.h"
+#include "vrs_eye.h"  // eye tracking
 
 struct ID3D11NvShadingRateResourceView_V1;
 
@@ -45,6 +46,7 @@ public:
     // Per-eye FOV as tangents {left, right, up, down} (left/down negative) and
     // the distance between the eyes in metres, for the mask.
     void setEyeGeometry(const float tan[2][4], float ipd);
+    void setGaze(const GazeRings& gaze);  // eye tracking (vrs_eye.h): where the rings are from now on
     // Tells the hook which eye a swapchain image shows, so an app that renders
     // straight into per-eye swapchain images gets the right eye's mask.
     void setImageEye(ID3D11Texture2D* image, int eye);
@@ -137,6 +139,7 @@ private:
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
         ID3D11NvShadingRateResourceView_V1* srrv = nullptr;
         uint64_t version = 0;
+        EyeMask eye;  // eye tracking (vrs_eye.h)
     };
     struct CtxState {
         bool on = false;
@@ -330,6 +333,11 @@ private:
     bool m_loggedBinocular = false;
 
     std::map<std::tuple<int, int, int>, Mask> m_masks;
+    MaskGeometry maskGeometry() const;
+    // Eye tracking (vrs_eye.cpp).
+    void eyeFilled(Mask& m, const Config& cfg, int w, int h, int kind, std::vector<uint8_t>& px);
+    void eyeRefresh();
+    EyeVrs m_eye;
     std::unordered_map<ID3D11Texture2D*, int> m_imageEye;  // swapchain image -> eye
     // Eye-size targets seen this frame, in bind order (first = left eye): keyed
     // by depth buffer (+ slice) when the pass has one, else by colour texture.

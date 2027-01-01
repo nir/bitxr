@@ -111,6 +111,12 @@ std::wstring keysConfigPath() {
     return dataDir() + L"\\keyboard.ini";
 }
 
+std::wstring eyeConfigPath() {
+    wchar_t over[MAX_PATH];
+    if (GetEnvironmentVariableW(L"BITXR_CONFIG", over, MAX_PATH) > 0) return std::wstring(over) + L".eye";
+    return dataDir() + L"\\eye-tracking.ini";
+}
+
 VrsRing parseRing(const std::string& s, VrsRing def) {
     std::string v = lower(trim(s));
     if (v == "1x1" || v == "full") return VrsRing::k1x1;
@@ -320,6 +326,11 @@ Config loadConfig() {
             std::clamp((float)atof(readString(file, L"display_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);
     }
 
+    const std::wstring eyeFile = eyeConfigPath();  // made by the app with the first change
+    cfg.eye = parseEyeSettings([&](const char* key) {
+        return readString(eyeFile, std::wstring(key, key + strlen(key)).c_str(), "", L"eye");
+    });
+
     // Made by the app with the first change, with every key in it. No file: no
     // shortcuts. A file from up to 0.8.0 has only the keys that were changed.
     const std::wstring keysFile = keysConfigPath();
@@ -406,6 +417,9 @@ Config loadConfig() {
          cfg.pacingMaxWaitAuto, cfg.pacingWaitShiftMs, cfg.pacingDisplayShiftMs);
     logf("config: panel=%d memory=%d x=%.0fdeg y=%.0fdeg size=%.2f lights_size=%d-%d", cfg.panelShow, cfg.panelMemory,
          cfg.panelXDeg, cfg.panelYDeg, cfg.panelScale, cfg.panelLightsMin, cfg.panelLightsMax);
+    std::string eye;
+    for (const auto& [key, value] : eyeSettingsKeys(cfg.eye)) eye += std::string(" ") + key + "=" + value;
+    logf("config: eye%s", eye.c_str());
     std::string keys;
     for (int i = 0; i < kKeyActions; i++)
         if (cfg.hotkeys[i].bound()) keys += " " + utf8(kHotkeyIni[i]) + "=" + toString(cfg.hotkeys[i]);
@@ -425,7 +439,7 @@ struct ConfigWatcher::Impl {
     std::atomic<uint64_t> generation{0};
     std::mutex mutex;
     Config latest;
-    FILETIME lastWrite{}, lastPttWrite{}, lastKeysWrite{};
+    FILETIME lastWrite{}, lastPttWrite{}, lastKeysWrite{}, lastEyeWrite{};
 };
 
 namespace {
@@ -443,6 +457,7 @@ void ConfigWatcher::start(const Config& initial) {
     m_impl->lastWrite = fileWriteTime(configPath());
     m_impl->lastPttWrite = fileWriteTime(pttConfigPath());
     m_impl->lastKeysWrite = fileWriteTime(keysConfigPath());
+    m_impl->lastEyeWrite = fileWriteTime(eyeConfigPath());
     m_impl->stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     m_impl->thread = std::thread([this] { run(); });
 }
@@ -466,7 +481,8 @@ Config ConfigWatcher::take() {
 }
 
 void ConfigWatcher::run() {
-    const std::wstring path = configPath(), pttPath = pttConfigPath(), keysPath = keysConfigPath();  // in the same folder
+    const std::wstring path = configPath(), pttPath = pttConfigPath(), keysPath = keysConfigPath(),
+                       eyePath = eyeConfigPath();  // in the same folder
     std::wstring dir = path.substr(0, path.find_last_of(L"\\/"));
     HANDLE change = FindFirstChangeNotificationW(dir.c_str(), FALSE,
                                                  FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
@@ -484,15 +500,18 @@ void ConfigWatcher::run() {
 
         // The log lives in the same folder, so most wake-ups are log writes: ignore
         // them unless an ini changed.
-        const FILETIME t = fileWriteTime(path), pt = fileWriteTime(pttPath), kt = fileWriteTime(keysPath);
+        const FILETIME t = fileWriteTime(path), pt = fileWriteTime(pttPath), kt = fileWriteTime(keysPath),
+                       et = fileWriteTime(eyePath);
         const bool changed = CompareFileTime(&t, &m_impl->lastWrite) != 0;
         const bool pttChanged = CompareFileTime(&pt, &m_impl->lastPttWrite) != 0;
-        if (!changed && !pttChanged && CompareFileTime(&kt, &m_impl->lastKeysWrite) == 0) continue;
+        const bool eyeChanged = CompareFileTime(&et, &m_impl->lastEyeWrite) != 0;
+        if (!changed && !pttChanged && !eyeChanged && CompareFileTime(&kt, &m_impl->lastKeysWrite) == 0) continue;
         m_impl->lastWrite = t;
         m_impl->lastPttWrite = pt;
         m_impl->lastKeysWrite = kt;
+        m_impl->lastEyeWrite = et;
 
-        logf("config: %ls changed, reloading", (changed ? path : pttChanged ? pttPath : keysPath).c_str());
+        logf("config: %ls changed, reloading", (changed ? path : pttChanged ? pttPath : eyeChanged ? eyePath : keysPath).c_str());
         Config cfg = loadConfig();
         {
             std::lock_guard lock(m_impl->mutex);
@@ -532,6 +551,7 @@ void keepOnly(Config& c, unsigned features) {
         c.ssaoShowBorder = c.fxPerfForce = c.adaptive = c.adaptiveSsaoOff = false;
         c.hotkeys[kKeySsaoOff] = c.hotkeys[kKeyEffects] = c.hotkeys[kKeySslrOff] = {};
     }
+    if (!(features & kDcsOnly)) c.hotkeys[kKeyEye] = {};
     if (!(features & kCanPacing)) {
         c.pacingOn = c.pacingLive = c.pacingRecord = c.pacingTrace = c.pacingReturnNow = c.pacingMaxWaitAuto = false;
         c.pacingMaxWaitMs = c.pacingWaitShiftMs = c.pacingDisplayShiftMs = 0;
