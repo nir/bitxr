@@ -8,6 +8,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <openxr/openxr_loader_negotiation.h>
+#include "perf_stats.h"
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
@@ -36,7 +37,13 @@ XrResult XRAPI_CALL rtWait(XrSession, const XrFrameWaitInfo*, XrFrameState* st) 
     st->shouldRender = XR_TRUE;
     return XR_SUCCESS;
 }
-XrResult XRAPI_CALL rtBegin(XrSession, const XrFrameBeginInfo*) { return XR_SUCCESS; }
+// Like Virtual Desktop's runtime: the address of its LibOVR's function in a variable.
+int32_t (*g_perfStats)(void*, bitxr::PerfStats*) = nullptr;
+XrResult XRAPI_CALL rtBegin(XrSession, const XrFrameBeginInfo*) {
+    bitxr::PerfStats s;
+    if (g_perfStats) g_perfStats(nullptr, &s);
+    return XR_SUCCESS;
+}
 int g_ends = 0, g_boards = 0;
 double g_endMs = 0, g_endMax = 0;
 XrCompositionLayerQuad g_lastQuad;
@@ -44,8 +51,28 @@ ID3D11Device* g_device;
 ID3D11DeviceContext* g_ctx;
 ID3D11Texture2D* g_tex[3];
 uint32_t g_img = 0;
+// "counter": the app's own swapchain, both eyes side by side. Every frame's box goes to argv[2], raw.
+constexpr UINT kEyeW = 3000, kEyeH = 3000, kBoxW = 240, kBoxH = 180, kBoxX = (kEyeW - kBoxW) / 2, kBoxY = 2110;
+ID3D11Texture2D *g_eyes[3], *g_read;
+uint32_t g_eyeImg = 0;
+FILE* g_boxes = nullptr;
+void saveBoxes() {
+    if (!g_read) {
+        D3D11_TEXTURE2D_DESC d{kBoxW, kBoxH, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ};
+        g_device->CreateTexture2D(&d, nullptr, &g_read);
+    }
+    for (UINT e = 0; e < 2; e++) {
+        const D3D11_BOX b{e * kEyeW + kBoxX, kBoxY, 0, e * kEyeW + kBoxX + kBoxW, kBoxY + kBoxH, 1};
+        g_ctx->CopySubresourceRegion(g_read, 0, 0, 0, 0, g_eyes[g_eyeImg], 0, &b);
+        D3D11_MAPPED_SUBRESOURCE m;
+        g_ctx->Map(g_read, 0, D3D11_MAP_READ, 0, &m);
+        for (UINT y = 0; y < kBoxH; y++) fwrite((char*)m.pData + y * m.RowPitch, 4, kBoxW, g_boxes);
+        g_ctx->Unmap(g_read, 0);
+    }
+}
 XrResult XRAPI_CALL rtEnd(XrSession, const XrFrameEndInfo* i) {
     g_ends++;
+    if (g_boxes) saveBoxes();
     g_ctx->Flush();
     if (i->layerCount == 2 && i->layers[1]->type == XR_TYPE_COMPOSITION_LAYER_QUAD) g_boards++, g_lastQuad = *(const XrCompositionLayerQuad*)i->layers[1];
     return XR_SUCCESS;
@@ -54,18 +81,27 @@ XrResult XRAPI_CALL rtCreateSession(XrInstance, const XrSessionCreateInfo*, XrSe
 XrResult XRAPI_CALL rtDestroySession(XrSession) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rtFormats(XrSession, uint32_t cap, uint32_t* n, int64_t* f) { *n = 1; if (cap) *f = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; return XR_SUCCESS; }
 XrResult XRAPI_CALL rtChain(XrSession, const XrSwapchainCreateInfo* c, XrSwapchain* s) {
+    if (c->width == 2 * kEyeW) {
+        D3D11_TEXTURE2D_DESC d{c->width, c->height, 1, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+        for (auto& t : g_eyes) g_device->CreateTexture2D(&d, nullptr, &t);
+        *s = XrSwapchain(4);
+        return XR_SUCCESS;
+    }
     D3D11_TEXTURE2D_DESC d{c->width, c->height, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE};
     for (auto& t : g_tex) g_device->CreateTexture2D(&d, nullptr, &t);
     *s = XrSwapchain(2);
     return XR_SUCCESS;
 }
-XrResult XRAPI_CALL rtImages(XrSwapchain, uint32_t cap, uint32_t* n, XrSwapchainImageBaseHeader* i) {
+XrResult XRAPI_CALL rtImages(XrSwapchain s, uint32_t cap, uint32_t* n, XrSwapchainImageBaseHeader* i) {
     *n = 3;
-    for (uint32_t k = 0; k < cap; k++) ((XrSwapchainImageD3D11KHR*)i)[k].texture = g_tex[k];
+    for (uint32_t k = 0; k < cap; k++) ((XrSwapchainImageD3D11KHR*)i)[k].texture = (s == XrSwapchain(4) ? g_eyes : g_tex)[k];
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL rtSpace(XrSession, const XrReferenceSpaceCreateInfo*, XrSpace* s) { *s = XrSpace(3); return XR_SUCCESS; }
-XrResult XRAPI_CALL rtAcquire(XrSwapchain, const XrSwapchainImageAcquireInfo*, uint32_t* i) { *i = g_img = (g_img + 1) % 3; return XR_SUCCESS; }
+XrResult XRAPI_CALL rtAcquire(XrSwapchain s, const XrSwapchainImageAcquireInfo*, uint32_t* i) {
+    if (s == XrSwapchain(4)) { *i = g_eyeImg = (g_eyeImg + 1) % 3; return XR_SUCCESS; }
+    *i = g_img = (g_img + 1) % 3; return XR_SUCCESS;
+}
 XrResult XRAPI_CALL rtWaitImage(XrSwapchain, const XrSwapchainImageWaitInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rtRelease(XrSwapchain, const XrSwapchainImageReleaseInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL rtDestroyChain(XrSwapchain) { return XR_SUCCESS; }
@@ -157,6 +193,9 @@ int main(int argc, char** argv) {
     const bool swapped = argc > 1 && !strcmp(argv[1], "swapped");
     g_t0 = qpc();
     timeBeginPeriod(1);
+    SetEnvironmentVariableA("XRLAT_RUNTIME", "test.exe");
+    if (HMODULE ovr = LoadLibraryA("test_libovrrt64.dll")) g_perfStats = (decltype(g_perfStats))GetProcAddress(ovr, "ovr_GetPerfStats");
+    void* const perfBefore = (void*)g_perfStats;
     XrNegotiateApiLayerRequest req[2];
     const char* dll[2] = {"latency_top.dll", "latency_bottom.dll"};
     const char* name[2] = {"XR_APILAYER_LOCAL_latency_top", "XR_APILAYER_LOCAL_latency_bottom"};
@@ -223,6 +262,18 @@ int main(int argc, char** argv) {
         }
         printf("%u loops take the GPU 40 ms\n", loops);
     }
+    XrSwapchain eyes = XR_NULL_HANDLE;
+    XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}, {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+    auto acquire = (PFN_xrAcquireSwapchainImage)get("xrAcquireSwapchainImage");
+    auto release = (PFN_xrReleaseSwapchainImage)get("xrReleaseSwapchainImage");
+    if (argc > 2 && !strcmp(argv[1], "counter")) {
+        XrSwapchainCreateInfo c{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        c.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; c.sampleCount = c.faceCount = c.arraySize = c.mipCount = 1;
+        c.width = 2 * kEyeW; c.height = kEyeH;
+        ((PFN_xrCreateSwapchain)get("xrCreateSwapchain"))(session, &c, &eyes);
+        for (int e = 0; e < 2; e++) views[e].subImage = {eyes, {{e * int(kEyeW), 0}, {int(kEyeW), int(kEyeH)}}, 0}, views[e].fov = {-.8f, .8f, .8f, -.8f};
+        g_boxes = fopen(argv[2], "wb");
+    }
     std::mutex m; std::condition_variable cv; std::deque<XrTime> q; bool stop = false;
     int lateN = 0;
     std::thread render([&] {
@@ -235,6 +286,12 @@ int main(int argc, char** argv) {
             XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
             const XrCompositionLayerBaseHeader* layers[] = {(const XrCompositionLayerBaseHeader*)&proj};
             e.layerCount = 1; e.layers = layers;
+            if (eyes) {
+                uint32_t i;
+                acquire(eyes, nullptr, &i);
+                release(eyes, nullptr);
+                proj.viewCount = 2; proj.views = views;
+            }
             if (lateMode && ++lateN % 25 == 0) work(loops), lateFrames++;
             const int64_t t0 = qpc();
             end(XrSession(1), &e);
@@ -260,10 +317,12 @@ int main(int argc, char** argv) {
     if (g_boards) {
         printf("board: x %.3f, top edge %.2f degrees up, %.2f x %.2f m\n", g_lastQuad.pose.position.x,
                (std::asin(g_lastQuad.pose.position.y / 1.2) + g_lastQuad.size.height / 2 / 1.2) * 57.2958, g_lastQuad.size.width, g_lastQuad.size.height);
-        saveBoard(argv[2]);
+        if (g_boxes) fclose(g_boxes); else saveBoard(argv[2]);
     }
     if (g_boards < g_ends / 2) printf("FAIL: no board\n");
     ((PFN_xrDestroySession)get("xrDestroySession"))(session);
+    const bool listened = (void*)g_perfStats != perfBefore;
     destroy(inst);
+    printf("perf stats: %s\n", !listened ? "FAIL: not listened to" : (void*)g_perfStats == perfBefore ? "listened to, and put back" : "FAIL: not put back");
     printf("done\n");
 }

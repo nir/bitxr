@@ -6,10 +6,12 @@
 // bottom one, in one call on one thread. That tells which runtime frame an app
 // frame ended up in, whatever display times the layer in between made up.
 // They change nothing about the app's frames. The bottom one adds a small board with
-// the numbers, centred, as an OpenXR layer of its own.
+// the numbers, centred, as an OpenXR layer of its own. With counter=1 in latency.ini it
+// also draws a number into each frame's picture, for a recording in the headset (counter.h).
 //
 // Both run in the app's process and share one struct. The bottom one writes
-// logs\latency-<date>.log (a line every 10 s) and .csv (every frame).
+// logs\latency-<date>.log (a line every 10 s) and .csv (every frame). With Virtual Desktop also
+// -perf.csv: its own performance numbers, as it gives them to its runtime (perf_stats.h).
 #include <windows.h>
 #include <unknwn.h>
 #include <d3d11.h>
@@ -30,9 +32,11 @@
 #include <vector>
 
 #ifndef XRLAT_TOP
+#include "counter.h"
 #include "gpu_done.h"
 #include "head_quad.h"
 #include "log.h"
+#include "perf_stats.h"
 #endif
 
 #ifdef XRLAT_TOP
@@ -85,6 +89,11 @@ struct Next {
     PFN_xrCreateSession createSession = nullptr;
     PFN_xrDestroySession destroySession = nullptr;
     PFN_xrConvertTimeToWin32PerformanceCounterKHR toQpc = nullptr;
+    PFN_xrCreateSwapchain createChain = nullptr;
+    PFN_xrDestroySwapchain destroyChain = nullptr;
+    PFN_xrEnumerateSwapchainImages chainImages = nullptr;
+    PFN_xrAcquireSwapchainImage acquire = nullptr;
+    PFN_xrReleaseSwapchainImage release = nullptr;
 } g;
 XrInstance g_instance = XR_NULL_HANDLE;
 
@@ -167,6 +176,8 @@ struct Row {
     // Filled in by the writer, once the GPU is done:
     int64_t done = 0;           // 0 = unknown
     int gpuOpen = 0;            // frames handed in and not finished on the GPU, at this hand-in; this one too
+    int64_t vdDisplay = 0;      // the runtime's predicted display time, as it gave it (ns): the same in BitXR's own record
+    uint32_t counter = 0;       // the number in this frame's picture; 0 = none
     int64_t late = 0;           // finished this much after the deadline (QPC ticks); <= 0: in time
 };
 std::mutex g_rowMutex;
@@ -188,7 +199,15 @@ std::deque<Row> g_recent;
 uint64_t g_recentAt = 0;  // GetTickCount64
 std::atomic<int> g_unmatched{0}, g_noTime{0};
 std::atomic<bool> g_run{false};
-FILE *g_log = nullptr, *g_csv = nullptr;
+FILE *g_log = nullptr, *g_csv = nullptr, *g_perfCsv = nullptr;
+std::string g_perfPath;
+struct PerfRow {
+    int64_t at;
+    uint64_t frame;  // the runtime's frame begun last
+    int32_t result;
+    bitxr::PerfStats s;
+};
+std::vector<PerfRow> g_perf;  // g_rowMutex held
 
 void say(const char* f, ...) {
     char b[1500];
@@ -198,6 +217,40 @@ void say(const char* f, ...) {
     va_end(a);
     std::lock_guard lock(g_rowMutex);
     g_lines.push_back(b);
+}
+
+// In the runtime's xrBeginFrame.
+void gotPerf(int32_t result, const bitxr::PerfStats& s) {
+    PerfRow p{qpc(), 0, result, s};
+    {
+        std::lock_guard lock(g_mutex);
+        p.frame = g_beginN;
+    }
+    std::lock_guard lock(g_rowMutex);
+    if (g_perf.size() < 10000) g_perf.push_back(p);
+}
+// One line for each frame it told about, the newest first; one without numbers if it told of none.
+void writePerf(const std::vector<PerfRow>& rows, int64_t first) {
+    if (rows.empty()) return;
+    if (!g_perfCsv) {
+        g_perfCsv = _fsopen(g_perfPath.c_str(), "w", _SH_DENYWR);
+        if (!g_perfCsv) return;
+        fprintf(g_perfCsv, "seconds,runtime_frame,result,count,any_dropped,entry,vsync,app_frame,app_dropped,motion_to_photon_ms,queue_ahead_ms,app_cpu_ms,"
+                           "app_gpu_ms,compositor_frame,compositor_dropped,compositor_latency_ms,compositor_cpu_ms,compositor_gpu_ms,"
+                           "compositor_start_to_end_ms,compositor_end_to_vsync_ms,asw_active\n");
+    }
+    for (const PerfRow& r : rows) {
+        const int n = std::clamp(r.s.count, 0, 5);
+        for (int k = 0; k < std::max(n, 1); k++) {
+            const bitxr::PerfFrame& f = r.s.frame[k];
+            fprintf(g_perfCsv, "%.4f,%llu,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%d\n",
+                    double(r.at - first) / ticksPerMs() / 1000, (unsigned long long)r.frame, r.result, r.s.count, r.s.anyDropped, k, f.vsync,
+                    f.appFrame, f.appDropped, f.motionToPhoton * 1000, f.queueAhead * 1000, f.appCpu * 1000, f.appGpu * 1000, f.compositorFrame,
+                    f.compositorDropped, f.compositorLatency * 1000, f.compositorCpu * 1000, f.compositorGpu * 1000, f.cpuStartToGpuEnd * 1000,
+                    f.gpuEndToVsync * 1000, f.aswActive);
+        }
+    }
+    fflush(g_perfCsv);
 }
 
 double at(std::vector<double> v, double p) {
@@ -226,11 +279,15 @@ std::vector<uint32_t> g_px;
 bool g_newPx = false;
 std::string g_ini;
 std::atomic<bool> g_overlay{true};
+bitxr::Counter g_counter;
 
 // latency.ini next to the DLL; without it the board is shown.
 void readSettings() {
     const bool on = GetPrivateProfileIntA("overlay", "enabled", 1, g_ini.c_str()) != 0;
     if (g_overlay.exchange(on) != on) say("board: %s in latency.ini", on ? "on" : "off");
+    const bool count = GetPrivateProfileIntA("overlay", "counter", 0, g_ini.c_str()) != 0;
+    const int down = std::clamp(int(GetPrivateProfileIntA("overlay", "counter_down_deg", 25, g_ini.c_str())), -30, 45);
+    if (g_counter.set(count, down)) say("counter: %s in latency.ini, %d degrees down", count ? "on" : "off", down);
 }
 
 bool rightOrder() { return strstr(shared()->topOrder, "latency_bottom") != nullptr; }
@@ -336,6 +393,26 @@ XrResult endWithBoard(XrSession s, const XrFrameEndInfo* info, bool sameThread) 
     return without;
 }
 
+XrResult XRAPI_CALL createSwapchain(XrSession s, const XrSwapchainCreateInfo* info, XrSwapchain* chain) {
+    const XrResult r = g.createChain(s, info, chain);
+    if (XR_SUCCEEDED(r) && info && chain && g_context && g.chainImages) g_counter.created(*chain, *info, g.chainImages);
+    return r;
+}
+XrResult XRAPI_CALL destroySwapchain(XrSwapchain chain) {
+    g_counter.destroyed(chain);
+    return g.destroyChain(chain);
+}
+XrResult XRAPI_CALL acquireImage(XrSwapchain chain, const XrSwapchainImageAcquireInfo* info, uint32_t* index) {
+    const XrResult r = g.acquire(chain, info, index);
+    if (XR_SUCCEEDED(r) && index) g_counter.acquired(chain, *index);
+    return r;
+}
+// The last moment the picture is the app's to draw in.
+XrResult XRAPI_CALL releaseImage(XrSwapchain chain, const XrSwapchainImageReleaseInfo* info) {
+    g_counter.releasing(chain, g_context);
+    return g.release(chain, info);
+}
+
 XrResult XRAPI_CALL createSession(XrInstance i, const XrSessionCreateInfo* info, XrSession* s) {
     const XrResult r = g.createSession(i, info, s);
     if (XR_FAILED(r) || !info) return r;
@@ -345,11 +422,13 @@ XrResult XRAPI_CALL createSession(XrInstance i, const XrSessionCreateInfo* info,
         if (b->type == XR_TYPE_GRAPHICS_BINDING_D3D11_KHR)
             if (auto* d = reinterpret_cast<const XrGraphicsBindingD3D11KHR*>(b)->device) d->GetImmediateContext(&g_context);
     if (!g_context) say("board: not a Direct3D 11 app; not shown");
+    if (g_run) bitxr::listenPerfStats(gotPerf);
     return r;
 }
 XrResult XRAPI_CALL destroySession(XrSession s) {
     g_quad.destroy();
     g_quad.retry();
+    g_counter.clear();
     if (g_context) g_context->Release();
     g_context = nullptr;
     bitxr::GpuDone::get().reset();
@@ -389,12 +468,14 @@ void writer() {
         for (int i = 0; i < 5 && g_run; i++) Sleep(100);
         const bool last = !g_run;
         std::vector<Row> rows;
+        std::vector<PerfRow> perf;
         std::vector<std::string> lines;
         {
             std::lock_guard lock(g_rowMutex);
             pending.insert(pending.end(), g_rows.begin(), g_rows.end());
             g_rows.clear();
             lines.swap(g_lines);
+            if (first || last) perf.swap(g_perf);  // its clock starts with the first frame
         }
         // A frame counts once the GPU is done with it, or half a second later without that.
         while (!pending.empty()) {
@@ -439,9 +520,9 @@ void writer() {
             char gpu[64] = ",,";  // empty when unknown
             if (r.done)
                 snprintf(gpu, sizeof(gpu), "%d,%.2f,%.2f", r.gpuOpen, double(r.done - r.answered) / ticksPerMs(), double(r.late) / ticksPerMs());
-            fprintf(g_csv, "%.4f,%llu,%llu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d,%s\n", double(r.at - first) / ticksPerMs() / 1000,
+            fprintf(g_csv, "%.4f,%llu,%llu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d,%s,%lld,%u\n", double(r.at - first) / ticksPerMs() / 1000,
                     (unsigned long long)r.frame, (unsigned long long)r.real, r.delta, r.vd, r.total, r.hand, r.given, r.held,
-                    double(r.at - r.answered) / ticksPerMs(), r.appOpen, r.runtimeOpen, gpu);
+                    double(r.at - r.answered) / ticksPerMs(), r.appOpen, r.runtimeOpen, gpu, (long long)r.vdDisplay, r.counter);
             window.push_back(r);
         }
         const double sec = double(qpc() - from) / ticksPerMs() / 1000;
@@ -489,16 +570,19 @@ void writer() {
         }
         fflush(g_log);
         fflush(g_csv);
+        if (first) writePerf(perf, first);
         if (!last) drawBoard();
         if (last) break;
     }
     fclose(g_log);
     fclose(g_csv);
-    g_log = g_csv = nullptr;
+    if (g_perfCsv) fclose(g_perfCsv);
+    g_log = g_csv = g_perfCsv = nullptr;
 }
 std::thread g_writer;
 
 XrResult XRAPI_CALL endFrame(XrSession s, const XrFrameEndInfo* info) {
+    const uint32_t counter = g_counter.handedIn(info);
     Shared* sh = shared();
     Wait w;
     {
@@ -529,6 +613,8 @@ XrResult XRAPI_CALL endFrame(XrSession s, const XrFrameEndInfo* info) {
     r.period = int64_t(double(w.period) / 1e6 * ticksPerMs());
     r.appOpen = sh->open;
     r.runtimeOpen = w.openBefore;
+    r.vdDisplay = w.display;
+    r.counter = counter;
     r.mark = g_context ? ++g_mark : 0;
     if (r.mark) bitxr::GpuDone::get().mark(g_context, r.mark, gpuDone);
     {
@@ -566,8 +652,9 @@ void started(const std::string& order) {
         if (g_csv) fclose(g_csv);
         return;
     }
+    g_perfPath = std::string(base) + "-perf.csv";
     fprintf(g_csv, "seconds,app_frame,runtime_frame,t_delta_ms,runtime_ms,total_ms,handed_in_after_answer_ms,given_minus_real_display_ms,app_waited_ms,"
-               "reached_runtime_after_answer_ms,app_frames_open,runtime_frames_open_when_asked,gpu_frames_open,gpu_done_after_answer_ms,late_ms\n");
+               "reached_runtime_after_answer_ms,app_frames_open,runtime_frames_open_when_asked,gpu_frames_open,gpu_done_after_answer_ms,late_ms,runtime_display_time_ns,counter\n");
     say("%s", exe);
     say("TOTAL = the app let go until the real predicted display time = t-delta + runtime");
     say("t-delta = the app let go until the runtime's answer for that frame; runtime = that answer until the display time");
@@ -579,12 +666,14 @@ void started(const std::string& order) {
     g_quad.setInstance(g_instance, g.gipa);
     // The writer may outlive the layer's unloading: keep the DLL.
     g_recent.clear();  // no writer runs now
+    g_perf.clear();
     HMODULE pin;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<const char*>(&started), &pin);
     g_run = true;
     g_writer = std::thread(writer);
 }
 void stopped() {
+    bitxr::stopPerfStats();
     if (!g_run.exchange(false)) return;
     if (g_writer.joinable()) g_writer.join();
 }
@@ -606,6 +695,10 @@ XrResult XRAPI_CALL getInstanceProcAddr(XrInstance i, const char* name, PFN_xrVo
 #ifndef XRLAT_TOP
     if (!strcmp(name, "xrCreateSession")) *f = reinterpret_cast<PFN_xrVoidFunction>(createSession);
     if (!strcmp(name, "xrDestroySession")) *f = reinterpret_cast<PFN_xrVoidFunction>(destroySession);
+    if (!strcmp(name, "xrCreateSwapchain")) *f = reinterpret_cast<PFN_xrVoidFunction>(createSwapchain);
+    if (!strcmp(name, "xrDestroySwapchain")) *f = reinterpret_cast<PFN_xrVoidFunction>(destroySwapchain);
+    if (!strcmp(name, "xrAcquireSwapchainImage")) *f = reinterpret_cast<PFN_xrVoidFunction>(acquireImage);
+    if (!strcmp(name, "xrReleaseSwapchainImage")) *f = reinterpret_cast<PFN_xrVoidFunction>(releaseImage);
 #endif
     if (!strcmp(name, "xrDestroyInstance")) *f = reinterpret_cast<PFN_xrVoidFunction>(destroyInstance);
     return r;
@@ -647,6 +740,11 @@ XrResult XRAPI_CALL createInstance(const XrInstanceCreateInfo* info, const XrApi
     get("xrDestroyInstance", g.destroy);
     get("xrCreateSession", g.createSession);
     get("xrDestroySession", g.destroySession);
+    get("xrCreateSwapchain", g.createChain);
+    get("xrDestroySwapchain", g.destroyChain);
+    get("xrEnumerateSwapchainImages", g.chainImages);
+    get("xrAcquireSwapchainImage", g.acquire);
+    get("xrReleaseSwapchainImage", g.release);
     get("xrConvertTimeToWin32PerformanceCounterKHR", g.toQpc);
     {
         std::lock_guard lock(g_mutex);
