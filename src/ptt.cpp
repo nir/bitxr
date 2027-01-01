@@ -54,7 +54,7 @@ struct {
 
 std::mutex g_mutex;  // everything below up to the key worker
 std::atomic<bool> g_enabled{false};
-std::atomic<bool> g_reads{false};  // the controllers, for push-to-talk or for the trigger
+std::atomic<bool> g_reads{false};  // the controllers, for push-to-talk, the trigger that fires or the stutter button
 bool g_ready = false;
 XrInstance g_instance = XR_NULL_HANDLE;
 XrPath g_handPath[2] = {};
@@ -70,6 +70,10 @@ std::vector<std::string> g_talking;  // the buttons the key is held for: one for
 bool g_fire = false, g_firing = false;
 bool (*g_flying)() = nullptr;
 const PttKey* g_fireWith = nullptr;  // null: the aircraft has none
+// The stutter button.
+bool g_marker = false;
+uint64_t g_markedSince = 0;  // 0: not pressed
+int g_marks = 0;
 uint64_t g_nextProfileCheck = 0;
 uint64_t g_syncs = 0;
 
@@ -190,6 +194,12 @@ void holdFire() {  // g_mutex held
     wantKey(g_fireKey, false);
 }
 
+void endMark() {  // g_mutex held
+    if (!g_markedSince) return;
+    logf("stutter: %d released after %.2f s", g_marks, (GetTickCount64() - g_markedSince) / 1000.0);
+    g_markedSince = 0;
+}
+
 std::string pathString(XrPath path) {
     char buf[XR_MAX_PATH_LENGTH] = "";
     uint32_t n = 0;
@@ -234,6 +244,7 @@ void releaseAll() {  // g_mutex held
         wantKey(g_talkKey, false);
     }
     holdFire();
+    endMark();
     g_held.clear();
     publishHeld();
 }
@@ -398,7 +409,7 @@ void shutdown() {
     wantKey(g_talkKey, false);
     followBinding(false);
     followFire(false);
-    g_enabled = g_reads = g_fire = false;
+    g_enabled = g_reads = g_fire = g_marker = false;
     g_ready = false;
     g_controls.clear();
     g_actions.clear();
@@ -443,7 +454,7 @@ void configure(bool on, const std::string& keyName, const std::map<std::string, 
         releaseAll();
     }
     g_enabled = on;
-    g_reads = on || g_fire;
+    g_reads = on || g_fire || g_marker;
     followBinding(on);
     if (g_shared) g_shared->enabled = on;
     event(on ? "Push-to-talk on" : "Push-to-talk off");
@@ -454,16 +465,31 @@ void configureFire(bool on, bool (*flying)()) {
     g_flying = flying;
     on = on && g_ready && flying;
     if (on == g_fire) return;
-    if (on && !g_enabled) {  // found again at the next sync
+    if (on && !g_reads) {  // found again at the next sync
         g_nextProfileCheck = 0;
         g_profile[0] = g_profile[1] = XR_NULL_PATH;
         g_controls.clear();
     }
     if (!on) holdFire();
     g_fire = on;
-    g_reads = on || g_enabled;
+    g_reads = on || g_enabled || g_marker;
     followFire(on);
     logf("fire: the right trigger %s without the stick in hand", on ? "fires" : "doesn't fire");
+}
+
+void configureMarker(bool on) {
+    std::lock_guard lock(g_mutex);
+    on = on && g_ready;
+    if (on == g_marker) return;
+    if (on && !g_reads) {  // found again at the next sync
+        g_nextProfileCheck = 0;
+        g_profile[0] = g_profile[1] = XR_NULL_PATH;
+        g_controls.clear();
+    }
+    if (!on) endMark();
+    g_marker = on;
+    g_reads = on || g_enabled || g_fire;
+    logf("stutter: the left trigger alone %s", on ? "marks stutters here" : "no longer marks stutters");
 }
 
 void onCreateAction(XrActionSet set, const XrActionCreateInfo* info, XrAction action) {
@@ -583,6 +609,14 @@ void onSync(XrSession session, const XrActionsSyncInfo* info, XrResult result) {
         }
     }
     if (g_talking.empty() == wasTalking) wantKey(g_talkKey, !wasTalking);
+
+    // As with the trigger that fires, other buttons count only as it begins.
+    const std::string marker = "Left trigger";
+    if (!has(g_held, marker)) endMark();
+    if (g_marker && !g_markedSince && g_held.size() == 1 && has(newlyDown, marker)) {
+        g_markedSince = t;
+        logf("stutter: %d pressed", ++g_marks);
+    }
 
     // A pull counts only as it begins; other buttons pressed later don't end it.
     const std::string trigger = "Right trigger";

@@ -33,6 +33,10 @@ void configure(bool on, const std::string& key, const std::map<std::string, bool
 // push-to-talk off. flying is asked at every controller read.
 void configureFire(bool on, bool (*flying)());
 
+// [pacing] stutter_button: the left trigger, pulled with no other button pressed, writes a line to
+// the log, and another when it is let go: the user saw a stutter. The app gets the trigger too.
+void configureMarker(bool on);
+
 // Calls this, on a thread of its own, within about a quarter of a second of DCS logging that it
 // put the user in an aircraft or that a mission ended. Works with push-to-talk off; null: stop.
 void watchFlights(void (*onFlight)(bool flying));

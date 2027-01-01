@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
@@ -310,11 +311,12 @@ Config loadConfig() {
     auto pacingNumber = [&](const wchar_t* key, const char* def, float lo, float hi) {
         return std::clamp((float)atof(readString(file, key, def, L"pacing").c_str()), lo, hi);
     };
-    cfg.pacingAutoSpareMs = pacingNumber(L"auto_spare_ms", "5.5", 0, 12);
+    cfg.pacingAutoSpareMs = pacingNumber(L"auto_spare_ms", "5.5", 0, FLT_MAX);
     cfg.pacingAutoPercentile = pacingNumber(L"auto_percentile", "75", 10, 99);
     cfg.pacingAutoUpMs = pacingNumber(L"auto_up_ms", "14", 0.1f, 14);
     cfg.pacingAutoDownMs = pacingNumber(L"auto_down_ms", "1.4", 0.1f, 14);
     cfg.pacingSteadyDisplay = readString(file, L"steady_display_time", "1", L"pacing") != "0";
+    cfg.stutterButton = readString(file, L"stutter_button", "0", L"pacing") != "0";
     if (readString(file, L"shifts", "0", L"pacing") != "0") {
         cfg.pacingWaitShiftMs =
             std::clamp((float)atof(readString(file, L"wait_shift_ms", "0", L"pacing").c_str()), -10.0f, 10.0f);
@@ -535,6 +537,7 @@ void keepOnly(Config& c, unsigned features) {
         c.pacingOn = c.pacingLive = c.pacingRecord = c.pacingTrace = c.pacingReturnNow = c.pacingMaxWaitAuto = false;
         c.pacingMaxWaitMs = c.pacingWaitShiftMs = c.pacingDisplayShiftMs = 0;
         c.hotkeys[kKeyPacing] = {};
+        c.stutterButton = false;
     }
     if (!(features & kCanPushToTalk)) c.ptt = false;
     if (!(features & kCanOverlay)) {

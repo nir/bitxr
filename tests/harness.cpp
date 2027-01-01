@@ -2710,6 +2710,24 @@ int main(int argc, char** argv) {
             hold({rt}), hold({});
             CHECK(count(kDown) == 3, "fire: fired without a key");
             printf("fire: %d bursts\n", count(kDown));
+
+            // The stutter button: the left trigger alone, also with the tilt off.
+            const std::string lt = "/user/hand/left/input/trigger/value";
+            hold({lt}), hold({});
+            CHECK(count(" pressed") == 0, "stutter: marked while off");
+            live("[pacing]\nstutter_button=1\n");
+            hold({lt});
+            CHECK(count("stutter: 1 pressed") == 1 && count("stutter: 1 released") == 0, "stutter: not marked");
+            hold({lt, rt});
+            CHECK(count("stutter: 1 released") == 0, "stutter: another button ended it");
+            hold({});
+            CHECK(count("stutter: 1 released after") == 1, "stutter: no end");
+            hold({rt}), hold({rt, lt}), hold({lt}), hold({});
+            CHECK(count("stutter: 2") == 0, "stutter: marked with another button pressed");
+            hold({lt});
+            live("");  // switched off while pressed
+            CHECK(count("stutter: 2 pressed") == 1 && count("stutter: 2 released") == 1, "stutter: no end when switched off");
+            hold({});
         }
         live("[tilt]\nleft=1\nright=0\n");  // lets go of the right one
         for (int i = 0; i < 60; i++) read(1);  // on its way back
@@ -3001,8 +3019,8 @@ int main(int argc, char** argv) {
             ahead("how far ahead");
             // The time to spare, live: the t-delta goes with it, up and down.
             set("auto_down_ms", 14);
-            const double spares[] = {12, 5.5, 2.5};
-            for (int i = 0; i < 3; i++) {
+            const double spares[] = {16, 12, 5.5, 2.5};  // from about 18 a frame waits so long in xrEndFrame that the next one starts late
+            for (int i = 0; i < 4; i++) {
                 set("auto_spare_ms", spares[i]);
                 runFor(1800, "another time to spare", 60);
                 aheadNs = aheadN = 0, tookNs = 0;

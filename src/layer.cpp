@@ -601,6 +601,7 @@ void applyLiveConfig(const Config& n) {
     DisplayShift::get().setMs(c.pacingDisplayShiftMs);
     calls::setTrace(c.pacingTrace);
     ptt::configure(c.ptt, c.pttKey, c.pttAircraft);
+    ptt::configureMarker(c.stutterButton);
     configureTilt(c.tilt);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
@@ -1524,6 +1525,7 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     }
     ptt::init(*instance, nextGipa);
     ptt::configure(g.cfg.ptt, g.cfg.pttKey, g.cfg.pttAircraft);
+    ptt::configureMarker(g.cfg.stutterButton);
     tilt::init(*instance, nextGipa);
     configureTilt(g.cfg.tilt);
     g.seenConfigGen = 0;

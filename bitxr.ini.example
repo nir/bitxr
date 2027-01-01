@@ -240,7 +240,7 @@ steady_display_time=1
 ; count while you fly.
 ;
 ; The graphics card should be done with a frame this many ms before it is needed.
-; Less means less delay, but single slow frames come too late sooner. 0 to 12.
+; Less means less delay, but single slow frames come too late sooner. 0 or more.
 auto_spare_ms=5.5
 ; How many of every 100 frames should be done by then. Higher is safer, with more
 ; delay. 10 to 99.
@@ -250,6 +250,12 @@ auto_percentile=75
 ; doesn't swing. 0.1 to 14.
 auto_up_ms=14
 auto_down_ms=1.4
+; For finding out which stutters you notice. 1 = when you see one, pull the left
+; controller's trigger with none of the controllers' other buttons pressed, and hold it
+; for as long as it stutters. bitxr.log gets a line when you pull it and one when you let
+; go. Works with Pacing off too. The game gets the trigger as well, so make sure that it
+; does nothing there: in some of DCS's aircraft it fires the guns.
+stutter_button=0
 
 ; --------------------------------------------------------- keyboard shortcuts
 ; NOT read from this file but from keyboard.ini next to it, which installs leave

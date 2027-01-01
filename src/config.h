@@ -188,6 +188,7 @@ struct Config {
     float pacingAutoPercentile = 75;  // ...for this share of the frames
     float pacingAutoUpMs = 14, pacingAutoDownMs = 1.4f;  // ms per second
     bool pacingSteadyDisplay = true;  // the app's predicted display times follow the runtime's slowly
+    bool stutterButton = false;       // the left trigger alone marks a stutter in the log
     // The two shifts below are no longer in the settings app; they count only
     // with [pacing] shifts=1, so values it left in the ini do nothing.
     // Experiment (wait_shift.h): xrWaitFrame returns this many ms later (> 0)
