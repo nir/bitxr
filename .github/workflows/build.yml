@@ -74,6 +74,11 @@ jobs:
         shell: cmd
         run: build.bat msi
 
+      # No GPU or headset needed (tests/eye_tests.cpp, tests/eye_windows_tests.cpp).
+      - name: Eye tracking tests
+        shell: cmd
+        run: build-msi\bitxr_eye_tests.exe && build-msi\bitxr_eye_windows_tests.exe
+
       - name: SHA-256
         shell: pwsh
         run: |

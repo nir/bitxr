@@ -1,8 +1,10 @@
 #pragma once
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "eye_settings.h"
 #include "hotkeys.h"
 
 namespace bitxr {
@@ -143,10 +145,10 @@ struct Config {
     VrsRing fxPerfEdge = VrsRing::k4x4;
     bool fxPerfForce = false;  // perf_force: these all the time; Adaptive waits
     // Adaptive ([effects] adaptive_load_high/low in percent, adaptive_quiet_sec):
-    // when the running mean of the GPU frame time goes above adaptiveOn x the
-    // display period, foveated SSAO and X step down to the fxPerf rates
-    // above; back up once mean + the step-down's measured saving has
-    // stayed below adaptiveOff x the period for adaptiveQuietSec.
+    // when the GPU load (the driver's utilization, smoothed) goes above
+    // adaptiveOn, foveated SSAO and X step down to the fxPerf rates above and
+    // SSLR is skipped; back up once the load + the step-down's measured saving
+    // has stayed below adaptiveOff for adaptiveQuietSec.
     bool adaptive = true;
     float adaptiveOn = 0.94f;
     float adaptiveOff = 0.92f;
@@ -197,6 +199,7 @@ struct Config {
     float pacingDisplayShiftMs = 0;
     // A controller's tilt instead of its thumbstick ([tilt], live; tilt.h).
     TiltSettings tilt;
+    EyeSettings eye;  // eye tracking (eye-tracking.ini, live)
     // Push-to-talk from the VR controllers ([ptt], live): while the aircraft's
     // "COMM Push to talk (VOIP)" buttons are held, hold down this keyboard key.
     bool ptt = false;
@@ -229,6 +232,7 @@ void keepOnly(Config& cfg, unsigned features);
 std::wstring configPath();
 std::wstring pttConfigPath();
 std::wstring keysConfigPath();  // keyboard.ini, for the same reason
+std::wstring eyeConfigPath();   // eye-tracking.ini, likewise
 
 // Watches the ini on a background thread (directory change notifications,
 // no polling) and re-parses it after a short debounce. The render thread

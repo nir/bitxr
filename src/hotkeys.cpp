@@ -31,10 +31,12 @@ void writer() {
             g_cv.wait(lock, [] { return !g_writes.empty(); });
             todo.swap(g_writes);
         }
-        const std::wstring path = configPath();
-        for (const Write& w : todo)
+        const std::wstring ini = configPath(), eye = eyeConfigPath();
+        for (const Write& w : todo) {
+            const std::wstring& path = wcscmp(w.section, L"eye") ? ini : eye;
             if (!WritePrivateProfileStringW(w.section, w.key, w.on ? L"1" : L"0", path.c_str()))
                 logf("keys: couldn't write %ls to the ini (error %lu)", w.key, GetLastError());
+        }
     }
 }
 
@@ -101,6 +103,10 @@ const char* flip(int action, Config& c) {
             c.panelShow = !c.panelShow;
             save({{L"panel", L"show", c.panelShow}});
             return c.panelShow ? "Overlay: On" : "Overlay: Off";
+        case kKeyEye:
+            c.eye.tracking = !c.eye.tracking;
+            save({{L"eye", L"tracking", c.eye.tracking}});
+            return c.eye.tracking ? "Eye tracking: On" : "Eye tracking: Off";
     }
     return "";
 }
@@ -132,11 +138,11 @@ Hotkey parseHotkey(const std::string& s) {
     return k.bound() ? k : Hotkey{};
 }
 
-std::string pollHotkeys(Config& cfg) {
+std::string pollHotkeys(const Config& cfg, std::optional<Config>& changed) {
     static bool held[kKeyActions] = {};
     std::string said;
     int mods = -1;  // read once, only when a key goes down
-    const Hotkeys keys = cfg.hotkeys;
+    const Hotkeys& keys = cfg.hotkeys;
     for (int i = 0; i < kKeyActions; i++) {
         const bool down = keys[i].bound() && isDown(kHotkeyNames[keys[i].key].vk);
         const bool pressed = down && !held[i];
@@ -144,7 +150,8 @@ std::string pollHotkeys(Config& cfg) {
         if (!pressed) continue;
         if (mods < 0) mods = !inFront() ? 8 : int(isDown(VK_CONTROL)) | int(isDown(VK_MENU)) << 1 | int(isDown(VK_SHIFT)) << 2;
         if (mods != (int(keys[i].ctrl) | int(keys[i].alt) << 1 | int(keys[i].shift) << 2)) continue;
-        said = flip(i, cfg);
+        if (!changed) changed = cfg;
+        said = flip(i, *changed);
         logf("keys: %s pressed, %s", toString(keys[i]).c_str(), said.c_str());
     }
     return said;

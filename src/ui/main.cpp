@@ -39,6 +39,7 @@
 #include "../pacing_shared.h"
 #include "../ptt_shared.h"
 #include "install.h"
+#include "../eye_status.h"
 #include "vrsetup.h"
 #include "fov.h"
 
@@ -155,7 +156,9 @@ uint64_t fileTime(const std::wstring& path) {
 }
 
 // Changes when either ini does.
-uint64_t settingsTime() { return fileTime(iniPath()) + fileTime(pttConfigPath()) + fileTime(keysConfigPath()); }
+uint64_t settingsTime() {
+    return fileTime(iniPath()) + fileTime(pttConfigPath()) + fileTime(keysConfigPath()) + fileTime(eyeConfigPath());
+}
 
 uint64_t nowFileTime() {
     FILETIME ft;
@@ -199,6 +202,21 @@ void writePttKey(const wchar_t* section, const wchar_t* key, const std::string& 
         }
     }
     WritePrivateProfileStringW(section, key, widen(value).c_str(), path.c_str());
+}
+
+// Eye tracking's own ini, likewise. False: not saved.
+bool writeEyeKey(const wchar_t* key, const std::string& value) {
+    const std::wstring path = eyeConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (FILE* f = _wfopen(path.c_str(), L"w")) {
+            fputs("; BitXR's eye tracking settings, written by the settings app. Installing a new\n"
+                  "; version keeps this file. bitxr.ini.example explains the keys.\n"
+                  "[eye]\n",
+                  f);
+            fclose(f);
+        }
+    }
+    return WritePrivateProfileStringW(L"eye", key, widen(value).c_str(), path.c_str());
 }
 
 // The keyboard shortcuts' own ini, likewise.
@@ -603,7 +621,7 @@ int segmented(const char* id, const char* const* items, int count, int current) 
 }
 
 // ------------------------------------------------------------------ app state
-enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kThumb, kTips, kAbout };
+enum class Page { kHome, kFoveation, kView, kEffects, kPacing, kPtt, kOverlay, kKeys, kThumb, kTips, kAbout, kEye };
 
 struct App {
     Page page = Page::kHome;
@@ -611,6 +629,7 @@ struct App {
     const char* help = nullptr;      // help of the control under the mouse (shown next frame)
     const char* helpNext = nullptr;
     uint64_t iniTime = 0;  // settingsTime() after our last read or write
+    bool eyeSaved = true;  // the last write to eye-tracking.ini worked
     bool pending = false;  // edits not yet written
     double lastWrite = 0;
     LayerReg reg;
@@ -645,7 +664,8 @@ struct App {
 unsigned featureOf(Page p) {
     switch (p) {
         case Page::kView: return kCanFov;
-        case Page::kFoveation: return kCanGeometry;
+        case Page::kFoveation:
+        case Page::kEye: return kCanGeometry;
         case Page::kEffects: return kCanEffects;
         case Page::kPacing: return kCanPacing;
         case Page::kPtt: return kCanPushToTalk;
@@ -740,8 +760,21 @@ void writeIni(App& a) {
         writeKey(L"pacing", L"max_wait_ms", fmt("%.1f", c.pacingMaxWaitMs));
     if (c.pacingMaxWaitAuto != disk.pacingMaxWaitAuto)
         writeKey(L"pacing", L"max_wait_auto", c.pacingMaxWaitAuto ? "1" : "0");
-    for (int i = 0; i < kKeyActions; i++)
-        if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
+    {
+        // A new keyboard.ini gets every key, set or not: in one that names only
+        // some, the others have the defaults of 0.8.0 (hotkeys.h).
+        bool changed = false;
+        for (int i = 0; i < kKeyActions; i++) changed = changed || !(c.hotkeys[i] == disk.hotkeys[i]);
+        const bool all = changed && GetFileAttributesW(keysConfigPath().c_str()) == INVALID_FILE_ATTRIBUTES;
+        for (int i = 0; i < kKeyActions; i++)
+            if (all || !(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
+    }
+    {
+        const auto want = eyeSettingsKeys(c.eye), have = eyeSettingsKeys(disk.eye);
+        a.eyeSaved = true;
+        for (size_t i = 0; i < want.size(); i++)
+            if (want[i] != have[i]) a.eyeSaved = writeEyeKey(widen(want[i].first).c_str(), want[i].second) && a.eyeSaved;
+    }
     if (c.tilt.dampeningMs != disk.tilt.dampeningMs)
         writeKey(L"tilt", L"dampening_ms", fmt("%.0f", c.tilt.dampeningMs));
     if (c.tilt.rangeDeg != disk.tilt.rangeDeg) writeKey(L"tilt", L"range_deg", fmt("%.0f", c.tilt.rangeDeg));
@@ -826,10 +859,11 @@ void updatePreview(App& a) {
     memcpy(geo.tan, tan, sizeof(geo.tan));
     geo.ipd = a.log.haveTan ? a.log.ipd : 0.063f;
     const Config& c = a.cfg;
-    char key[256];
-    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %.3f %d %d %.3f %.3f %.4f %f", eyeW, eyeH,
+    char key[384];
+    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %.3f %d %d %.3f %.3f %.4f %f %f %f %f %f %f %f %f %f", eyeW, eyeH,
              (int)c.vrs, c.vrsInner, c.vrsOuter, c.vrsEdge, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterX, c.vrsCenterY, c.vrsNear,
-             geo.ipd, geo.tan[0][0]);
+             geo.ipd, geo.tan[0][0], geo.tan[0][1], geo.tan[0][2], geo.tan[0][3], geo.tan[1][0], geo.tan[1][1], geo.tan[1][2],
+             geo.tan[1][3]);
     if (key == a.previewKey && a.previewSrv) return;
     a.previewKey = key;
     int w = eyeW * 2, h = eyeH;
@@ -1971,11 +2005,11 @@ void pageKeys(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Keyboard");
     ImGui::PopFont();
-    softText("Switch BitXR features on and off in flight. Choose combinations that DCS doesn't use, because DCS sees the "
-             "keys too.");
+    softText("Switch BitXR features on and off in flight. No keys are set until you choose them here. Choose combinations "
+             "that DCS doesn't use, because DCS sees the keys too: Ctrl with F10, F11 or F12, for example, are views in DCS.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
-    const char* names[kKeysInApp] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay"};
+    const char* names[kKeysInApp] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay", "Eye tracking"};
     const float kw = S(130), bx = S(84);
     bool changed = false;
     std::string note;
@@ -2146,6 +2180,8 @@ void pageThumb(App& a, float width) {
     endCard(card);
     layerNotice(a);
 }
+
+#include "eye_page.inl"
 
 void navItem(App& a, const char* label, Page page, float width, float h) {
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -2333,6 +2369,7 @@ void drawFrame(App& a) {
     } kMenu[] = {{"Home", Page::kHome},
                  {"Field of view", Page::kView},
                  {"Geometry", Page::kFoveation},
+                 {"Eye tracking", Page::kEye},
                  {"Effects", Page::kEffects},
                  {"Pacing", Page::kPacing},
                  {"Push-to-talk", Page::kPtt},
@@ -2389,6 +2426,8 @@ void drawFrame(App& a) {
         a.cfg.pacingDebug ? pagePacingDebug(a, w) : pagePacing(a, w);
     else if (a.page == Page::kTips)
         pageTips(a, w);
+    else if (a.page == Page::kEye)
+        pageEye(a, w);
     else
         pageAbout(a, w);
     ImGui::EndChild();
@@ -2587,6 +2626,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             if (!wcscmp(argv[i], L"pacing")) startPage = Page::kPacing;
             if (!wcscmp(argv[i], L"tips")) startPage = Page::kTips;
             if (!wcscmp(argv[i], L"about")) startPage = Page::kAbout;
+            if (!wcscmp(argv[i], L"eye")) startPage = Page::kEye;
         }
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -2725,6 +2765,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
                              : vrsetup::running()                                      ? 50
                              : app.page == Page::kPtt && app.cfg.ptt && app.pttAlive   ? 33
                              : app.page == Page::kPacing && (app.cfg.pacingLive || app.cfg.pacingMaxWaitAuto)         ? 250
+                             : app.page == Page::kEye                                  ? 250  // its live status
                                                                                        : 500;
         if (screenshot.empty()) MsgWaitForMultipleObjects(0, nullptr, FALSE, idleMs, QS_ALLINPUT);
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {

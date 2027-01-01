@@ -15,6 +15,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <vector>
@@ -67,7 +68,8 @@ private:
     void openShm();
     void closeShm();
 
-    bool m_on = false, m_live = false, m_record = false;
+    std::atomic<bool> m_on{false};  // xrLocateViews asks without the layer's mutex
+    bool m_live = false, m_record = false;
     uint64_t m_recordTried = 0;
     void recordStart();
     ToQpc m_toQpc = nullptr;

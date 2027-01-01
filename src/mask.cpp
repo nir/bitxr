@@ -4,10 +4,7 @@
 #include <cmath>
 
 namespace bitxr {
-namespace {
 
-// Picks the rate for one ring. 'mode' is a VrsRing value; dx, dy are the
-// tile's offset from the eye centre in half-image units.
 uint8_t ringRate(VrsRing mode, float dx, float dy, bool coarse) {
     switch (mode) {
         case VrsRing::k1x1: return k1x1;
@@ -28,6 +25,8 @@ uint8_t ringRate(VrsRing mode, float dx, float dy, bool coarse) {
         }
     }
 }
+
+namespace {
 
 // The mask. Everything is in viewing-direction space (tangents of the
 // angle from straight ahead, from the FOV VD reports), so the rings are the same

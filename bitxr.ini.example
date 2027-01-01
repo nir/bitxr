@@ -247,14 +247,50 @@ auto_retry_sec=60
 ; combination flips the switch in flight and saves it here, in bitxr.ini:
 ;
 ; [keys]
-; ssao_off=Ctrl+F8
-; ssao_water=Ctrl+F9
-; geometry=Ctrl+F10
-; pacing=Ctrl+F11
-; overlay=Ctrl+F12
-;   These are the defaults; nothing after the = means no keys. Ctrl, Alt and Shift, any or none, then F1 to F12, A to Z, 0 to 9, Num 0 to
+; ssao_off=
+; ssao_water=
+; geometry=
+; pacing=
+; overlay=
+; eye_tracking=
+;   No keys by default; nothing after the = means no keys. For example
+;   overlay=Ctrl+Shift+O. Ctrl, Alt and Shift, any or none, then F1 to F12, A to Z, 0 to 9, Num 0 to
 ;   Num 9, Num ., Num /, Num *, Num -, Num +, Left, Right, Up, Down, Insert,
-;   Delete, Home, End, Page Up or Page Down. DCS gets the keys too.
+;   Delete, Home, End, Page Up or Page Down. Left and right Ctrl, Alt and Shift
+;   count the same, and a combination works only with exactly the ones named.
+;   DCS gets the keys too, so pick combinations it doesn't use: Ctrl+F10,
+;   Ctrl+F11 and Ctrl+F12, the defaults up to 0.8.0, are views in DCS. A
+;   keyboard.ini from then keeps those defaults for the keys it doesn't name.
+
+; --------------------------------------------------------------- eye tracking
+; NOT read from this file but from eye-tracking.ini next to it, which installs
+; leave alone. The app makes it with the first change on its Eye tracking page.
+; Live, except that eye tracking is only set up if it is on when DCS starts.
+;
+; [eye]
+; tracking=0
+;   1 = the rings follow your eyes, if the headset and its OpenXR runtime offer
+;   the gaze (XR_EXT_eye_gaze_interaction).
+; inner_deg=
+; outer_deg=
+; edge_deg=
+;   Ring sizes while your eyes are tracked, in degrees around where you look.
+;   Nothing after the = means as in [mask.binocular].
+; min_move_deg=1
+;   The rings move once your gaze has moved this far. 0.1 to 10.
+; update_every_frames=2
+; jump_deg=5
+;   They move at most every this many frames (1 to 10), to spare the CPU, but at
+;   once when your gaze jumps this far (1 to 45).
+; hold_ms=400
+;   A lost gaze is kept this long (blinks), then the rings go back to their fixed
+;   place until there is one again. 0 to 5000.
+; offset_x_deg=0
+; offset_y_deg=0
+;   Added to the gaze, + right and + up, if the rings sit beside where you look.
+;   -20 to 20.
+; max_deg=35
+;   The rings' centre stays within this of straight ahead. 5 to 60.
 
 ; ------------------------------------------------------------- controller tilt
 ; An experiment. Fly an axis by tilting a VR controller, the rudder for example: DCS

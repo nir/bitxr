@@ -29,6 +29,7 @@
 #include <openxr/openxr_loader_negotiation.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -43,6 +44,7 @@
 #include "ini_merge.h"
 #include "fov.h"
 #include "dump.h"
+#include "eye_layer.h"
 #include "gpu.h"
 #include "log.h"
 #include "pacing.h"
@@ -176,7 +178,8 @@ struct State {
     // Runtime's recommended per-view size (primary stereo), as the app sees it.
     int recW[2] = {}, recH[2] = {};
     // [fov]: on for this run (fixed when DCS starts), and the headset's own view as last seen.
-    bool fovOn = false;
+    // Atomic: xrLocateViews reads it without the mutex, which xrEndFrame holds for its GPU work.
+    std::atomic<bool> fovOn{false};
     float headset[2][4] = {};
     bool headsetKnown = false, headsetSaved = false;
     double displayPeriodMs = 0;  // the headset's refresh, from xrWaitFrame
@@ -349,11 +352,16 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     auto s = std::make_unique<Session>();
     s->device = binding->device;
     s->ok = s->gpu.init(binding->device);
+    Config cfg;  // a copy: the settings change under the mutex, on xrEndFrame's thread
+    {
+        std::lock_guard lock(g.mutex);
+        cfg = g.cfg;
+    }
     bool vrs = false;
     {
         Vrs::Bypass bypass;
         vrs = Vrs::get().init(binding->device, (g.features & kDcsOnly) != 0);
-        if (vrs) Vrs::get().configure(g.cfg);
+        if (vrs) Vrs::get().configure(cfg);
     }
     QueryPerformanceCounter(&s->windowStart);
     logf("session %p created, vrs %s", (void*)*session, vrs ? "ready" : "unavailable");
@@ -361,6 +369,7 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     std::lock_guard lock(g.mutex);
     Pacing::get().setDevice(binding->device);
     g.sessions[*session] = std::move(s);
+    eyelayer::onSession(*session, createInfo->systemId);
     return res;
 }
 
@@ -406,6 +415,7 @@ XrResult XRAPI_CALL hook_xrDestroySession(XrSession session) {
         }
         StatsPanel::get().sessionOver();
         for (int r = 0; r < KeyMessage::kRows; r++) KeyMessage::get(r).sessionOver();
+        eyelayer::onDestroySession(session);
         Vrs::get().shutdown();
         Pacing::get().setDevice(nullptr);
     }
@@ -566,6 +576,12 @@ XrResult XRAPI_CALL hook_xrReleaseSwapchainImage(XrSwapchain swapchain, const Xr
     return g.next.ReleaseSwapchainImage(swapchain, info);
 }
 
+// Eye tracking, with whether there are any foveation rings to move.
+void configureEyes(const Config& c) {
+    if (g.features & kDcsOnly)
+        eyelayer::configure(c.eye, c.vrs || (c.ssaoFoveate && !c.ssaoOff) || (c.xFoveate && !c.xOff));
+}
+
 // In DCS it is back on the thumbstick at every flight.
 void configureTilt(const TiltSettings& t) {
     tilt::configure(t, g.dcs);
@@ -597,6 +613,7 @@ void applyLiveConfig(const Config& n) {
     calls::setTrace(c.pacingTrace);
     ptt::configure(c.ptt, c.pttKey, c.pttAircraft);
     configureTilt(c.tilt);
+    configureEyes(c);
     bool statsOn = c.statsIntervalSec > 0.0f;
     for (auto& [h, s] : g.sessions) {
         if (!s->ok) continue;
@@ -680,29 +697,35 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
     if (g.fovOn && XR_SUCCEEDED(res) && views && capacity >= 2 && *count >= 2 &&
         info->viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
         float seen[2][4];
-        g.runFov[0] = views[0].fov, g.runFov[1] = views[1].fov;
-        g.runFovSet = true;
         for (int i = 0; i < 2; i++) {
             const XrFovf& f = views[i].fov;
             const float k = 180.0f / 3.14159265f;
             seen[i][0] = -f.angleLeft * k, seen[i][1] = f.angleRight * k, seen[i][2] = f.angleUp * k,
             seen[i][3] = -f.angleDown * k;
         }
-        if (!g.headsetSaved) {
+        // What xrEndFrame and the settings share with this call, under the mutex: it
+        // may come on another thread. The file is written after it is let go.
+        float live[2][4], edges[2][4];
+        bool tanSet, save;
+        {
             std::lock_guard lock(g.mutex);
+            g.runFov[0] = views[0].fov, g.runFov[1] = views[1].fov;
+            g.runFovSet = true;
+            save = !g.headsetSaved;
             g.headsetSaved = true;
+            tanSet = g.fovTanSet;
+            memcpy(live, g.fovLive, sizeof(live));
+            for (int i = 0; i < 2; i++)
+                for (int e = 0; e < 4; e++) edges[i][e] = fov::edge(g.cfg, seen, i, e);
+        }
+        if (save) {
             fov::writeHeadsetView(seen);
             logf("fov: the headset's view: left eye %.1f/%.1f/%.1f/%.1f, right eye %.1f/%.1f/%.1f/%.1f degrees", seen[0][0],
                  seen[0][1], seen[0][2], seen[0][3], seen[1][0], seen[1][1], seen[1][2], seen[1][3]);
         }
-        float live[2][4];
-        {
-            std::lock_guard lock(g.mutex);
-            memcpy(live, g.fovLive, sizeof(live));
-        }
         for (int i = 0; i < 2; i++) {
             XrFovf& f = views[i].fov;
-            if (g.fovTanSet) {  // as the picture size was set, within the headset's own view
+            if (tanSet) {  // as the picture size was set, within the headset's own view
                 f.angleLeft = std::max(f.angleLeft, std::atan(live[i][0]));
                 f.angleRight = std::min(f.angleRight, std::atan(live[i][1]));
                 f.angleUp = std::min(f.angleUp, std::atan(live[i][2]));
@@ -710,8 +733,8 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
                 continue;
             }
             const float k = 3.14159265f / 180.0f;
-            f.angleLeft = -fov::edge(g.cfg, seen, i, 0) * k, f.angleRight = fov::edge(g.cfg, seen, i, 1) * k;
-            f.angleUp = fov::edge(g.cfg, seen, i, 2) * k, f.angleDown = -fov::edge(g.cfg, seen, i, 3) * k;
+            f.angleLeft = -edges[i][0] * k, f.angleRight = edges[i][1] * k;
+            f.angleUp = edges[i][2] * k, f.angleDown = -edges[i][3] * k;
         }
     }
     if (XR_SUCCEEDED(res) && views && capacity >= 2 && Pacing::get().on()) {
@@ -1144,14 +1167,15 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             g.seenConfigGen = gen;
             applyLiveConfig(g.watcher.take());
         }
-        Config c = g.cfg;
-        if (const std::string said = pollHotkeys(c); !said.empty()) {
-            applyLiveConfig(c);
+        std::optional<Config> pressed;  // the settings after a shortcut; no copy of them on other frames
+        if (const std::string said = pollHotkeys(g.cfg, pressed); pressed) {
+            applyLiveConfig(*pressed);
             KeyMessage::get(KeyMessage::kMiddle).show(said);
         }
         for (int h = 0; h < 2; h++)
             if (const tilt::Message m = tilt::takeMessage(h); !m.text.empty())
                 KeyMessage::get(h ? KeyMessage::kRight : KeyMessage::kLeft).show(m.text, m.ms);
+        if (const std::string said = eyelayer::takeMessage(); !said.empty()) KeyMessage::get(KeyMessage::kMiddle).show(said);
         auto sit = g.sessions.find(session);
         if (sit != g.sessions.end() && sit->second->ok) context = sit->second->gpu.context();
         if (Pacing::get().on()) {
@@ -1185,6 +1209,10 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
                 }
                 break;
             }
+            // Eye tracking: the rings to where the eyes look, at the runtime's own display time.
+            if (GazeRings rings; eyelayer::onEndFrame(session, early ? frameEndInfo->displayTime : vdDisplay,
+                                                      g.next.LocateViews, GetTickCount64(), g.cfg.statsIntervalSec, rings))
+                Vrs::get().setGaze(rings);
             {
                 Vrs::Bypass bypass;
                 Vrs::get().prepare();  // shading-rate images for the next frame's eye passes
@@ -1294,16 +1322,26 @@ XrResult XRAPI_CALL hook_xrSuggestInteractionProfileBindings(XrInstance instance
     if (XR_SUCCEEDED(res)) {
         ptt::onSuggestBindings(suggested);
         tilt::onSuggestBindings(suggested);
+        eyelayer::onSuggest(suggested);
     }
     return res;
 }
 
+// Controller tilt and eye tracking each add an action set of their own to these two, where they are on.
+XrResult XRAPI_CALL attachWithEyes(XrSession session, const XrSessionActionSetsAttachInfo* info) {
+    return eyelayer::attach(session, info, g.next.AttachSessionActionSets);
+}
+
+XrResult XRAPI_CALL syncWithEyes(XrSession session, const XrActionsSyncInfo* info) {
+    return eyelayer::sync(session, info, g.next.SyncActions);
+}
+
 XrResult XRAPI_CALL hook_xrAttachSessionActionSets(XrSession session, const XrSessionActionSetsAttachInfo* info) {
-    return tilt::attachActionSets(session, info, g.next.AttachSessionActionSets);
+    return tilt::attachActionSets(session, info, attachWithEyes);
 }
 
 XrResult XRAPI_CALL hook_xrSyncActions(XrSession session, const XrActionsSyncInfo* info) {
-    XrResult res = tilt::syncActions(session, info, g.next.SyncActions);
+    XrResult res = tilt::syncActions(session, info, syncWithEyes);
     if (XR_SUCCEEDED(res)) {
         ptt::onSync(session, info, res);
         tilt::onSync(session);
@@ -1348,6 +1386,7 @@ XrResult XRAPI_CALL hook_xrDestroyInstance(XrInstance instance) {
         for (int r = 0; r < KeyMessage::kRows; r++) KeyMessage::get(r).shutdown();
         g.swapchains.clear();
         g.sessions.clear();
+        eyelayer::shutdown();
         g.active = false;
         g.instance = XR_NULL_HANDLE;
     }
@@ -1409,16 +1448,22 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
         appHasExt |= strcmp(info->enabledExtensionNames[i], kQpcExt) == 0;
     XrResult res = XR_ERROR_INITIALIZATION_FAILED;
-    if (!appHasExt && gameFeatures(loadConfig(), exeName(), info->applicationInfo.applicationName)) {
+    const Config cfg = loadConfig();
+    const unsigned features = gameFeatures(cfg, exeName(), info->applicationInfo.applicationName);
+    auto nextCreate = [&](const XrInstanceCreateInfo* i) {
+        return eyelayer::createInstance(layerInfo->nextInfo->nextCreateApiLayerInstance, i, &chain, instance,
+                                        (features & kDcsOnly) && cfg.eye.tracking);
+    };
+    if (!appHasExt && features) {
         std::vector<const char*> exts(info->enabledExtensionNames, info->enabledExtensionNames + info->enabledExtensionCount);
         exts.push_back(kQpcExt);
         XrInstanceCreateInfo withExt = *info;
         withExt.enabledExtensionCount = (uint32_t)exts.size();
         withExt.enabledExtensionNames = exts.data();
-        res = layerInfo->nextInfo->nextCreateApiLayerInstance(&withExt, &chain, instance);
+        res = nextCreate(&withExt);
         addedExt = XR_SUCCEEDED(res);
     }
-    if (!addedExt) res = layerInfo->nextInfo->nextCreateApiLayerInstance(info, &chain, instance);
+    if (!addedExt) res = nextCreate(info);
     if (XR_FAILED(res)) return res;
 
     std::lock_guard lock(g.mutex);
@@ -1509,6 +1554,8 @@ XrResult XRAPI_CALL createApiLayerInstance(const XrInstanceCreateInfo* info, con
     ptt::configure(g.cfg.ptt, g.cfg.pttKey, g.cfg.pttAircraft);
     tilt::init(*instance, nextGipa);
     configureTilt(g.cfg.tilt);
+    if (g.features & kDcsOnly) eyelayer::init(*instance, nextGipa);  // the rings are in DCS's own rendering
+    configureEyes(g.cfg);
     g.seenConfigGen = 0;
     g.watcher.start(g.cfg);
     return res;

@@ -74,6 +74,10 @@ add_shader(smear_soft_ps ps_5_0)
 # MSI (installer/bitxr.wxs), which installs, updates and uninstalls instead.
 option(BITXR_MSI "Build the MSI variant: the app without the embedded layer, and BitXR-<version>.msi" OFF)
 
+# Eye tracking.
+set(EYE_SHARED_SOURCES src/eye_logic.cpp src/eye_math.cpp src/eye_settings.cpp src/eye_status.cpp)  # the layer and the app
+set(EYE_LAYER_SOURCES ${EYE_SHARED_SOURCES} src/eye.cpp src/eye_mask.cpp src/eye_layer.cpp src/vrs_eye.cpp)
+
 configure_file(src/bitxr_version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc @ONLY)
 configure_file(src/ui/bitxr_ui_version.rc2.in ${CMAKE_CURRENT_BINARY_DIR}/bitxr_ui_version.rc2 @ONLY)
 add_library(bitxr SHARED
@@ -95,6 +99,7 @@ add_library(bitxr SHARED
   src/ptt.cpp
   src/tilt.cpp
   src/dcs_binding.cpp
+  ${EYE_LAYER_SOURCES}
   src/d3d11_offsets.c
   src/bitxr.def
   ${CMAKE_CURRENT_BINARY_DIR}/bitxr_version.rc
@@ -125,6 +130,7 @@ add_executable(bitxr_ui WIN32
   src/config.cpp src/ini_merge.cpp src/hotkeys.cpp src/fov.cpp
   src/log.cpp
   src/mask.cpp
+  ${EYE_SHARED_SOURCES}
   ${imgui_SOURCE_DIR}/imgui.cpp
   ${imgui_SOURCE_DIR}/imgui_draw.cpp
   ${imgui_SOURCE_DIR}/imgui_tables.cpp
@@ -174,6 +180,20 @@ target_compile_definitions(bitxr_overlay PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(bitxr_overlay PRIVATE /W3 /utf-8)
 target_link_libraries(bitxr_overlay PRIVATE d3d12 dxgi dxguid)
 add_dependencies(bitxr_overlay bitxr)
+
+# Offline tests of eye tracking (see eye_tests.cpp's first lines).
+add_executable(bitxr_eye_tests tests/eye_tests.cpp tests/eye_openxr_tests.cpp src/eye.cpp src/eye_layer.cpp
+  src/eye_logic.cpp src/eye_mask.cpp src/eye_math.cpp src/eye_settings.cpp src/mask.cpp src/tilt.cpp)
+target_include_directories(bitxr_eye_tests PRIVATE src ${OPENXR_INCLUDE_DIR})
+target_compile_definitions(bitxr_eye_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)  # config.h pulls in windows.h
+target_compile_options(bitxr_eye_tests PRIVATE /W4 /permissive- /utf-8)
+# ... and its settings file, shortcut and status, which need Windows.
+add_executable(bitxr_eye_windows_tests tests/eye_windows_tests.cpp src/config.cpp src/hotkeys.cpp src/eye_logic.cpp
+  src/eye_math.cpp src/eye_settings.cpp src/eye_status.cpp)
+target_include_directories(bitxr_eye_windows_tests PRIVATE src ${OPENXR_INCLUDE_DIR})
+target_compile_definitions(bitxr_eye_windows_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(bitxr_eye_windows_tests PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(bitxr_eye_windows_tests PRIVATE user32 advapi32)
 
 # Layer manifest next to the DLL.
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/bitxr.json
