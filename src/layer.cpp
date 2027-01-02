@@ -29,6 +29,7 @@
 #include <openxr/openxr_loader_negotiation.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -176,7 +177,8 @@ struct State {
     // Runtime's recommended per-view size (primary stereo), as the app sees it.
     int recW[2] = {}, recH[2] = {};
     // [fov]: on for this run (fixed when DCS starts), and the headset's own view as last seen.
-    bool fovOn = false;
+    // Atomic: xrLocateViews reads it without the mutex, which xrEndFrame holds for its GPU work.
+    std::atomic<bool> fovOn{false};
     float headset[2][4] = {};
     bool headsetKnown = false, headsetSaved = false;
     double displayPeriodMs = 0;  // the headset's refresh, from xrWaitFrame
@@ -349,11 +351,16 @@ XrResult XRAPI_CALL hook_xrCreateSession(XrInstance instance, const XrSessionCre
     auto s = std::make_unique<Session>();
     s->device = binding->device;
     s->ok = s->gpu.init(binding->device);
+    Config cfg;  // a copy: the settings change under the mutex, on xrEndFrame's thread
+    {
+        std::lock_guard lock(g.mutex);
+        cfg = g.cfg;
+    }
     bool vrs = false;
     {
         Vrs::Bypass bypass;
         vrs = Vrs::get().init(binding->device, (g.features & kDcsOnly) != 0);
-        if (vrs) Vrs::get().configure(g.cfg);
+        if (vrs) Vrs::get().configure(cfg);
     }
     QueryPerformanceCounter(&s->windowStart);
     logf("session %p created, vrs %s", (void*)*session, vrs ? "ready" : "unavailable");
@@ -680,29 +687,35 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
     if (g.fovOn && XR_SUCCEEDED(res) && views && capacity >= 2 && *count >= 2 &&
         info->viewConfigurationType == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) {
         float seen[2][4];
-        g.runFov[0] = views[0].fov, g.runFov[1] = views[1].fov;
-        g.runFovSet = true;
         for (int i = 0; i < 2; i++) {
             const XrFovf& f = views[i].fov;
             const float k = 180.0f / 3.14159265f;
             seen[i][0] = -f.angleLeft * k, seen[i][1] = f.angleRight * k, seen[i][2] = f.angleUp * k,
             seen[i][3] = -f.angleDown * k;
         }
-        if (!g.headsetSaved) {
+        // What xrEndFrame and the settings share with this call, under the mutex: it
+        // may come on another thread. The file is written after it is let go.
+        float live[2][4], edges[2][4];
+        bool tanSet, save;
+        {
             std::lock_guard lock(g.mutex);
+            g.runFov[0] = views[0].fov, g.runFov[1] = views[1].fov;
+            g.runFovSet = true;
+            save = !g.headsetSaved;
             g.headsetSaved = true;
+            tanSet = g.fovTanSet;
+            memcpy(live, g.fovLive, sizeof(live));
+            for (int i = 0; i < 2; i++)
+                for (int e = 0; e < 4; e++) edges[i][e] = fov::edge(g.cfg, seen, i, e);
+        }
+        if (save) {
             fov::writeHeadsetView(seen);
             logf("fov: the headset's view: left eye %.1f/%.1f/%.1f/%.1f, right eye %.1f/%.1f/%.1f/%.1f degrees", seen[0][0],
                  seen[0][1], seen[0][2], seen[0][3], seen[1][0], seen[1][1], seen[1][2], seen[1][3]);
         }
-        float live[2][4];
-        {
-            std::lock_guard lock(g.mutex);
-            memcpy(live, g.fovLive, sizeof(live));
-        }
         for (int i = 0; i < 2; i++) {
             XrFovf& f = views[i].fov;
-            if (g.fovTanSet) {  // as the picture size was set, within the headset's own view
+            if (tanSet) {  // as the picture size was set, within the headset's own view
                 f.angleLeft = std::max(f.angleLeft, std::atan(live[i][0]));
                 f.angleRight = std::min(f.angleRight, std::atan(live[i][1]));
                 f.angleUp = std::min(f.angleUp, std::atan(live[i][2]));
@@ -710,8 +723,8 @@ XrResult XRAPI_CALL hook_xrLocateViews(XrSession session, const XrViewLocateInfo
                 continue;
             }
             const float k = 3.14159265f / 180.0f;
-            f.angleLeft = -fov::edge(g.cfg, seen, i, 0) * k, f.angleRight = fov::edge(g.cfg, seen, i, 1) * k;
-            f.angleUp = fov::edge(g.cfg, seen, i, 2) * k, f.angleDown = -fov::edge(g.cfg, seen, i, 3) * k;
+            f.angleLeft = -edges[i][0] * k, f.angleRight = edges[i][1] * k;
+            f.angleUp = edges[i][2] * k, f.angleDown = -edges[i][3] * k;
         }
     }
     if (XR_SUCCEEDED(res) && views && capacity >= 2 && Pacing::get().on()) {
@@ -1144,9 +1157,9 @@ XrResult XRAPI_CALL hook_xrEndFrame(XrSession session, const XrFrameEndInfo* fra
             g.seenConfigGen = gen;
             applyLiveConfig(g.watcher.take());
         }
-        Config c = g.cfg;
-        if (const std::string said = pollHotkeys(c); !said.empty()) {
-            applyLiveConfig(c);
+        std::optional<Config> pressed;  // the settings after a shortcut; no copy of them on other frames
+        if (const std::string said = pollHotkeys(g.cfg, pressed); pressed) {
+            applyLiveConfig(*pressed);
             KeyMessage::get(KeyMessage::kMiddle).show(said);
         }
         for (int h = 0; h < 2; h++)

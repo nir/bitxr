@@ -376,7 +376,7 @@ void Gpu::smear(ID3D11Texture2D* src, DXGI_FORMAT fmt, const Rect& r, ID3D11Text
 void Gpu::timerBegin() {
     Timer& t = m_timers[m_timerNext];
     if (t.pending) return;  // all in flight: skip this frame
-    if (!t.disjoint) {
+    if (!t.stop) {  // the last one made: none, or not all of them (a failure below), which must not be used
         D3D11_QUERY_DESC d = {D3D11_QUERY_TIMESTAMP_DISJOINT};
         D3D11_QUERY_DESC ts = {D3D11_QUERY_TIMESTAMP};
         if (FAILED(m_device->CreateQuery(&d, &t.disjoint)) || FAILED(m_device->CreateQuery(&ts, &t.start)) ||

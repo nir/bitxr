@@ -132,11 +132,11 @@ Hotkey parseHotkey(const std::string& s) {
     return k.bound() ? k : Hotkey{};
 }
 
-std::string pollHotkeys(Config& cfg) {
+std::string pollHotkeys(const Config& cfg, std::optional<Config>& changed) {
     static bool held[kKeyActions] = {};
     std::string said;
     int mods = -1;  // read once, only when a key goes down
-    const Hotkeys keys = cfg.hotkeys;
+    const Hotkeys& keys = cfg.hotkeys;
     for (int i = 0; i < kKeyActions; i++) {
         const bool down = keys[i].bound() && isDown(kHotkeyNames[keys[i].key].vk);
         const bool pressed = down && !held[i];
@@ -144,7 +144,8 @@ std::string pollHotkeys(Config& cfg) {
         if (!pressed) continue;
         if (mods < 0) mods = !inFront() ? 8 : int(isDown(VK_CONTROL)) | int(isDown(VK_MENU)) << 1 | int(isDown(VK_SHIFT)) << 2;
         if (mods != (int(keys[i].ctrl) | int(keys[i].alt) << 1 | int(keys[i].shift) << 2)) continue;
-        said = flip(i, cfg);
+        if (!changed) changed = cfg;
+        said = flip(i, *changed);
         logf("keys: %s pressed, %s", toString(keys[i]).c_str(), said.c_str());
     }
     return said;

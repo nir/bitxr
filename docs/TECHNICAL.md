@@ -32,10 +32,10 @@ that size with an area-correct filter. (The earlier upscaling version is tagged
 | OpenXR call | What BitXR does |
 | --- | --- |
 | `xrCreateSession` | Takes the app's D3D11 device, initialises NVAPI and checks for VRS support, and installs the render-target hooks. Non-D3D11 sessions pass through. |
-| `xrCreateSwapchain` | Passes the request through unchanged and remembers the images (only used by the debug overlay). |
-| `xrLocateViews` | Takes each eye's FOV to find where the eye's centre falls in its image (VD's FOV is asymmetric). |
-| `xrReleaseSwapchainImage` | With `vrs_debug=1`, tints the image by shading rate before handing it on. |
-| `xrBeginFrame` / `xrEndFrame` | Whole-frame GPU timing for the stats line; reads the per-eye image size from the projection views; builds the shading-rate images. The frame is passed on unchanged. |
+| `xrCreateSwapchain` | Passes the request through unchanged and remembers the images (to tell the eyes apart, and for what BitXR draws itself). |
+| `xrLocateViews` | Takes each eye's FOV to find where the eye's centre falls in its image (VD's FOV is asymmetric). With `[fov]` on, DCS gets the narrower edges set there. |
+| `xrReleaseSwapchainImage` | With `vrs_debug=1`, tints the image by shading rate before handing it on; also where `show_border`'s lines, `vrs_cycle`'s digits and the soft edges of `[fov]` are drawn. |
+| `xrBeginFrame` / `xrEndFrame` | Whole-frame GPU timing for the stats line; reads the per-eye image size from the projection views; builds the shading-rate images. The frame is passed on unchanged, except that the stats panel and the message after a keyboard shortcut are added as layers of their own, `downsample=1` and the nose strip of `[fov]` hand in pictures of BitXR's own in place of DCS's, and the `[pacing]` modes that let DCS go early hand the frame in with the runtime's display time. |
 
 ### The VRS hook
 
@@ -139,8 +139,10 @@ skip the pass and clear its target (white = no occlusion for SSAO, black for
 water).
 
 `vrs_debug=1` tints the image sent to VD by rate so the rings can be tuned in
-the headset. That overlay is the only time BitXR writes to DCS's images, and
-its own draws never use VRS.
+the headset. BitXR writes to DCS's images only for that overlay, for
+`show_border`'s lines, for `vrs_cycle`'s digits and for the soft edges of
+`[fov]` (`fade_deg`), each when it is switched on, and its own draws never use
+VRS. (A skipped pass's own target is cleared, see above.)
 
 Games whose exe name or OpenXR application name isn't in `[games]` see the layer
 as a pure passthrough (it doesn't even hook their calls).
@@ -223,37 +225,45 @@ manifest and the example ini, so it is the only file to ship. Start it and
 click **Install** on Home. No admin rights are needed; everything goes under
 your user account:
 
-- `%LOCALAPPDATA%\BitXR\layer\bitxr.dll` and `bitxr.json`, the layer;
+- `%LOCALAPPDATA%\BitXR\layer\bitxr.dll`, `bitxr.json` and
+  `bitxr.ini.example`, the layer;
 - `%LOCALAPPDATA%\BitXR\BitXR.exe`, a copy of the app;
-- `%LOCALAPPDATA%\BitXR\bitxr.ini`, from `bitxr.ini.example`, replacing an
-  existing one (kept as `bitxr.ini.bak`), except that the
-  rings' horizontal offset (`center_x_deg`), the pacing switches (`[pacing]
-  debug`, `return_immediately`, `max_wait_auto`, `max_wait_ms`) and
-  `adaptive_ssao_off=0` are carried over;
+- `%LOCALAPPDATA%\BitXR\bitxr.ini`, from `bitxr.ini.example` if there is none;
+  an existing one is kept and brought up to date (see below);
 - the manifest under `HKCU\Software\Khronos\OpenXR\1\ApiLayers\Implicit`
   (enabled), replacing any other BitXR registration there;
 - a `BitXR` Start menu shortcut and an Apps & features entry.
 
-The MSI installs the same files, value and shortcut in the same places, per
-user and without admin rights, plus `HKCU\Software\BitXR`, which marks an MSI
-install. With that key present, either variant of the app shows "Installed by
+The MSI (from 0.7.5) installs for the whole PC, so Windows asks for administrator
+permission: `BitXR.exe` in `Program Files\BitXR`, the layer's three files in
+`Program Files\BitXR\layer`, the manifest under
+`HKLM\Software\Khronos\OpenXR\1\ApiLayers\Implicit`, a Start menu shortcut,
+plus `HKLM\Software\BitXR`, which marks an MSI install (`HKCU\Software\BitXR`
+for an MSI up to 0.6.8, which was per user). With that key present, either
+variant of the app shows "Installed by
 the BitXR MSI installer" on Home and refuses to install or uninstall: updates come
-from a newer MSI (a major upgrade), removal from Apps & features. The MSI also
-takes over a self-installed BitXR: it overwrites its files (`REINSTALLMODE=emus`,
-so the same version too), removes its Apps & features entry and replaces its
-shortcut, and removes an old oxring registration, entry and shortcut. It
-replaces an existing `bitxr.ini` with `bitxr.ini.example`, setting the old one
-aside as `bitxr.ini.old`: the app or the layer, whichever starts first, carries
-the same settings over from it and renames it to `bitxr.ini.bak`. Uninstall
-keeps `bitxr.ini`.
+from a newer MSI (a major upgrade; `REINSTALLMODE=emus`, so the same version
+too), removal from Apps & features. Turning the layer off and on in the app
+then changes a value in HKLM, for which the app asks for permission. The MSI also
+takes over a self-installed BitXR of the user who runs it: it removes its
+registration under HKCU, its files, its Apps & features entry and its
+shortcut, and an old oxring registration, entry and shortcut. An MSI up to
+0.6.8 has to be uninstalled first; the new one says so. The MSI doesn't touch
+`bitxr.ini`, and uninstall keeps it.
 
-Both leave `push-to-talk.ini` (the push-to-talk switch, key and aircraft) alone.
+Neither installer replaces `bitxr.ini`. When the app or DCS starts, a
+`bitxr.ini` made from another example than the installed one is merged with
+it, key by key (`src/ini_merge.h`): the result is the new example with the
+values the user had changed; a value that still was the old example's default
+becomes the new default. `bitxr.ini.base` is the example the file was made
+from, `bitxr.ini.bak` the file as it was before the merge, and the log lists
+what was added, updated, kept and dropped. (A `bitxr.ini.old` that an MSI up
+to 0.6.8 set aside still has its settings carried over.) Both leave
+`push-to-talk.ini` (the push-to-talk switch, key and aircraft) and
+`keyboard.ini` alone.
 
-For now, both installers replace `bitxr.ini`: a file from an older release has
-that release's defaults written out (`vrs_skip`, `adaptive_load_high`), which
-would hide new defaults. A proper fix (old defaults read as the new ones, and
-the example leaving tuning keys commented out) is planned for the next release. `-dTest=1` builds a test MSI that uses scratch
-registry keys and `%LOCALAPPDATA%\bitxr-msi-test`, so it never touches a real
+`-dTest=1` builds a test MSI that uses scratch
+registry keys and folders named `bitxr-msi-test`, so it never touches a real
 install.
 
 When the app carries a different build than the installed one (and not an
@@ -286,8 +296,10 @@ adds the manifest under
 `scripts\uninstall.ps1`. To turn the layer off without uninstalling, set its
 registry value to 1 (that is what "disabled" means for an implicit layer), or
 set the environment variable `DISABLE_XR_APILAYER_NIR_BITXR=1`; either way
-the loader never loads the DLL. `vrs=0` in the ini keeps it loaded but idle
-(two atomic loads per render-target bind), for live A/B comparison.
+the loader never loads the DLL. `vrs=0` in the ini keeps it loaded, for live
+A/B comparison; it is idle (a few atomic loads per render-target bind) only
+if the `[effects]` switches (`ssao_foveate`, `water_foveate`, `ssao_off`,
+`water_off`, `sslr_off`) are off as well, since those passes ignore `vrs=`.
 
 After a rebuild, click **Update** in the new `build\BitXR.exe`, or run
 `install.ps1` again (DCS must be closed).
@@ -440,7 +452,7 @@ extra work. Set `vrs_trace` back to 0 to stop (a last summary is logged).
 
 ## Status
 
-Version 0.3. Flown in DCS on VDXR, Quest 3 and an RTX 5080: with the binocular
+Version 0.7.5. Flown in DCS on VDXR, Quest 3 and an RTX 5080: with the binocular
 mask, VRS saves about 5 to 8% of GPU time with no visible artefacts. The offline
 harness checks VRS pixel by pixel. Open questions:
 

@@ -740,8 +740,15 @@ void writeIni(App& a) {
         writeKey(L"pacing", L"max_wait_ms", fmt("%.1f", c.pacingMaxWaitMs));
     if (c.pacingMaxWaitAuto != disk.pacingMaxWaitAuto)
         writeKey(L"pacing", L"max_wait_auto", c.pacingMaxWaitAuto ? "1" : "0");
-    for (int i = 0; i < kKeyActions; i++)
-        if (!(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
+    {
+        // A new keyboard.ini gets every key, set or not: in one that names only
+        // some, the others have the defaults of 0.8.0 (hotkeys.h).
+        bool changed = false;
+        for (int i = 0; i < kKeyActions; i++) changed = changed || !(c.hotkeys[i] == disk.hotkeys[i]);
+        const bool all = changed && GetFileAttributesW(keysConfigPath().c_str()) == INVALID_FILE_ATTRIBUTES;
+        for (int i = 0; i < kKeyActions; i++)
+            if (all || !(c.hotkeys[i] == disk.hotkeys[i])) writeHotkey(kHotkeyIni[i], toString(c.hotkeys[i]));
+    }
     if (c.tilt.dampeningMs != disk.tilt.dampeningMs)
         writeKey(L"tilt", L"dampening_ms", fmt("%.0f", c.tilt.dampeningMs));
     if (c.tilt.rangeDeg != disk.tilt.rangeDeg) writeKey(L"tilt", L"range_deg", fmt("%.0f", c.tilt.rangeDeg));
@@ -826,10 +833,11 @@ void updatePreview(App& a) {
     memcpy(geo.tan, tan, sizeof(geo.tan));
     geo.ipd = a.log.haveTan ? a.log.ipd : 0.063f;
     const Config& c = a.cfg;
-    char key[256];
-    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %.3f %d %d %.3f %.3f %.4f %f", eyeW, eyeH,
+    char key[384];
+    snprintf(key, sizeof(key), "%d %d %d %.3f %.3f %.3f %d %d %.3f %.3f %.4f %f %f %f %f %f %f %f %f %f", eyeW, eyeH,
              (int)c.vrs, c.vrsInner, c.vrsOuter, c.vrsEdge, (int)c.vrsMid, (int)c.vrsFar, c.vrsCenterX, c.vrsCenterY, c.vrsNear,
-             geo.ipd, geo.tan[0][0]);
+             geo.ipd, geo.tan[0][0], geo.tan[0][1], geo.tan[0][2], geo.tan[0][3], geo.tan[1][0], geo.tan[1][1], geo.tan[1][2],
+             geo.tan[1][3]);
     if (key == a.previewKey && a.previewSrv) return;
     a.previewKey = key;
     int w = eyeW * 2, h = eyeH;
@@ -1971,8 +1979,8 @@ void pageKeys(App& a, float width) {
     ImGui::PushFont(g_title);
     ImGui::TextUnformatted("Keyboard");
     ImGui::PopFont();
-    softText("Switch BitXR features on and off in flight. Choose combinations that DCS doesn't use, because DCS sees the "
-             "keys too.");
+    softText("Switch BitXR features on and off in flight. No keys are set until you choose them here. Choose combinations "
+             "that DCS doesn't use, because DCS sees the keys too: Ctrl with F10, F11 or F12, for example, are views in DCS.");
     divider(inner);
     ImGui::Dummy(ImVec2(0, S(4)));
     const char* names[kKeysInApp] = {"Disable SSAO", "Foveate SSAO", "Foveate geometry", "Pacing", "Overlay"};

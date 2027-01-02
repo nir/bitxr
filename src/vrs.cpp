@@ -239,6 +239,12 @@ bool Vrs::init(ID3D11Device* device, bool wanted) {
         return false;
     }
     if (!installHooks(device)) return false;
+    {
+        ComPtr<ID3D11DeviceContext> imm;
+        device->GetImmediateContext(&imm);
+        m_ownImmediate.store(imm.Get(), std::memory_order_relaxed);
+        m_ownDevice.store(device, std::memory_order_relaxed);
+    }
     m_supported = true;
     m_ready = true;
     logf("vrs: ready");
@@ -254,6 +260,8 @@ void Vrs::releaseMasks() {
 void Vrs::shutdown() {
     m_ready = false;
     std::lock_guard lock(m_mutex);
+    m_ownImmediate.store(nullptr, std::memory_order_relaxed);
+    m_ownDevice.store(nullptr, std::memory_order_relaxed);
     m_ctx.clear();
     m_ctxOn = 0;
     m_skipCtx = nullptr;
@@ -273,6 +281,13 @@ void Vrs::shutdown() {
 }
 
 bool Vrs::active() const { return m_ready && m_supported && m_cfg.vrs; }
+
+bool Vrs::ownContext(ID3D11DeviceContext* ctx) const {
+    if (ctx == m_ownImmediate.load(std::memory_order_relaxed)) return true;
+    ComPtr<ID3D11Device> device;
+    ctx->GetDevice(&device);
+    return device.Get() == m_ownDevice.load(std::memory_order_relaxed);
+}
 
 void Vrs::configure(const Config& cfg) {
     std::lock_guard lock(m_mutex);
@@ -731,6 +746,9 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         !m_xOff.load(std::memory_order_relaxed) && !m_sslrOff.load(std::memory_order_relaxed) &&
         !m_skipCtx.load(std::memory_order_relaxed))
         return;
+    // Another device's context: nothing here is for it. It is still listed by vrs_trace.
+    const bool ours = ownContext(ctx);
+    if (!ours && !tracing && !timing) return;
     int eyeW = m_eyeW.load(std::memory_order_relaxed), eyeH = m_eyeH.load(std::memory_order_relaxed);
     const bool arrayTargets = m_arrayTargets.load(std::memory_order_relaxed);
     // With an upscaler (DLSS) the 3D scene is smaller than the eye: passes of
@@ -811,11 +829,13 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     const bool cycling = m_cycling.load(std::memory_order_relaxed);
     const bool skipping = m_skipping.load(std::memory_order_relaxed);
     char fmts[160] = "", depth[32] = "none", names[160] = "";
-    if (tracing || timing || ((cycling || skipping) && want)) {  // names: trace/timing only
-        char rn[64] = "", dn[64] = "";
-        debugName(n && rtvs ? rtvs[0] : nullptr, rn, sizeof(rn));
-        debugName(dsv, dn, sizeof(dn));
-        if (rn[0] || dn[0]) snprintf(names, sizeof(names), " \"%s\"/\"%s\"", rn, dn);
+    if (tracing || timing || ((cycling || skipping) && want)) {
+        if (tracing || timing) {  // the names are only in their lines, not in vrs_skip's or vrs_cycle's pass types
+            char rn[64] = "", dn[64] = "";
+            debugName(n && rtvs ? rtvs[0] : nullptr, rn, sizeof(rn));
+            debugName(dsv, dn, sizeof(dn));
+            if (rn[0] || dn[0]) snprintf(names, sizeof(names), " \"%s\"/\"%s\"", rn, dn);
+        }
         for (UINT i = 0; i < n && i < 8 && rtvs; i++) {
             if (i) strcat_s(fmts, "+");
             if (!rtvs[i]) {
@@ -838,7 +858,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     std::lock_guard lock(m_mutex);
     if (m_skipCtx.load(std::memory_order_relaxed) == ctx) endSkip(ctx);
     // The scene's render size, which the effects' sizes follow.
-    if (scenePass(n, rtvs, dsv, w, h, eyeW, eyeH)) {
+    if (ours && scenePass(n, rtvs, dsv, w, h, eyeW, eyeH)) {
         if (w > m_seenW) m_seenW = w, m_seenH = h;
         if (!m_sceneW) setScene(w, h);
         const char* how = "";
@@ -856,7 +876,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     const bool xFov = m_xFoveate.load(std::memory_order_relaxed);
     const char* effect = nullptr;
     bool fxOff = false;
-    if (ssaoOff || ssaoFov) {
+    if (ours && (ssaoOff || ssaoFov)) {
         if (Ssao kind = ssaoPass(n, rtvs, dsv, w, h, sceneW, sceneH)) {
             if (!m_ssaoLogged) {
                 m_ssaoLogged = true;
@@ -866,7 +886,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             fxOff = ssaoOff;
         }
     }
-    if ((xOff || xFov) && !effect && xPass(n, rtvs, dsv, w, h, eyeW, eyeH, sceneW, sceneH)) {
+    if (ours && (xOff || xFov) && !effect && xPass(n, rtvs, dsv, w, h, eyeW, eyeH, sceneW, sceneH)) {
         if (!m_xLogged) {
             m_xLogged = true;
             logf("effects: X pass found, %dx%d", w, h);
@@ -878,10 +898,10 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     // into the first slices of a scene-size array, later into slices 2 to 4, then
     // SSLR, then the lighting into [RGBA16F]. Another half-size RGBA8 pass comes
     // before slice 2 and must not be cleared.
-    if (dsv && slice >= 0 && w == sceneW && h == sceneH) m_sslrNext = slice > 0;
-    if (w == sceneW && h == sceneH && fmt0 == DXGI_FORMAT_R16G16B16A16_FLOAT) m_sslrNext = false;
+    if (ours && dsv && slice >= 0 && w == sceneW && h == sceneH) m_sslrNext = slice > 0;
+    if (ours && w == sceneW && h == sceneH && fmt0 == DXGI_FORMAT_R16G16B16A16_FLOAT) m_sslrNext = false;
     bool sslr = false, sslrTimed = false;
-    {
+    if (ours) {
         int p = m_phase.load(std::memory_order_relaxed);
         if (dsv && slice >= 0 && w == sceneW && h == sceneH) {
             p = slice > 0 ? kGeometry2 : kGeometry;
@@ -949,12 +969,13 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
     // Log the first eye-size binds after VRS starts, to see which passes get VRS.
     bool trace = !tracing && m_traced < 60 && want;
     const char* decision = ssaoDecision ? ssaoDecision
+                           : !ours      ? "off (another device)"
                            : want       ? (m_cfg.vrs ? (dsv ? "off (no mask yet)" : "off (no depth)") : "off (vrs=0)")
                                         : "off (not eye size)";
     const char* eyeName = "";
     const char* how = "";
     bool on = ssaoOn;
-    if (want && !ssaoDecision && m_cfg.vrs && (dsv || !m_cfg.vrsRequireDepth)) {
+    if (ours && want && !ssaoDecision && m_cfg.vrs && (dsv || !m_cfg.vrsRequireDepth)) {
         how = "pair";
         // Depth buffer (+ array slice) of this pass, to tell the eyes apart.
         const void* depthKey = doubleWide ? nullptr : depthKeyOf(dsv);
@@ -967,10 +988,12 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
             snprintf(key, sizeof(key), "%s%s x%d [%s] depth=[%s]", doubleWide ? "pair" : "eye", slices[0] ? " array" : "",
                      samples, fmts, depth);
         if (skipping) {  // vrs_skip: never these pass types
-            std::string k = key;
-            for (auto& c : k) c = (char)std::tolower((unsigned char)c);
+            char k[sizeof(key)];  // in lower case, as the patterns are; on the stack: this is every eye pass's bind
+            size_t len = 0;
+            for (; key[len]; len++) k[len] = (char)std::tolower((unsigned char)key[len]);
+            k[len] = 0;
             for (auto& pat : m_cfg.vrsSkip)
-                if (k.find(pat) != std::string::npos) {
+                if (strstr(k, pat.c_str())) {
                     skip = true;
                     decision = "off (vrs_skip)";
                     break;
@@ -1023,6 +1046,7 @@ void Vrs::onSetRenderTargets(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTarge
         (void)fmt0;
     }
     if (on) return;
+    if (m_ctxOn.load(std::memory_order_relaxed) == 0) return;  // VRS isn't on anywhere: most binds
     auto it = m_ctx.find(ctx);
     if (it != m_ctx.end() && it->second.on) setRates(ctx, false, nullptr);
 }
@@ -1104,7 +1128,7 @@ bool Vrs::onDispatch(ID3D11DeviceContext* ctx, const UINT* groups) {
     // DCS's step that prepares its lights: about 100,000 of something in groups of 64, on
     // buffers only. 1563 groups in the P-51, 1564 in the Fw 190 A-8. Others are looked at for the log.
     if (groups && groups[0] >= 256 && groups[1] == 1 && groups[2] == 1 && m_lightsOn.load(std::memory_order_relaxed) &&
-        ctx->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        ctx->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE && ownContext(ctx)) {
         std::lock_guard lock(m_mutex);
         lightsBegin(ctx, groups[0]);
     }

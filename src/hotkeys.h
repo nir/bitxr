@@ -2,6 +2,8 @@
 // Keyboard shortcuts ([keys] in keyboard.ini): a key combination that flips one
 // of BitXR's switches in flight, as clicking it in the settings app does. The
 // new value counts at once and is written to bitxr.ini, so the app shows it.
+// None is set until the user picks one: DCS gets the keys too, and has a
+// command of its own on most combinations of a modifier and a function key.
 //
 // The keys are only looked at (GetAsyncKeyState, once a frame, the bound ones
 // only): the app gets them too. They count while one of the app's windows is in
@@ -10,6 +12,7 @@
 #include <windows.h>
 
 #include <array>
+#include <optional>
 #include <string>
 
 namespace bitxr {
@@ -18,9 +21,14 @@ struct Config;
 
 enum HotkeyAction { kKeySsaoOff, kKeyEffects, kKeyGeometry, kKeyPacing, kKeyOverlay, kKeySslrOff, kKeyActions };
 inline constexpr int kKeysInApp = kKeySslrOff;  // those from here on: only for who adds them to keyboard.ini, not in the app
-// Names in keyboard.ini, and what counts for those not in it (an empty value = none).
+// Names in keyboard.ini (an empty value = none).
 inline constexpr const wchar_t* kHotkeyIni[kKeyActions] = {L"ssao_off", L"ssao_water", L"geometry", L"pacing", L"overlay", L"sslr_off"};
-inline constexpr const char* kHotkeyDefault[kKeyActions] = {"Ctrl+F8", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F12", ""};
+// The defaults up to 0.8.0. They still count for the keys that a keyboard.ini
+// from then doesn't name, so nobody's shortcuts change. Without the file there
+// are none: Ctrl+F10, Ctrl+F11 and Ctrl+F12 are view commands in DCS (the map,
+// the free camera, the civil traffic view), so looking around switched BitXR's
+// features, the experimental pacing among them, and saved that to the ini.
+inline constexpr const char* kHotkeyLegacy[kKeyActions] = {"Ctrl+F8", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F12", ""};
 
 struct HotkeyName {
     const char* name;
@@ -62,8 +70,9 @@ std::string toString(const Hotkey& k);
 Hotkey parseHotkey(const std::string& s);
 
 // Render thread, once a frame. When a shortcut was pressed, returns what it did
-// ("Geometry: Foveated"), else an empty string. cfg has the new values, which
-// are being written to the ini on a thread of its own.
-std::string pollHotkeys(Config& cfg);
+// ("Geometry: Foveated"), else an empty string. changed is then cfg with the new
+// values, which are being written to the ini on a thread of its own; it is left
+// empty otherwise, so a frame without a press copies no settings.
+std::string pollHotkeys(const Config& cfg, std::optional<Config>& changed);
 
 }  // namespace bitxr
